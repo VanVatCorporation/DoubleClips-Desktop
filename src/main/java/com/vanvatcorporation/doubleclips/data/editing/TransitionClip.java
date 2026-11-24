@@ -33,6 +33,16 @@ public class TransitionClip implements Serializable, UnknownKeysHolder {
         mode = TransitionMode.OVERLAP;
     }
 
+    /** A copy that shares nothing with {@code other}: a copied / split clip must never edit its source's transition. */
+    public TransitionClip(TransitionClip other) {
+        copyUnknownKeysFrom(other);
+        trackIndex = other.trackIndex;
+        startTime = other.startTime;
+        duration = other.duration;
+        effect = other.effect == null ? null : new EffectTemplate(other.effect);
+        mode = other.mode;
+    }
+
     public TransitionClip(Clip clipA) {
         trackIndex = clipA.trackIndex;
         startTime = 0;

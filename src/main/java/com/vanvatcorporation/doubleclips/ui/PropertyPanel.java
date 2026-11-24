@@ -404,7 +404,65 @@ public class PropertyPanel extends VBox {
         Label between = new Label(clipA.getClipName() + "  \u2192  " + (clipB != null ? clipB.getClipName() : "?"));
         between.getStyleClass().add("text-muted");
         between.setWrapText(true);
-        getChildren().addAll(title, between, buildTransitionSection(clipA));
+        getChildren().addAll(title, between, buildTransitionSection(clipA), buildApplyToAll(clipA));
+    }
+
+    /**
+     * "Apply to all": gives every other transition on this track the look of this one (style, duration, mode, style settings),
+     * as one undo step; the checkbox widens it to every track. Each transition stays its own object, so a later edit of one
+     * never changes another.
+     */
+    private VBox buildApplyToAll(Clip clipA) {
+        VBox box = new VBox(6);
+        box.setPadding(new Insets(12, 0, 0, 0));
+        CheckBox allTracks = new CheckBox(I18n.t("Include the other tracks"));
+        Label count = new Label();
+        count.getStyleClass().add("text-muted");
+        count.setStyle("-fx-font-size: 11px;");
+        Button apply = buildButton(I18n.t("Apply to all"), null, "tool-button");
+        apply.setMaxWidth(Double.MAX_VALUE);
+
+        Runnable refresh = () -> {
+            int n = otherTransitions(clipA, allTracks.isSelected()).size();
+            count.setText(I18n.f("Applies to %d other transition(s)", n));
+            apply.setDisable(n == 0);
+        };
+        allTracks.setOnAction(e -> refresh.run());
+        apply.setOnAction(e -> {
+            final java.util.List<TransitionClip> targets = otherTransitions(clipA, allTracks.isSelected());
+            if (targets.isEmpty() || clipA.endTransition == null) return;
+            final com.vanvatcorporation.doubleclips.TransitionLook look = com.vanvatcorporation.doubleclips.TransitionLook.of(clipA.endTransition);
+            final java.util.List<com.vanvatcorporation.doubleclips.TransitionLook> before = new java.util.ArrayList<>();
+            for (TransitionClip t : targets) before.add(com.vanvatcorporation.doubleclips.TransitionLook.of(t));
+            context.executePropertyChange("Apply transition to all", () -> {
+                for (TransitionClip t : targets) look.applyTo(t);
+                context.saveProject();
+                context.updatePropertiesPane();
+            }, () -> {
+                for (int i = 0; i < targets.size(); i++) before.get(i).applyTo(targets.get(i));
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        refresh.run();
+        box.getChildren().addAll(buildSectionDivider(I18n.t("Apply to all")), apply, allTracks, count);
+        return box;
+    }
+
+    /** The transitions (other than the one of {@code source}) between two touching clips: on its track, or on every track. */
+    private java.util.List<TransitionClip> otherTransitions(Clip source, boolean allTracks) {
+        java.util.List<TransitionClip> out = new java.util.ArrayList<>();
+        Timeline timeline = context.getTimeline();
+        if (timeline == null) return out;
+        for (int i = 0; i < timeline.tracks.size(); i++) {
+            if (!allTracks && i != source.trackIndex) continue;
+            for (Clip c : timeline.tracks.get(i).clips) {
+                if (c == source || c.endTransition == null) continue;
+                if (context.getTransitionNextClip(c) == null) continue;   // nothing touches its end: no knot, no transition
+                out.add(c.endTransition);
+            }
+        }
+        return out;
     }
 
     /** On clip A: "Into <B>" and a button showing the transition's summary that selects it. */
@@ -1242,7 +1300,7 @@ public class PropertyPanel extends VBox {
     private Button buildButton(String text, Consumer<javafx.event.ActionEvent> action, String styleClass) {
         Button b = new Button(text);
         if (styleClass != null) b.getStyleClass().add(styleClass);
-        b.setOnAction(e -> action.accept(e));
+        if (action != null) b.setOnAction(e -> action.accept(e));
         return b;
     }
 

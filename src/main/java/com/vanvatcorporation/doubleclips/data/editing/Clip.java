@@ -245,7 +245,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.inAnimation = new AnimationClip(other.inAnimation);
         this.outAnimation = new AnimationClip(other.outAnimation);
         this.comboAnimation = new AnimationClip(other.comboAnimation);
-        this.endTransition = other.endTransition;
+        this.endTransition = other.endTransition == null ? null : new TransitionClip(other.endTransition); // its own copy, never the same object
         this.endTransitionEnabled = other.endTransitionEnabled;
         this.textContent = other.textContent;
         this.fontSize = other.fontSize;
