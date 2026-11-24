@@ -80,6 +80,10 @@ public class ClipNode extends Pane {
     }
     private TrimHandler onTrimFinished;
 
+    /** Pulls an edge being trimmed (timeline seconds) onto the playhead / a neighbouring clip's edge; returns the edge unchanged when nothing is near. */
+    public interface TrimSnapper { float snapEdge(Clip clip, float edgeTime); }
+    private TrimSnapper trimSnapper;
+
     private final Rectangle leftHandle;
     private final Rectangle rightHandle;
 
@@ -288,6 +292,7 @@ public class ClipNode extends Pane {
     public void setOnMaskKeysEdited(MaskKeysHandler handler) { this.onMaskKeysEdited = handler; }
     public void setOnMaskKeyframeClicked(java.util.function.Consumer<Float> handler) { this.onMaskKeyframeClicked = handler; }
     public void setOnTrimFinished(TrimHandler handler) { this.onTrimFinished = handler; }
+    public void setTrimSnapper(TrimSnapper snapper) { this.trimSnapper = snapper; }
 
     public void setupTrimInteractions(double pixelsPerSecond) {
         final double[] dragStartX = new double[1];
@@ -319,8 +324,10 @@ public class ClipNode extends Pane {
             // and don't make clip too small
             float minDuration = 0.1f;
 
-            // Limit by minimum duration
+            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks.
             float proposedDelta = deltaTime;
+            if (trimSnapper != null) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
+            // Limit by minimum duration
             proposedDelta = Math.min(initialDuration[0] - minDuration, proposedDelta);
 
             if (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO) {
@@ -380,7 +387,12 @@ public class ClipNode extends Pane {
 
             float minDuration = 0.1f;
             float proposedDelta = deltaTime;
-            
+            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks.
+            if (trimSnapper != null) {
+                float end = initialStartTime[0] + initialDuration[0];
+                proposedDelta = trimSnapper.snapEdge(clip, end + deltaTime) - end;
+            }
+
             // Limit by minimum duration
             proposedDelta = Math.max(-(initialDuration[0] - minDuration), proposedDelta);
 

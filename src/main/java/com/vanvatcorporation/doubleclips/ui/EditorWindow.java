@@ -3230,6 +3230,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                         refreshTimelineUI();
                         updatePropertiesPane();
                     });
+                    node.setTrimSnapper(this::snapTrimEdge);
                     node.setOnTrimFinished((c, os, ns, od, nd, ost, nst, oet, net) -> {
                         if (os == ns && od == nd && ost == nst && oet == net) return;
                         historyManager.execute(new TrimClipCommand(timeline, c,
@@ -3739,6 +3740,33 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         }
         return ghostX;
+    }
+
+    /**
+     * A trimmed clip edge (timeline seconds) pulled to the nearest of: the playhead, and the start / end of every other clip on the
+     * clip's own track and the tracks right above and below it - within SNAP_THRESHOLD pixels at the current zoom. The edge as given
+     * when nothing is that near.
+     */
+    private float snapTrimEdge(Clip clip, float edge) {
+        final double threshold = SNAP_THRESHOLD / pixelsPerSecond;
+        float best = edge;
+        double bestDist = threshold;
+
+        double d = Math.abs(edge - currentTime);
+        if (d < bestDist) { bestDist = d; best = currentTime; }
+
+        for (int j = 0; j < timeline.tracks.size(); j++) {
+            if (Math.abs(j - clip.trackIndex) > 1) continue;
+            for (Clip other : timeline.tracks.get(j).clips) {
+                if (other == clip) continue;
+                float start = other.startTime, end = other.startTime + other.duration;
+                d = Math.abs(edge - start);
+                if (d < bestDist) { bestDist = d; best = start; }
+                d = Math.abs(edge - end);
+                if (d < bestDist) { bestDist = d; best = end; }
+            }
+        }
+        return best;
     }
 
     private void beginMarquee() {
