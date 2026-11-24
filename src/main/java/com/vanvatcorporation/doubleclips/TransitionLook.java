@@ -1,0 +1,49 @@
+package com.vanvatcorporation.doubleclips;
+
+import com.vanvatcorporation.doubleclips.data.editing.EffectTemplate;
+import com.vanvatcorporation.doubleclips.data.editing.TransitionClip;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * What makes a transition look the way it does (style, duration, mode, style settings), kept apart from where it sits, so it can be
+ * copied onto other transitions ("Apply to all") and put back for undo. No UI classes, so it is testable.
+ */
+public final class TransitionLook {
+    private final boolean hadEffect;
+    private final String style;
+    private final float effectDuration;
+    private final float duration;
+    private final TransitionClip.TransitionMode mode;
+    private final Map<String, Object> params;
+
+    private TransitionLook(TransitionClip tc) {
+        EffectTemplate e = tc.effect;
+        hadEffect = e != null;
+        style = e != null ? e.style : null;
+        effectDuration = e != null ? e.duration : 0f;
+        params = e != null && e.params != null ? new LinkedHashMap<>(e.params) : null;
+        duration = tc.duration;
+        mode = tc.mode;
+    }
+
+    /** The look of {@code tc} right now. */
+    public static TransitionLook of(TransitionClip tc) {
+        return new TransitionLook(tc);
+    }
+
+    /** Gives {@code target} this look. Its position (start time, track) is not touched. */
+    public void applyTo(TransitionClip target) {
+        target.duration = duration;
+        target.mode = mode;
+        if (!hadEffect) {
+            target.effect = null;
+            return;
+        }
+        if (target.effect == null) target.effect = new EffectTemplate(style, effectDuration, target.startTime);
+        target.effect.style = style;
+        target.effect.duration = effectDuration;
+        target.effect.params = params == null ? null : new LinkedHashMap<>(params);
+    }
+}

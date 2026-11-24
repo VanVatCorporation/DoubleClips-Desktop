@@ -619,3 +619,6 @@
 "uses" = "lượt dùng";
 "likes" = "lượt thích";
 "saves" = "lượt lưu";
+"Apply to all" = "Áp dụng cho tất cả";
+"Include the other tracks" = "Gồm cả các track khác";
+"Applies to %d other transition(s)" = "Áp dụng cho %d chuyển cảnh khác";

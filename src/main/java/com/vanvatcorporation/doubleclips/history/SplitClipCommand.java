@@ -3,6 +3,7 @@ package com.vanvatcorporation.doubleclips.history;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
+import com.vanvatcorporation.doubleclips.data.editing.TransitionClip;
 import com.vanvatcorporation.doubleclips.data.editing.Track;
 
 public class SplitClipCommand implements Command {
@@ -12,6 +13,8 @@ public class SplitClipCommand implements Command {
     private final float oldDuration;
     private final float oldStartClipTrim;
     private final float oldEndClipTrim;
+    private final TransitionClip oldEndTransition;
+    private final boolean oldEndTransitionEnabled;
     private Clip secondPart;
     private final Runnable onUpdate;
 
@@ -22,6 +25,8 @@ public class SplitClipCommand implements Command {
         this.oldDuration = clip.duration;
         this.oldStartClipTrim = clip.startClipTrim;
         this.oldEndClipTrim = clip.endClipTrim;
+        this.oldEndTransition = clip.endTransition;
+        this.oldEndTransitionEnabled = clip.endTransitionEnabled;
         this.onUpdate = onUpdate;
     }
 
@@ -33,6 +38,11 @@ public class SplitClipCommand implements Command {
         if (secondPart == null) {
             secondPart = new Clip(originalClip);
         }
+
+        // The transition at the END of the clip goes with the end: the second part keeps its own copy of it, and the first part
+        // starts a fresh one at the new cut (the editor makes it when the two pieces touch). Nothing is shared between pieces.
+        originalClip.endTransition = null;
+        originalClip.endTransitionEnabled = false;
 
         // Secondary part
         secondPart.startTime = splitTime;
@@ -69,6 +79,8 @@ public class SplitClipCommand implements Command {
         originalClip.startClipTrim = oldStartClipTrim;
         originalClip.endClipTrim = oldEndClipTrim;
         originalClip.duration = oldDuration;
+        originalClip.endTransition = oldEndTransition;
+        originalClip.endTransitionEnabled = oldEndTransitionEnabled;
         
         track.sortClips();
         if (onUpdate != null) onUpdate.run();
