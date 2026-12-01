@@ -16,9 +16,15 @@ public class SplitClipCommand implements Command {
     private final TransitionClip oldEndTransition;
     private final boolean oldEndTransitionEnabled;
     private Clip secondPart;
+    private final int frameRate;
     private final Runnable onUpdate;
 
-    public SplitClipCommand(Timeline timeline, Clip clip, float splitTime, Runnable onUpdate) {
+    /** True when {@code time} falls strictly inside the clip, so both parts have a length. */
+    public static boolean canSplit(Clip clip, float time) {
+        return clip != null && time > clip.startTime && time < clip.startTime + clip.duration;
+    }
+
+    public SplitClipCommand(Timeline timeline, Clip clip, float splitTime, int frameRate, Runnable onUpdate) {
         this.timeline = timeline;
         this.originalClip = clip;
         this.splitTime = splitTime;
@@ -27,6 +33,7 @@ public class SplitClipCommand implements Command {
         this.oldEndClipTrim = clip.endClipTrim;
         this.oldEndTransition = clip.endTransition;
         this.oldEndTransitionEnabled = clip.endTransitionEnabled;
+        this.frameRate = frameRate;
         this.onUpdate = onUpdate;
     }
 
@@ -37,6 +44,9 @@ public class SplitClipCommand implements Command {
 
         if (secondPart == null) {
             secondPart = new Clip(originalClip);
+            // Keys are in clip-local seconds: the second part starts localSplitTime later, so its keys move back by as much
+            // (only once - a redo reuses this part as it is).
+            secondPart.shiftLocalKeys(-localSplitTime, frameRate);
         }
 
         // The transition at the END of the clip goes with the end: the second part keeps its own copy of it, and the first part

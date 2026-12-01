@@ -429,13 +429,25 @@ public class PropertyPanel extends VBox {
         };
         allTracks.setOnAction(e -> refresh.run());
         apply.setOnAction(e -> {
-            final java.util.List<TransitionClip> targets = otherTransitions(clipA, allTracks.isSelected());
-            if (targets.isEmpty() || clipA.endTransition == null) return;
+            final java.util.List<Clip> owners = otherTransitions(clipA, allTracks.isSelected());
+            if (owners.isEmpty() || clipA.endTransition == null) return;
             final com.vanvatcorporation.doubleclips.TransitionLook look = com.vanvatcorporation.doubleclips.TransitionLook.of(clipA.endTransition);
+            final java.util.List<TransitionClip> targets = new java.util.ArrayList<>();
             final java.util.List<com.vanvatcorporation.doubleclips.TransitionLook> before = new java.util.ArrayList<>();
-            for (TransitionClip t : targets) before.add(com.vanvatcorporation.doubleclips.TransitionLook.of(t));
+            // What fits between each target's own clips (in the mode being applied): a short pair gets a shorter blend.
+            final float[] limits = new float[owners.size()];
+            com.vanvatcorporation.doubleclips.TransitionTiming.Mode timingMode = clipA.endTransition.mode == null
+                    ? com.vanvatcorporation.doubleclips.TransitionTiming.Mode.OVERLAP
+                    : com.vanvatcorporation.doubleclips.TransitionTiming.Mode.valueOf(clipA.endTransition.mode.name());
+            for (int i = 0; i < owners.size(); i++) {
+                Clip a = owners.get(i);
+                Clip b = context.getTransitionNextClip(a);
+                targets.add(a.endTransition);
+                before.add(com.vanvatcorporation.doubleclips.TransitionLook.of(a.endTransition));
+                limits[i] = com.vanvatcorporation.doubleclips.TransitionTiming.maxDuration(timingMode, a.duration, b != null ? b.duration : a.duration);
+            }
             context.executePropertyChange("Apply transition to all", () -> {
-                for (TransitionClip t : targets) look.applyTo(t);
+                for (int i = 0; i < targets.size(); i++) look.applyTo(targets.get(i), limits[i]);
                 context.saveProject();
                 context.updatePropertiesPane();
             }, () -> {
@@ -445,13 +457,17 @@ public class PropertyPanel extends VBox {
             });
         });
         refresh.run();
-        box.getChildren().addAll(buildSectionDivider(I18n.t("Apply to all")), apply, allTracks, count);
+        Label fitNote = new Label(I18n.t("Durations longer than a clip are shortened to fit."));
+        fitNote.getStyleClass().add("text-muted");
+        fitNote.setStyle("-fx-font-size: 11px;");
+        fitNote.setWrapText(true);
+        box.getChildren().addAll(buildSectionDivider(I18n.t("Apply to all")), apply, allTracks, count, fitNote);
         return box;
     }
 
-    /** The transitions (other than the one of {@code source}) between two touching clips: on its track, or on every track. */
-    private java.util.List<TransitionClip> otherTransitions(Clip source, boolean allTracks) {
-        java.util.List<TransitionClip> out = new java.util.ArrayList<>();
+    /** The clips (other than {@code source}) whose end transition sits between two touching clips: on its track, or on every track. */
+    private java.util.List<Clip> otherTransitions(Clip source, boolean allTracks) {
+        java.util.List<Clip> out = new java.util.ArrayList<>();
         Timeline timeline = context.getTimeline();
         if (timeline == null) return out;
         for (int i = 0; i < timeline.tracks.size(); i++) {
@@ -459,7 +475,7 @@ public class PropertyPanel extends VBox {
             for (Clip c : timeline.tracks.get(i).clips) {
                 if (c == source || c.endTransition == null) continue;
                 if (context.getTransitionNextClip(c) == null) continue;   // nothing touches its end: no knot, no transition
-                out.add(c.endTransition);
+                out.add(c);
             }
         }
         return out;
@@ -1335,19 +1351,27 @@ public class PropertyPanel extends VBox {
         typeButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignV.VIEW_GRID));
         typeButton.setContentDisplay(ContentDisplay.RIGHT);
 
+        // Every edit of this transition is one undo step: the look before and after it (style, mode, duration, settings).
+        // Spinner ticks that follow each other quickly are one step too (see durSpinner below).
+        final boolean[] quietSpinner = {false};
         java.util.function.Consumer<com.vanvatcorporation.doubleclips.TransitionStyleCatalog.Entry> pick = chosen -> {
             if (tc.effect != null && chosen.id.equals(tc.effect.style)) return;
+            final com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
             if (tc.effect == null) tc.effect = new EffectTemplate(chosen.id, tc.duration, tc.startTime);
             else tc.effect.style = chosen.id;
             typeButton.setText(plainTitle.apply(chosen));
-            // A data-driven style is authored for a duration (Glitch Blur: 2.3 s); start from it. The spinner's
-            // listener below copies the value into tc.duration / tc.effect.duration and saves the project.
+            // A data-driven style is authored for a duration (Glitch Blur: 2.3 s); start from it, in the same undo step.
             com.vanvatcorporation.doubleclips.TransitionStyle dataStyle = chosen.dataDriven
                     ? com.vanvatcorporation.doubleclips.TransitionStyleLoader.get(chosen.id) : null;
             if (dataStyle != null) {
-                durSpinner.getValueFactory().setValue((double) Math.round(dataStyle.getDefaultDuration() * 10f) / 10.0);
+                quietSpinner[0] = true;
+                try {
+                    durSpinner.getValueFactory().setValue((double) Math.round(dataStyle.getDefaultDuration() * 10f) / 10.0);
+                } finally {
+                    quietSpinner[0] = false;
+                }
             }
-            context.saveProject();
+            commitTransitionEdit("Change Transition Type", tc, before);
         };
         typeButton.setOnAction(e -> showTransitionBrowser(styleEntries, plainTitle,
                 tc.effect != null ? tc.effect.style : null, pick));
@@ -1367,12 +1391,16 @@ public class PropertyPanel extends VBox {
         }
         modeCombo.setMaxWidth(Double.MAX_VALUE);
         modeCombo.setOnAction(e -> {
-            switch (modeCombo.getValue()) {
-                case "End First" -> tc.mode = TransitionClip.TransitionMode.END_FIRST;
-                case "Overlap" -> tc.mode = TransitionClip.TransitionMode.OVERLAP;
-                case "Begin Second" -> tc.mode = TransitionClip.TransitionMode.BEGIN_SECOND;
-            }
-            context.saveProject();
+            if (modeCombo.getValue() == null) return;
+            TransitionClip.TransitionMode chosen = switch (modeCombo.getValue()) {
+                case "End First" -> TransitionClip.TransitionMode.END_FIRST;
+                case "Begin Second" -> TransitionClip.TransitionMode.BEGIN_SECOND;
+                default -> TransitionClip.TransitionMode.OVERLAP;
+            };
+            if (chosen == tc.mode) return;
+            final com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+            tc.mode = chosen;
+            commitTransitionEdit("Change Transition Mode", tc, before);
         });
         modePicker.getChildren().addAll(modeLabel, modeCombo);
 
@@ -1383,15 +1411,47 @@ public class PropertyPanel extends VBox {
 
         durSpinner.setEditable(true);
         durSpinner.setMaxWidth(Double.MAX_VALUE);
+        // The value follows the spinner live; the undo step is made once the spinner has been still for a moment, so holding
+        // an arrow (or several quick clicks) is one step, not one per tick.
+        final com.vanvatcorporation.doubleclips.TransitionLook[] burstBefore = {null};
+        final javafx.animation.PauseTransition settle = new javafx.animation.PauseTransition(javafx.util.Duration.millis(500));
+        settle.setOnFinished(e -> {
+            com.vanvatcorporation.doubleclips.TransitionLook before = burstBefore[0];
+            burstBefore[0] = null;
+            if (before != null) commitTransitionEdit("Change Transition Duration", tc, before);
+        });
         durSpinner.valueProperty().addListener((obs, old, nv) -> {
+            if (nv == null) return;
+            if (!quietSpinner[0] && burstBefore[0] == null) burstBefore[0] = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
             tc.duration = nv.floatValue();
             if (tc.effect != null) tc.effect.duration = tc.duration;
+            if (quietSpinner[0]) return;               // part of another edit that makes its own undo step
             context.saveProject();
+            settle.playFromStart();
         });
         durBox.getChildren().addAll(durLabel, durSpinner);
 
         box.getChildren().addAll(typePicker, modePicker, durBox);
         return box;
+    }
+
+    /**
+     * Records an edit already made to {@code tc} as one undo step, from the look {@code before} it to the look it has now. The
+     * first run only saves (the panel already shows the new value); undo and redo rebuild the panel so it shows what they set.
+     */
+    private void commitTransitionEdit(String name, TransitionClip tc, com.vanvatcorporation.doubleclips.TransitionLook before) {
+        final com.vanvatcorporation.doubleclips.TransitionLook after = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+        final boolean[] first = {true};
+        context.executePropertyChange(name, () -> {
+            after.applyTo(tc);
+            context.saveProject();
+            if (first[0]) first[0] = false;
+            else context.updatePropertiesPane();
+        }, () -> {
+            before.applyTo(tc);
+            context.saveProject();
+            context.updatePropertiesPane();
+        });
     }
 
     /** The transition grid: every style as a tile that plays it between two pictures; the worker's real renderer draws them. */
