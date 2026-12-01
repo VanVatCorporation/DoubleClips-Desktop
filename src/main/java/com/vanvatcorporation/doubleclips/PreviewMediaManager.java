@@ -86,6 +86,13 @@ public final class PreviewMediaManager {
         worker.shutdownNow();
         Process p = current;
         if (p != null) p.destroy();
+        // The tracker is shared by every editor and complete() never runs once destroyed: end the jobs of every queued or
+        // running file here, or the next editor's badge keeps counting them.
+        for (Run run : inFlight.values()) {
+            for (ClipProcessingTracker.Job job : run.jobs.values()) job.fail("cancelled");
+        }
+        inFlight.clear();
+        pending = 0;
     }
 
     /** True while at least one file is queued or being made. */

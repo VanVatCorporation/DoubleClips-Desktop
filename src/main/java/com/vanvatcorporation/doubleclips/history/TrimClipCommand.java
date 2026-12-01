@@ -7,6 +7,7 @@ public class TrimClipCommand implements Command {
     private final Timeline timeline;
     private final Clip clip;
     private final Runnable onUpdate;
+    private final int frameRate;
 
     private final float oldStartTime, newStartTime;
     private final float oldDuration, newDuration;
@@ -18,6 +19,7 @@ public class TrimClipCommand implements Command {
                            float oldDuration, float newDuration,
                            float oldStartTrim, float newStartTrim,
                            float oldEndTrim, float newEndTrim,
+                           int frameRate,
                            Runnable onUpdate) {
         this.timeline = timeline;
         this.clip = clip;
@@ -29,6 +31,7 @@ public class TrimClipCommand implements Command {
         this.newStartTrim = newStartTrim;
         this.oldEndTrim = oldEndTrim;
         this.newEndTrim = newEndTrim;
+        this.frameRate = frameRate;
         this.onUpdate = onUpdate;
     }
 
@@ -38,6 +41,8 @@ public class TrimClipCommand implements Command {
         clip.duration = newDuration;
         clip.startClipTrim = newStartTrim;
         clip.endClipTrim = newEndTrim;
+        // A left-edge trim moves the start; the keys (clip-local seconds) move back by as much so they stay on the same content.
+        clip.shiftLocalKeys(oldStartTime - newStartTime, frameRate);
         if (onUpdate != null) onUpdate.run();
     }
 
@@ -47,6 +52,7 @@ public class TrimClipCommand implements Command {
         clip.duration = oldDuration;
         clip.startClipTrim = oldStartTrim;
         clip.endClipTrim = oldEndTrim;
+        clip.shiftLocalKeys(newStartTime - oldStartTime, frameRate);
         if (onUpdate != null) onUpdate.run();
     }
 

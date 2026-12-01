@@ -184,6 +184,10 @@ public class ClipNode extends Pane {
         rightHandle.setFill(Color.web("#00D4FF"));
         rightHandle.setCursor(Cursor.H_RESIZE);
         rightHandle.setVisible(false);
+        // Trimming snaps to the playhead and nearby clip edges; say how to turn it off for one drag.
+        String trimHint = com.vanvatcorporation.doubleclips.i18n.I18n.t("Drag to trim. Hold Alt to turn snapping off.");
+        javafx.scene.control.Tooltip.install(leftHandle, new javafx.scene.control.Tooltip(trimHint));
+        javafx.scene.control.Tooltip.install(rightHandle, new javafx.scene.control.Tooltip(trimHint));
 
         getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, selBorder, leftHandle, rightHandle);
 
@@ -324,9 +328,12 @@ public class ClipNode extends Pane {
             // and don't make clip too small
             float minDuration = 0.1f;
 
-            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks.
+            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
+            // (hold Alt to place it freely).
             float proposedDelta = deltaTime;
-            if (trimSnapper != null) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
+            if (trimSnapper != null && !e.isAltDown()) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
+            // The clip never starts before 0 on the timeline.
+            proposedDelta = Math.max(-initialStartTime[0], proposedDelta);
             // Limit by minimum duration
             proposedDelta = Math.min(initialDuration[0] - minDuration, proposedDelta);
 
@@ -387,8 +394,9 @@ public class ClipNode extends Pane {
 
             float minDuration = 0.1f;
             float proposedDelta = deltaTime;
-            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks.
-            if (trimSnapper != null) {
+            // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
+            // (hold Alt to place it freely).
+            if (trimSnapper != null && !e.isAltDown()) {
                 float end = initialStartTime[0] + initialDuration[0];
                 proposedDelta = trimSnapper.snapEdge(clip, end + deltaTime) - end;
             }

@@ -787,11 +787,16 @@ public class OpenGLEdit {
             if (transition.effect == null || "none".equals(transition.effect.style)) continue;
             if (!SUPPORTED_TRANSITION_STYLES.contains(transition.effect.style)) continue;
 
+            // Only between clips that touch: a transition left on a clip whose neighbour was moved away is not drawn.
+            Clip clipB = track.clips.get(i + 1);
+            if (clipB == null || Math.abs(clipB.startTime - (clipA.startTime + clipA.duration)) > TransitionTiming.ADJACENT_TOLERANCE_SECONDS) continue;
+            // Never longer than clip A (the blend would start inside the clip before it).
+            float duration = Math.min(transition.duration, TransitionTiming.maxDuration(TransitionTiming.Mode.OVERLAP, clipA.duration, clipB.duration));
+            if (!(duration >= TransitionTiming.MIN_SECONDS)) continue;
             float windowEnd = clipA.startTime + clipA.duration;
-            float windowStart = windowEnd - transition.duration;
+            float windowStart = windowEnd - duration;
             if (t >= windowStart && t < windowEnd) {
-                Clip clipB = track.clips.get(i + 1);
-                float progress = transition.duration > 0f ? (t - windowStart) / transition.duration : 1f;
+                float progress = (t - windowStart) / duration;
                 return new TransitionWindow(clipA, clipB, transition.effect.style, progress);
             }
         }
