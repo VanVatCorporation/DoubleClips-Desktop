@@ -33,17 +33,27 @@ public final class TransitionLook {
         return new TransitionLook(tc);
     }
 
-    /** Gives {@code target} this look. Its position (start time, track) is not touched. */
+    /** Gives {@code target} this look exactly (an undo puts a saved look back). Its position (start time, track) is not touched. */
     public void applyTo(TransitionClip target) {
-        target.duration = duration;
+        applyTo(target, Float.POSITIVE_INFINITY);
+    }
+
+    /**
+     * Gives {@code target} this look with its duration limited to {@code maxDuration} (what fits between the target's own
+     * clips, see {@link TransitionTiming#maxDuration}). Its position (start time, track) is not touched.
+     */
+    public void applyTo(TransitionClip target, float maxDuration) {
+        float limit = maxDuration > 0f ? maxDuration : 0f;
+        target.duration = Math.min(duration, limit);
         target.mode = mode;
         if (!hadEffect) {
             target.effect = null;
             return;
         }
-        if (target.effect == null) target.effect = new EffectTemplate(style, effectDuration, target.startTime);
+        float effectLength = Math.min(effectDuration, limit);
+        if (target.effect == null) target.effect = new EffectTemplate(style, effectLength, target.startTime);
         target.effect.style = style;
-        target.effect.duration = effectDuration;
+        target.effect.duration = effectLength;
         target.effect.params = params == null ? null : new LinkedHashMap<>(params);
     }
 }
