@@ -142,7 +142,11 @@ public final class ReverseManager {
 
     /** The editor is closing: unfinished copies are abandoned (nothing is left half written). */
     public void shutdown() {
-        for (Build b : builds.values()) b.cancelled = true;
+        for (Build b : builds.values()) {
+            b.cancelled = true;
+            // The tracker outlives this editor: end the jobs, or the next editor's badge counts them forever.
+            for (ClipProcessingTracker.Job job : b.waiting.values()) job.fail("cancelled");
+        }
         worker.shutdownNow();
     }
 

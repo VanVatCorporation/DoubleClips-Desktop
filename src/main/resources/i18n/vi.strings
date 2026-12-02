@@ -622,3 +622,5 @@
 "Apply to all" = "Áp dụng cho tất cả";
 "Include the other tracks" = "Gồm cả các track khác";
 "Applies to %d other transition(s)" = "Áp dụng cho %d chuyển cảnh khác";
+"Drag to trim. Hold Alt to turn snapping off." = "Kéo để cắt. Giữ Alt để tắt hít (snap).";
+"Durations longer than a clip are shortened to fit." = "Thời lượng dài hơn clip sẽ được rút ngắn cho vừa.";

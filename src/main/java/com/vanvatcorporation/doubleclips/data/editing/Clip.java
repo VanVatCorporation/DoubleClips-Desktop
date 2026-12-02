@@ -367,6 +367,29 @@ public class Clip implements Serializable, UnknownKeysHolder {
         if (keys != null && keys.isJsonArray() && keys.getAsJsonArray().size() > 0) tree.add("maskKeys", keys);
     }
 
+    /**
+     * Moves every key kept in clip-local seconds (property keyframes - speed, volume and chroma sliders included - and mask keys)
+     * by {@code delta} seconds. Call it when the clip's start moves but its content must stay put (a left-edge trim, the second
+     * part of a split): a key then stays on the same frame of the source. Keys are never dropped, even when they land outside the
+     * clip, so the curve between keys is unchanged and an undo (the opposite shift) restores them exactly.
+     */
+    public void shiftLocalKeys(float delta, int frameRate) {
+        if (delta == 0f) return;
+        if (keyframes != null && keyframes.keyframes != null) {
+            for (Keyframe k : keyframes.keyframes) {
+                k.setLocalTime(k.getLocalTime() + delta);
+                if (frameRate > 0) k.setLocalFrame(Math.round(k.getLocalTime() * frameRate));
+            }
+            keyframes.sortKeyframe();
+        }
+        if (masks != null) {
+            for (ClipMask m : masks) {
+                if (m == null || m.keys == null) continue;
+                for (ClipMask.MaskKeyframe k : m.keys) k.time += delta;
+            }
+        }
+    }
+
     // ---- speed: timeline time <-> source time ----------------------------------------------------
 
     private transient ClipTimeMap timeMapCache;

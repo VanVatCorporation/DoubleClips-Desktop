@@ -3235,6 +3235,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                         if (os == ns && od == nd && ost == nst && oet == net) return;
                         historyManager.execute(new TrimClipCommand(timeline, c,
                                 os, ns, od, nd, ost, nst, oet, net,
+                                videoSettings.frameRate,
                                 () -> {
                                     updateCurrentClipEnd();
                                     refreshTimelineUI();
@@ -3320,7 +3321,12 @@ public class EditorWindow extends Stage implements PropertyContext {
     /** Optimized transition cube rendering that reuses nodes. */
     private void renderTransitionCubeIfNeededStable(Track track, Clip clip, java.util.Set<javafx.scene.Node> activeNodes) {
         Clip next = findTransitionNext(track, clip);
-        if (next == null) return;
+        if (next == null) {
+            // Nothing touches its end any more: the transition is kept (it comes back if the clips meet again) but switched
+            // off, so the export doesn't blend into a clip that is not next to it.
+            clip.endTransitionEnabled = false;
+            return;
+        }
 
         if (clip.endTransition == null) {
             clip.endTransition = new TransitionClip(clip, next, 0.5f);
@@ -3962,26 +3968,24 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     private void handleSplit() {
-        if (selectedTrack != null) {
-            // Split only clips in the selected track
-            List<Clip> clipsToSplit = new ArrayList<>();
-            for (Clip c : selectedTrack.clips) {
-                if (currentTime > c.startTime && currentTime < c.startTime + c.duration) {
-                    clipsToSplit.add(c);
+        // The selected track only, else every track. A clip is split only when the playhead is strictly inside it: a cut on
+        // its very start or end would leave a part with no length.
+        List<Track> tracks = selectedTrack != null ? List.of(selectedTrack) : timeline.tracks;
+        List<Command> splits = new ArrayList<>();
+        for (Track t : tracks) {
+            for (Clip c : new ArrayList<>(t.clips)) {
+                if (SplitClipCommand.canSplit(c, currentTime)) {
+                    splits.add(new SplitClipCommand(timeline, c, currentTime, videoSettings.frameRate, null));
                 }
             }
-            for (Clip c : clipsToSplit) {
-                splitClipProxy(c);
-            }
-        } else {
-            // Split all clips at current time
-            List<Clip> allClipsAtTime = timeline.getClipsAtCurrentTime(currentTime);
-            for (Clip c : allClipsAtTime) {
-                splitClipProxy(c);
-            }
         }
-        refreshTimelineUI();
-        saveProject(); // Auto-save on split
+        if (splits.isEmpty()) return;
+        // One undo step for the whole cut, however many clips it went through.
+        historyManager.execute(new CompositeCommand(splits.size() == 1 ? splits.get(0).getName() : "Split " + splits.size() + " clips",
+                splits, () -> {
+                    refreshTimelineUI();
+                    saveProject();
+                }));
     }
 
     @Override
@@ -4217,13 +4221,6 @@ public class EditorWindow extends Stage implements PropertyContext {
         box.getChildren().addAll(author, badges);
         box.setPrefWidth(84);
         box.setPrefHeight(124);
-    }
-
-    private void splitClipProxy(Clip clip) {
-        historyManager.execute(new SplitClipCommand(timeline, clip, currentTime, () -> {
-            refreshTimelineUI();
-            saveProject();
-        }));
     }
 
     @Override
