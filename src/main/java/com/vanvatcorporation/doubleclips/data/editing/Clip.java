@@ -176,6 +176,12 @@ public class Clip implements Serializable, UnknownKeysHolder {
      * group from one pick. Part of the iOS clip JSON; Android ignores it (and keeps it as an unknown key).
      */
     @Expose public String templateGroup;
+    /**
+     * Clips Grouping (desktop; Android / iOS keep it as an unknown key until ported). Clips that carry the same id form a group:
+     * selecting one selects all, and they move, copy, cut and delete together. A group needs two or more members; an id nobody
+     * else shares means "not grouped" (see ClipGrouping). Not the same thing as {@link #templateGroup}.
+     */
+    @Expose public String groupId;
     @Expose public boolean isReverse;
     /**
      * File name (in the project's Clips folder) of this clip's source reversed as a whole, {@code <clipName>.reversed.mp4},
@@ -277,6 +283,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
         this.isLockedForTemplate = other.isLockedForTemplate;
         this.templateGroup = other.templateGroup;
+        this.groupId = other.groupId;
     }
 
     public String getClipName() {

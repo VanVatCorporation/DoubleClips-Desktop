@@ -37,6 +37,8 @@ public class AppSettings {
     private final StringProperty copyKeybind = new SimpleStringProperty();
     private final StringProperty cutKeybind = new SimpleStringProperty();
     private final StringProperty pasteKeybind = new SimpleStringProperty();
+    private final StringProperty groupKeybind = new SimpleStringProperty();
+    private final StringProperty ungroupKeybind = new SimpleStringProperty();
 
     private AppSettings() {
         prefs = Preferences.userNodeForPackage(AppSettings.class);
@@ -58,6 +60,8 @@ public class AppSettings {
         copyKeybind.set(prefs.get("copy_keybind", "Shortcut+C"));
         cutKeybind.set(prefs.get("cut_keybind", "Shortcut+X"));
         pasteKeybind.set(prefs.get("paste_keybind", "Shortcut+V"));
+        groupKeybind.set(prefs.get("group_keybind", "Shortcut+G"));
+        ungroupKeybind.set(prefs.get("ungroup_keybind", "Shortcut+Shift+G"));
 
         // Save on change
         themeMode.addListener((obs, oldVal, newVal) -> prefs.put("theme_mode", newVal));
@@ -76,6 +80,8 @@ public class AppSettings {
         copyKeybind.addListener((obs, oldVal, newVal) -> prefs.put("copy_keybind", newVal));
         cutKeybind.addListener((obs, oldVal, newVal) -> prefs.put("cut_keybind", newVal));
         pasteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("paste_keybind", newVal));
+        groupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("group_keybind", newVal));
+        ungroupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("ungroup_keybind", newVal));
     }
 
     public static AppSettings getInstance() {
@@ -166,4 +172,12 @@ public class AppSettings {
     public String getPasteKeybind() { return pasteKeybind.get(); }
     public void setPasteKeybind(String value) { pasteKeybind.set(value); }
     public StringProperty togglePasteProperty() { return pasteKeybind; }
+
+    public String getGroupKeybind() { return groupKeybind.get(); }
+    public void setGroupKeybind(String value) { groupKeybind.set(value); }
+    public StringProperty groupKeybindProperty() { return groupKeybind; }
+
+    public String getUngroupKeybind() { return ungroupKeybind.get(); }
+    public void setUngroupKeybind(String value) { ungroupKeybind.set(value); }
+    public StringProperty ungroupKeybindProperty() { return ungroupKeybind; }
 }

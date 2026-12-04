@@ -58,6 +58,8 @@ public class DuplicateTrackCommand implements Command {
             c.endTransition = original.endTransition == null ? null : copyTransition(original.endTransition, c);
             t.clips.add(c);
         }
+        // A duplicate must not join the groups of the original track's clips.
+        com.vanvatcorporation.doubleclips.ClipGrouping.remapForCopy(t.clips, x -> x.groupId, (x, id) -> x.groupId = id);
         return t;                                               // timelineIndex / clip.trackIndex: set by reloadTrackIndex
     }
 

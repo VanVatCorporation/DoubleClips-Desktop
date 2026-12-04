@@ -49,6 +49,8 @@ public class ClipNode extends Pane {
     private final Label   nameLabel;
     private final Label   timecodeLabel;
     private final Rectangle selBorder;
+    /** Dashed coloured outline shown while the clip is part of a group (same colour for the whole group). */
+    private final Rectangle groupMark;
     
     /**
      * Identifies what the current thumbnails / waveform were generated for (tile count, trim,
@@ -131,6 +133,19 @@ public class ClipNode extends Pane {
         selBorder.setStrokeWidth(2.5);
         selBorder.setMouseTransparent(true);
 
+        // ── Group outline ─────────────────────────────────────────────────────
+        groupMark = new Rectangle();
+        groupMark.widthProperty().bind(widthProperty());
+        groupMark.heightProperty().bind(heightProperty());
+        groupMark.setArcWidth(7);
+        groupMark.setArcHeight(7);
+        groupMark.setFill(Color.TRANSPARENT);
+        groupMark.setStroke(Color.TRANSPARENT);
+        groupMark.setStrokeWidth(1.5);
+        groupMark.getStrokeDashArray().setAll(5.0, 3.0);
+        groupMark.setMouseTransparent(true);
+        groupMark.setVisible(false);
+
         // ── Overlay labels ────────────────────────────────────────────────────
         nameLabel = new Label(clip.getClipName());
         nameLabel.getStyleClass().add("clip-name-label");
@@ -189,7 +204,7 @@ public class ClipNode extends Pane {
         javafx.scene.control.Tooltip.install(leftHandle, new javafx.scene.control.Tooltip(trimHint));
         javafx.scene.control.Tooltip.install(rightHandle, new javafx.scene.control.Tooltip(trimHint));
 
-        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, selBorder, leftHandle, rightHandle);
+        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle);
 
         // ── Refresh thumbnails when size changes (zoom) ───────────────────────
         widthProperty().addListener((o, ov, nv)  -> { if (nv.doubleValue() > 0) refreshThumbnails(); });
@@ -210,6 +225,19 @@ public class ClipNode extends Pane {
     }
 
     // ── Public API ─────────────────────────────────────────────────────────────
+
+    /**
+     * Shows or hides the group outline. The colour comes from the group id, so two neighbouring groups look different.
+     *
+     * @param groupId the clip's id; ignored when {@code grouped} is false
+     */
+    public void setGrouped(boolean grouped, String groupId) {
+        groupMark.setVisible(grouped);
+        if (grouped) {
+            int hue = Math.floorMod(groupId == null ? 0 : groupId.hashCode(), 360);
+            groupMark.setStroke(Color.hsb(hue, 0.55, 1.0));
+        }
+    }
 
     /** Select / deselect visual highlight. */
     public void setSelected(boolean selected) {
