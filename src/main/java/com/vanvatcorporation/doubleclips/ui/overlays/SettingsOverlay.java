@@ -153,6 +153,8 @@ public class SettingsOverlay extends StackPane {
         HBox copyRow = createKeybindRow(I18n.t("Copy"), I18n.t("Shortcut to copy elements"), settings.toggleCopyProperty());
         HBox cutRow = createKeybindRow(I18n.t("Cut"), I18n.t("Shortcut to cut elements (they move when you paste)"), settings.toggleCutProperty());
         HBox pasteRow = createKeybindRow(I18n.t("Paste"), I18n.t("Shortcut to paste elements"), settings.togglePasteProperty());
+        HBox groupRow = createKeybindRow(I18n.t("Group"), I18n.t("Shortcut to group the selected clips"), settings.groupKeybindProperty());
+        HBox ungroupRow = createKeybindRow(I18n.t("Ungroup"), I18n.t("Shortcut to ungroup the selected clips"), settings.ungroupKeybindProperty());
         shortcutsGroup.getChildren().addAll(
                 undoRow, new Separator(),
                 redoRow, new Separator(),
@@ -161,7 +163,9 @@ public class SettingsOverlay extends StackPane {
                 togglePlayRow, new Separator(),
                 copyRow, new Separator(),
                 cutRow, new Separator(),
-                pasteRow);
+                pasteRow, new Separator(),
+                groupRow, new Separator(),
+                ungroupRow);
 
         // --- EDITOR LAYOUT ---
         VBox layoutGroup = createGroup(I18n.t("EDITOR LAYOUT"));

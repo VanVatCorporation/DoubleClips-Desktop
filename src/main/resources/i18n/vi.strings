@@ -326,6 +326,13 @@
 "Shortcut to cut elements (they move when you paste)" = "Phím tắt để cắt (chúng được di chuyển khi bạn dán)";
 "Paste" = "Dán";
 "Shortcut to paste elements" = "Phím tắt để dán";
+"Group" = "Nhóm";
+"Ungroup" = "Bỏ nhóm";
+"Shortcut to group the selected clips" = "Phím tắt để nhóm các clip đã chọn";
+"Shortcut to ungroup the selected clips" = "Phím tắt để bỏ nhóm các clip đã chọn";
+"Group clips" = "Nhóm clip";
+"Ungroup clips" = "Bỏ nhóm clip";
+"Group (select 2 or more clips)" = "Nhóm (chọn từ 2 clip)";
 "EDITOR LAYOUT" = "BỐ CỤC TRÌNH CHỈNH SỬA";
 "Restore default layout" = "Khôi phục bố cục mặc định";
 "Dock every panel back in its original place and size (the editor you have open updates right away)" = "Gắn mọi bảng điều khiển về vị trí và kích thước ban đầu (trình chỉnh sửa đang mở sẽ cập nhật ngay)";

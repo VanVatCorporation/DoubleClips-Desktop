@@ -50,6 +50,7 @@ import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
 import javafx.stage.Stage;
 import org.kordamp.ikonli.javafx.FontIcon;
+import com.vanvatcorporation.doubleclips.ClipGrouping;
 import org.kordamp.ikonli.materialdesign2.*;
 import com.vanvatcorporation.doubleclips.history.TrimClipCommand;
 import com.vanvatcorporation.doubleclips.history.MoveClipCommand;
@@ -407,6 +408,12 @@ public class EditorWindow extends Stage implements PropertyContext {
                 event.consume();
             } else if (matchesKeybind(settings.getPasteKeybind(), event)) {
                 handlePaste();
+                event.consume();
+            } else if (matchesKeybind(settings.getUngroupKeybind(), event)) {
+                handleUngroup();
+                event.consume();
+            } else if (matchesKeybind(settings.getGroupKeybind(), event)) {
+                handleGroup();
                 event.consume();
             }
         };
@@ -2272,6 +2279,13 @@ public class EditorWindow extends Stage implements PropertyContext {
         Button deleteTool = buildToolBtn(MaterialDesignT.TRASH_CAN_OUTLINE);
         deleteTool.setOnAction(e -> handleDelete());
 
+        Button groupTool = buildToolBtn(MaterialDesignL.LINK);
+        groupTool.setTooltip(new Tooltip(I18n.t("Group (select 2 or more clips)")));
+        groupTool.setOnAction(e -> handleGroup());
+        Button ungroupTool = buildToolBtn(MaterialDesignL.LINK_OFF);
+        ungroupTool.setTooltip(new Tooltip(I18n.t("Ungroup")));
+        ungroupTool.setOnAction(e -> handleUngroup());
+
         Region toolSpacer = new Region();
         HBox.setHgrow(toolSpacer, Priority.ALWAYS);
 
@@ -2317,7 +2331,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         });
 
-        toolbar.getChildren().addAll(selectTool, sliceTool, trimLeft, trimRight, deleteTool, textTool, keyframeBtn, clearKfBtn,
+        toolbar.getChildren().addAll(selectTool, sliceTool, trimLeft, trimRight, deleteTool, groupTool, ungroupTool, textTool, keyframeBtn, clearKfBtn,
                 toolSpacer, micBtn, previewOptionsBtn, zoomLabel, zoomSlider);
 
         // --- Ruler + Track content ---
@@ -3146,6 +3160,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         java.util.Set<javafx.scene.Node> activeNodes = new java.util.HashSet<>();
         // Clips that exist after this refresh: used to drop deleted clips from the selection
         java.util.Set<Clip> liveClips = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.Map<String, Integer> groupCounts = ClipGrouping.counts(timeline.getAllClips(), gc -> gc.groupId);
 
         for (Track track : timeline.tracks) {
             // Add track band
@@ -3262,6 +3277,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                 node.setMaxHeight(clipH);
 
                 node.setSelected(selectedClips.contains(clip), clip == selectedClip);
+                node.setGrouped(ClipGrouping.isGrouped(clip, groupCounts, gc -> gc.groupId), clip.groupId);
                 node.setOpacity(pendingCut.contains(clip) ? CUT_OPACITY : 1.0);
                 liveClips.add(clip);
                 node.updateKeyframes(pixelsPerSecond);
@@ -3564,9 +3580,21 @@ public class EditorWindow extends Stage implements PropertyContext {
             activeDrag.members.clear();
             activeDrag.ghosts.clear();
 
+            // Right-click (Ctrl+click on a Mac trackpad): the clip menu. The clip is selected first, like in any editor.
+            if (e.isPopupTrigger() || e.getButton() == javafx.scene.input.MouseButton.SECONDARY) {
+                if (!selectedClips.contains(clip)) selectClip(clip);
+                else makePrimary(clip);
+                activeDrag.clip = null;
+                activeDrag.dragging = false;
+                activeDrag.ghost = null;
+                showClipMenu(node, e.getScreenX(), e.getScreenY());
+                e.consume();
+                return;
+            }
+
             if (e.isShortcutDown()) {
-                // Ctrl (Win/Linux) / Cmd (macOS) + click: add to / remove from the selection.
-                toggleClipSelection(clip);
+                // Ctrl (Win/Linux) / Cmd (macOS) + click: add to / remove from the selection (Alt too: just this clip, not its group).
+                toggleClipSelection(clip, !e.isAltDown());
                 if (!selectedClips.contains(clip)) {
                     // It was just removed from the selection: nothing to drag.
                     activeDrag.clip = null;
@@ -3575,8 +3603,11 @@ public class EditorWindow extends Stage implements PropertyContext {
                     e.consume();
                     return;
                 }
+            } else if (e.isAltDown()) {
+                // Alt / Option + click: only this clip, even when it belongs to a group (to move or edit one member alone).
+                selectSingleClip(clip);
             } else if (!selectedClips.contains(clip)) {
-                // Plain click on an unselected clip: it becomes the only selection.
+                // Plain click on an unselected clip: it becomes the only selection (with the rest of its group).
                 selectClip(clip);
             } else {
                 // Plain press on a clip that is already selected: keep the whole selection so it can be dragged
@@ -3822,7 +3853,8 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         selectedClips.clear();
         selectedClips.addAll(marqueeBaseline);
-        selectedClips.addAll(hits);
+        // Touching one member of a group takes the whole group.
+        selectedClips.addAll(ClipGrouping.expand(hits, timeline.getAllClips(), gc -> gc.groupId));
 
         Clip primary = null;
         for (Clip c : hits) primary = c;                       // the last clip the rectangle touched
@@ -3865,8 +3897,17 @@ public class EditorWindow extends Stage implements PropertyContext {
         else selectClip(clip);
     }
 
-    /** Select ONLY this clip. */
+    /** Select this clip and the rest of its group (just the clip when it is not grouped). */
     private void selectClip(Clip clip) {
+        selectClip(clip, true);
+    }
+
+    /** Select ONLY this clip, even when it is part of a group. */
+    private void selectSingleClip(Clip clip) {
+        selectClip(clip, false);
+    }
+
+    private void selectClip(Clip clip, boolean wholeGroup) {
         // Move playhead at the beginning of the clip
         if(currentTime < clip.startTime) {
             updateCurrentTime(clip.startTime);
@@ -3874,6 +3915,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         selectedClips.clear();
         selectedClips.add(clip);
+        if (wholeGroup) selectedClips.addAll(groupMembersOf(clip));
         selectedClip = clip;
         selectedTrack = timeline.tracks.get(clip.trackIndex);
 
@@ -3883,14 +3925,20 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** Ctrl/Cmd+click: add the clip to the selection, or take it out if it is already in. */
     private void toggleClipSelection(Clip clip) {
+        toggleClipSelection(clip, true);
+    }
+
+    /** @param wholeGroup true: the clip's group goes in / out together; false: only this clip */
+    private void toggleClipSelection(Clip clip, boolean wholeGroup) {
+        List<Clip> members = wholeGroup ? groupMembersOf(clip) : java.util.Collections.singletonList(clip);
         if (selectedClips.contains(clip)) {
-            selectedClips.remove(clip);
-            if (selectedClip == clip) {
+            selectedClips.removeAll(members);
+            if (selectedClip != null && !selectedClips.contains(selectedClip)) {
                 selectedClip = null;
                 for (Clip c : selectedClips) selectedClip = c; // last one left becomes the primary
             }
         } else {
-            selectedClips.add(clip);
+            selectedClips.addAll(members);
             selectedClip = clip;
         }
         if (selectedClip != null) selectedTrack = timeline.tracks.get(selectedClip.trackIndex);
@@ -3967,6 +4015,60 @@ public class EditorWindow extends Stage implements PropertyContext {
         return list;
     }
 
+    // ---- Clips Grouping ---------------------------------------------------------------------------------------------
+
+    /** The clip's group in timeline order; just the clip when it is not grouped. */
+    private List<Clip> groupMembersOf(Clip clip) {
+        return ClipGrouping.membersOf(clip, timeline.getAllClips(), gc -> gc.groupId);
+    }
+
+    /** Group the selected clips (two or more). One undo step. */
+    private void handleGroup() {
+        applyGroupPlan("Group clips", ClipGrouping.planGroup(orderedSelection()));
+    }
+
+    /** Ungroup the selected clips. One undo step. */
+    private void handleUngroup() {
+        applyGroupPlan("Ungroup clips", ClipGrouping.planUngroup(orderedSelection(), timeline.getAllClips(), gc -> gc.groupId));
+    }
+
+    private void applyGroupPlan(String name, java.util.Map<Clip, String> plan) {
+        if (plan.isEmpty()) return;
+        final java.util.Map<Clip, String> after = new java.util.LinkedHashMap<>(plan);
+        final java.util.Map<Clip, String> before = new java.util.LinkedHashMap<>();
+        for (Clip c : after.keySet()) before.put(c, c.groupId);
+        executePropertyChange(name, () -> {
+            for (java.util.Map.Entry<Clip, String> en : after.entrySet()) en.getKey().groupId = en.getValue();
+            refreshTimelineUI();
+            saveProject();
+        }, () -> {
+            for (java.util.Map.Entry<Clip, String> en : before.entrySet()) en.getKey().groupId = en.getValue();
+            refreshTimelineUI();
+            saveProject();
+        });
+    }
+
+    /** Right-click menu of a clip. */
+    private void showClipMenu(javafx.scene.Node anchor, double screenX, double screenY) {
+        ContextMenu menu = new ContextMenu();
+        MenuItem copy = new MenuItem(I18n.t("Copy"));
+        copy.setOnAction(e -> handleCopy());
+        MenuItem cut = new MenuItem(I18n.t("Cut"));
+        cut.setOnAction(e -> handleCut());
+        MenuItem paste = new MenuItem(I18n.t("Paste"));
+        paste.setOnAction(e -> handlePaste());
+        MenuItem delete = new MenuItem(I18n.t("Delete"));
+        delete.setOnAction(e -> handleDelete());
+        MenuItem group = new MenuItem(I18n.t("Group"));
+        group.setDisable(selectedClips.size() < 2);
+        group.setOnAction(e -> handleGroup());
+        MenuItem ungroup = new MenuItem(I18n.t("Ungroup"));
+        ungroup.setDisable(ClipGrouping.planUngroup(orderedSelection(), timeline.getAllClips(), gc -> gc.groupId).isEmpty());
+        ungroup.setOnAction(e -> handleUngroup());
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup);
+        menu.show(anchor, screenX, screenY);
+    }
+
     private void handleSplit() {
         // The selected track only, else every track. A clip is split only when the playhead is strictly inside it: a cut on
         // its very start or end would leave a part with no length.
@@ -3980,12 +4082,22 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         }
         if (splits.isEmpty()) return;
+        // Clips that exist before the cut: the new ones are the right-hand halves.
+        final java.util.Set<Clip> clipsBeforeSplit = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        clipsBeforeSplit.addAll(timeline.getAllClips());
         // One undo step for the whole cut, however many clips it went through.
         historyManager.execute(new CompositeCommand(splits.size() == 1 ? splits.get(0).getName() : "Split " + splits.size() + " clips",
                 splits, () -> {
                     refreshTimelineUI();
                     saveProject();
                 }));
+        // Several clips of one group cut at once: their right halves form a group of their own (a lone one stays in the group).
+        // The halves are the same objects on undo / redo, so this needs doing only once.
+        List<Clip> rightHalves = new ArrayList<>();
+        for (Clip rc : timeline.getAllClips()) if (!clipsBeforeSplit.contains(rc)) rightHalves.add(rc);
+        ClipGrouping.separateRightHalves(rightHalves, gc -> gc.groupId, (gc, gid) -> gc.groupId = gid);
+        refreshTimelineUI();
+        saveProject();
     }
 
     @Override
@@ -4326,6 +4438,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             Clip clipToClone = new Clip(selectedClip);
             clipToClone.startTime = Math.max(0f, selectedClip.getDuration() + selectedClip.getStartTime());
             clipToClone.trackIndex = selectedClip.trackIndex;
+            clipToClone.groupId = null;   // a clone is a new clip, not another member of the group
 
             historyManager.execute(new AddClipCommand(timeline, clipToClone, selectedClip.trackIndex, () -> {
                 updateCurrentClipEnd();
@@ -4425,6 +4538,8 @@ public class EditorWindow extends Stage implements PropertyContext {
      * The pasted clips become the selection. One undo step.
      */
     private void pasteClips(List<Clip> pasted) {
+        // The copies form their own groups: they never join the groups of the originals.
+        ClipGrouping.remapForCopy(pasted, gc -> gc.groupId, (gc, gid) -> gc.groupId = gid);
         ClipGroupMath.PastePlan plan = computePastePlan(pasted, null);
 
         List<AddClipsCommand.Entry> entries = new ArrayList<>();
@@ -4571,6 +4686,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
         if (pasteTrack == null) return;
         for (Clip c : pasteTrack.clips) c.filterNullAfterLoad();
+        ClipGrouping.remapForCopy(pasteTrack.clips, gc -> gc.groupId, (gc, gid) -> gc.groupId = gid);
         final Track after = selectedTrackOnly();
         executePropertyChange("Paste Track", () -> {
             int at = after == null ? timeline.tracks.size() : timeline.tracks.indexOf(after) + 1;
