@@ -1202,7 +1202,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         panel.getStyleClass().add("editor-left-panel");
 
         // --- Tool tab strip
-        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Captions" };
+        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Captions", "Translate" };
         HBox tabStrip = new HBox(0);
         tabStrip.getStyleClass().add("editor-tab-strip");
         ToggleGroup tabGroup = new ToggleGroup();
@@ -4152,6 +4152,9 @@ public class EditorWindow extends Stage implements PropertyContext {
             case "Captions":
                 loadCaptionsTab();
                 break;
+            case "Translate":
+                loadTranslateTab();
+                break;
             default:
                 Label placeholder = new Label(tabName + " coming soon!");
                 placeholder.setStyle("-fx-text-fill: -color-fg-muted;");
@@ -4212,6 +4215,53 @@ public class EditorWindow extends Stage implements PropertyContext {
             saveProject();
         }));
         selectClips(clips);
+    }
+
+    // ---- Translate (text clips) ---------------------------------------------------------------------------------
+
+    /** Built once and kept, like the Captions panel: a translation in progress survives a change of tab. */
+    private TranslatePanel translatePanel;
+
+    private void loadTranslateTab() {
+        if (translatePanel == null) translatePanel = new TranslatePanel(translateHost());
+        translatePanel.prefWidthProperty().bind(mediaGrid.widthProperty().subtract(24));
+        mediaGrid.getChildren().add(translatePanel);
+    }
+
+    private TranslatePanel.Host translateHost() {
+        return new TranslatePanel.Host() {
+            @Override public Timeline timeline() { return timeline; }
+            @Override public List<Clip> selectedClips() { return orderedSelection(); }
+            @Override public javafx.stage.Window window() { return EditorWindow.this; }
+            @Override public void replaceTexts(java.util.Map<Clip, String> newText) { applyTranslatedTexts(newText); }
+            @Override public void addTranslatedCopies(java.util.Map<Clip, Clip> copies) { placeTranslatedCopies(copies); }
+        };
+    }
+
+    /** Replaces the text of the clips in one undo step. */
+    private void applyTranslatedTexts(java.util.Map<Clip, String> newText) {
+        final java.util.Map<Clip, String> before = new java.util.LinkedHashMap<>();
+        for (Clip c : newText.keySet()) before.put(c, c.textContent);
+        final java.util.Map<Clip, String> after = new java.util.LinkedHashMap<>(newText);
+        Runnable redo = () -> { for (java.util.Map.Entry<Clip, String> e : after.entrySet()) e.getKey().textContent = e.getValue(); refreshTimelineUI(); saveProject(); };
+        Runnable undo = () -> { for (java.util.Map.Entry<Clip, String> e : before.entrySet()) e.getKey().textContent = e.getValue(); refreshTimelineUI(); saveProject(); };
+        historyManager.execute(new PropertyChangeCommand("Translate text", redo, undo));
+    }
+
+    /** Adds each translated twin on one new track above everything, at the time of its original, as one undo step. */
+    private void placeTranslatedCopies(java.util.Map<Clip, Clip> copies) {
+        if (copies.isEmpty()) return;
+        int track = timeline.tracks.size();
+        List<Clip> twins = new ArrayList<>(copies.values());
+        List<AddClipsCommand.Entry> entries = new ArrayList<>();
+        for (Clip c : twins) entries.add(new AddClipsCommand.Entry(c, track));
+        List<Command> steps = new ArrayList<>();
+        steps.add(new AddClipsCommand(timeline, entries, () -> { }));
+        historyManager.execute(new CompositeCommand("Translate text", steps, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+        selectClips(twins);
     }
 
     private void loadTextPresets() {
