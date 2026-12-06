@@ -126,7 +126,9 @@ public class SourcePreview {
         // Starts as a copy of the project's canvas (kept for a file with no picture); each file then reshapes it
         this.settings = new VideoSettings(projectSettings.videoWidth, projectSettings.videoHeight, projectSettings.frameRate,
                 projectSettings.crf, projectSettings.clipCap, projectSettings.preset, projectSettings.tune);
-        this.settings.isStretchToFull = false;   // the file fits its own canvas exactly
+        this.settings.isStretchToFull = false;   // the file is fitted inside the (square) canvas, see fitCanvasTo
+        this.cropW = projectSettings.videoWidth;
+        this.cropH = projectSettings.videoHeight;
         buildUi();
     }
 
@@ -249,6 +251,8 @@ public class SourcePreview {
         if (c.originalDuration > 0f) c.duration = c.originalDuration;
         if (c.duration <= 0f) c.duration = com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getDefaultClipDuration();
         clip = c;
+        baseProps = new float[] { c.videoProperties.valuePosX, c.videoProperties.valuePosY,
+                c.videoProperties.valueScaleX, c.videoProperties.valueScaleY };
 
         fitCanvasTo(c);
         ensureRenderer();
@@ -375,6 +379,12 @@ public class SourcePreview {
         Clip c = new Clip(clip);
         c.startTime = 0f;
         c.trackIndex = 0;
+        if (baseProps != null) {   // the centring used to show the file in the square canvas is not part of the clip
+            c.videoProperties.valuePosX = baseProps[0];
+            c.videoProperties.valuePosY = baseProps[1];
+            c.videoProperties.valueScaleX = baseProps[2];
+            c.videoProperties.valueScaleY = baseProps[3];
+        }
         if (trimmable()) applyRange(c, in, out);
         return c;
     }
@@ -449,6 +459,7 @@ public class SourcePreview {
             renderer.enableGpuPreview(AppSettings.getInstance().isPreviewUseProxy());
         }
         pictureGroup.getChildren().add(renderer.getRenderPane());
+        applyCrop();
         layoutPicture();
     }
 
@@ -459,7 +470,7 @@ public class SourcePreview {
         double w = b.getWidth() - 32;
         double h = b.getHeight() - 32;
         if (w <= 0 || h <= 0) return;
-        double scale = Math.min(w / settings.videoWidth, h / settings.videoHeight);
+        double scale = Math.min(w / cropW, h / cropH);
         renderer.getRenderPane().setScaleX(scale);
         renderer.getRenderPane().setScaleY(scale);
         pictureGroup.setLayoutX(b.getWidth() / 2.0 - settings.videoWidth / 2.0);
@@ -474,21 +485,49 @@ public class SourcePreview {
      * worker restarts at the new size).
      */
     private void fitCanvasTo(Clip c) {
-        int w = projectSettings.videoWidth, h = projectSettings.videoHeight;
+        // The canvas the renderer works on is ONE fixed square (the project canvas's long side): changing its size restarts the GPU
+        // preview worker, which made every click on a file of another shape slow. The file is drawn fitted inside it, and only the
+        // part of the square that has the file's own shape is shown (a crop, free), so the picture is still exactly the file.
+        int budget = Math.max(2, Math.max(projectSettings.videoWidth, projectSettings.videoHeight) & ~1);
+        int w = budget, h = budget;
         if (c.type != ClipType.AUDIO && c.width > 0 && c.height > 0) {
-            double budget = Math.max(projectSettings.videoWidth, projectSettings.videoHeight);
-            double k = Math.min(1.0, budget / Math.max(c.width, c.height));
+            double k = Math.min(1.0, (double) budget / Math.max(c.width, c.height));
             w = Math.max(2, ((int) Math.round(c.width * k)) & ~1);
             h = Math.max(2, ((int) Math.round(c.height * k)) & ~1);
+        } else if (c.type == ClipType.AUDIO) {
+            w = Math.max(2, projectSettings.videoWidth & ~1);
+            h = Math.max(2, projectSettings.videoHeight & ~1);
         }
-        boolean changed = w != settings.videoWidth || h != settings.videoHeight || settings.frameRate != projectSettings.frameRate;
-        settings.videoWidth = w;
-        settings.videoHeight = h;
+        boolean changed = budget != settings.videoWidth || budget != settings.videoHeight || settings.frameRate != projectSettings.frameRate;
+        settings.videoWidth = budget;
+        settings.videoHeight = budget;
         settings.frameRate = projectSettings.frameRate;
+        cropW = Math.min(w, budget);
+        cropH = Math.min(h, budget);
+        // The renderer draws a clip from the canvas's top-left corner at its own size. Fit it inside the square and centre it,
+        // so the centred crop below shows exactly the file (before this the picture sat in a corner, partly outside the crop).
+        if (c.type != ClipType.AUDIO && c.width > 0 && c.height > 0 && c.videoProperties != null) {
+            c.videoProperties.valueScaleX = (float) ((double) w / c.width);
+            c.videoProperties.valueScaleY = (float) ((double) h / c.height);
+            c.videoProperties.valuePosX = (budget - w) / 2f;
+            c.videoProperties.valuePosY = (budget - h) / 2f;
+        }
         if (changed && renderer != null) {
             renderer.applyVideoSettings();
-            layoutPicture();
         }
+        applyCrop();
+        layoutPicture();
+    }
+
+    private double cropW = 2, cropH = 2;
+    private float[] baseProps;   // the file's own position / scale, before it was centred for this view
+
+    /** Shows only the file-shaped part (centred) of the square canvas. */
+    private void applyCrop() {
+        if (renderer == null) return;
+        double square = settings.videoWidth;
+        javafx.scene.shape.Rectangle crop = new javafx.scene.shape.Rectangle((square - cropW) / 2.0, (square - cropH) / 2.0, cropW, cropH);
+        renderer.getRenderPane().setClip(crop);
     }
 
     /** The project's canvas size changed: the long side this view uses follows. */
