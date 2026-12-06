@@ -89,6 +89,37 @@ public class ClipNode extends Pane {
     private final Rectangle leftHandle;
     private final Rectangle rightHandle;
 
+    /** The corners of a clip (the arc is twice the radius). */
+    private static final double CLIP_ARC = 14;
+    private static final javafx.css.PseudoClass SELECTED_PSEUDO = javafx.css.PseudoClass.getPseudoClass("selected");
+
+    /** clip-video, clip-text, ...: what editor-studio.css colours the clip by. */
+    private static String kindStyleClass(com.vanvatcorporation.doubleclips.data.editing.ClipType type) {
+        if (type == null) return "clip-video";
+        return switch (type) {
+            case VIDEO -> "clip-video";
+            case AUDIO -> "clip-audio";
+            case IMAGE -> "clip-image";
+            case TEXT -> "clip-text";
+            case EFFECT -> "clip-effect";
+            case SCENE_3D -> "clip-scene";
+            case TRANSITION -> "clip-transition";
+        };
+    }
+
+    /** A short dark line in the middle of a trim handle, shown with it. */
+    private Rectangle trimGrip(Rectangle handle) {
+        Rectangle grip = new Rectangle(2, 14);
+        grip.getStyleClass().add("clip-trim-grip");
+        grip.setArcWidth(2);
+        grip.setArcHeight(2);
+        grip.setMouseTransparent(true);
+        grip.translateXProperty().bind(handle.translateXProperty().add(handle.widthProperty().subtract(2).divide(2)));
+        grip.layoutYProperty().bind(heightProperty().subtract(14).divide(2));
+        grip.visibleProperty().bind(handle.visibleProperty());
+        return grip;
+    }
+
     public ClipNode(Clip clip, PropertyContext context) {
         this.clip = clip;
         this.context = context;
@@ -97,8 +128,8 @@ public class ClipNode extends Pane {
         Rectangle bg = new Rectangle();
         bg.widthProperty().bind(widthProperty());
         bg.heightProperty().bind(heightProperty());
-        bg.setArcWidth(7);
-        bg.setArcHeight(7);
+        bg.setArcWidth(CLIP_ARC);
+        bg.setArcHeight(CLIP_ARC);
         bg.getStyleClass().add("clip-bg");
 
         // ── Thumbnail strip ───────────────────────────────────────────────────
@@ -113,6 +144,8 @@ public class ClipNode extends Pane {
         Rectangle thumbMask = new Rectangle();
         thumbMask.widthProperty().bind(widthProperty());
         thumbMask.heightProperty().bind(heightProperty());
+        thumbMask.setArcWidth(CLIP_ARC);
+        thumbMask.setArcHeight(CLIP_ARC);
         thumbnailRow.setClip(thumbMask);
 
         // ── Dark gradient scrim so labels are readable ────────────────────────
@@ -126,8 +159,9 @@ public class ClipNode extends Pane {
         selBorder = new Rectangle();
         selBorder.widthProperty().bind(widthProperty());
         selBorder.heightProperty().bind(heightProperty());
-        selBorder.setArcWidth(7);
-        selBorder.setArcHeight(7);
+        selBorder.setArcWidth(CLIP_ARC);
+        selBorder.setArcHeight(CLIP_ARC);
+        selBorder.getStyleClass().add("clip-sel-border");
         selBorder.setFill(Color.TRANSPARENT);
         selBorder.setStroke(Color.TRANSPARENT);
         selBorder.setStrokeWidth(2.5);
@@ -137,8 +171,8 @@ public class ClipNode extends Pane {
         groupMark = new Rectangle();
         groupMark.widthProperty().bind(widthProperty());
         groupMark.heightProperty().bind(heightProperty());
-        groupMark.setArcWidth(7);
-        groupMark.setArcHeight(7);
+        groupMark.setArcWidth(CLIP_ARC);
+        groupMark.setArcHeight(CLIP_ARC);
         groupMark.setFill(Color.TRANSPARENT);
         groupMark.setStroke(Color.TRANSPARENT);
         groupMark.setStrokeWidth(1.5);
@@ -189,6 +223,7 @@ public class ClipNode extends Pane {
         double handleWidth = 12.0;
         leftHandle = new Rectangle(handleWidth, 0);
         leftHandle.heightProperty().bind(heightProperty());
+        leftHandle.getStyleClass().add("clip-trim-handle");
         leftHandle.setFill(Color.web("#00D4FF"));
         leftHandle.setCursor(Cursor.H_RESIZE);
         leftHandle.setVisible(false);
@@ -196,6 +231,7 @@ public class ClipNode extends Pane {
         rightHandle = new Rectangle(handleWidth, 0);
         rightHandle.heightProperty().bind(heightProperty());
         rightHandle.translateXProperty().bind(widthProperty().subtract(handleWidth));
+        rightHandle.getStyleClass().add("clip-trim-handle");
         rightHandle.setFill(Color.web("#00D4FF"));
         rightHandle.setCursor(Cursor.H_RESIZE);
         rightHandle.setVisible(false);
@@ -204,13 +240,17 @@ public class ClipNode extends Pane {
         javafx.scene.control.Tooltip.install(leftHandle, new javafx.scene.control.Tooltip(trimHint));
         javafx.scene.control.Tooltip.install(rightHandle, new javafx.scene.control.Tooltip(trimHint));
 
-        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle);
+        // A notch on each trim handle, so it reads as something to grab
+        Rectangle leftGrip = trimGrip(leftHandle);
+        Rectangle rightGrip = trimGrip(rightHandle);
+
+        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle, leftGrip, rightGrip);
 
         // ── Refresh thumbnails when size changes (zoom) ───────────────────────
         widthProperty().addListener((o, ov, nv)  -> { if (nv.doubleValue() > 0) refreshThumbnails(); });
         heightProperty().addListener((o, ov, nv) -> { if (nv.doubleValue() > 0) refreshThumbnails(); });
 
-        getStyleClass().add("clip-node");
+        getStyleClass().addAll("clip-node", kindStyleClass(clip.type));
         // Only the clip's own shape takes clicks, not the bounds of everything drawn inside it.
         setPickOnBounds(false);
         refreshLabels();
@@ -218,7 +258,10 @@ public class ClipNode extends Pane {
 
     /** Refresh name and duration labels. */
     public void refreshLabels() {
-        nameLabel.setText(clip.getClipName());
+        // A text clip shows what it says (all text clips share a name); everything else its file
+        boolean text = clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.TEXT
+                && clip.textContent != null && !clip.textContent.isBlank();
+        nameLabel.setText(text ? "T   " + clip.textContent.replace('\n', ' ').strip() : clip.getClipName());
         // A feature being pre-processed (optical flow, motion blur...) shows its progress beside the duration.
         String busy = com.vanvatcorporation.doubleclips.ClipProcessingTracker.get().clipLabel(clip);
         timecodeLabel.setText(busy == null ? formatDuration(clip.duration) : formatDuration(clip.duration) + "   " + busy);
@@ -250,6 +293,7 @@ public class ClipNode extends Pane {
      */
     public void setSelected(boolean selected, boolean showTrimHandles) {
         selBorder.setStroke(selected ? Color.web("#00D4FF") : Color.TRANSPARENT);
+        pseudoClassStateChanged(SELECTED_PSEUDO, selected);   // editor-studio.css draws the selection from this
         leftHandle.setVisible(selected && showTrimHandles);
         rightHandle.setVisible(selected && showTrimHandles);
         if (selected) toFront();

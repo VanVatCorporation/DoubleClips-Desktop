@@ -135,7 +135,7 @@ public class SourcePreview {
     // ── UI ──────────────────────────────────────────────────────────────
 
     private void buildUi() {
-        overlay.setStyle("-fx-background-color: #aaaaaa;");
+        overlay.getStyleClass().add("source-overlay");
         overlay.setMinSize(0, 0);
         pictureGroup.setManaged(false);
         audioLabel.setStyle("-fx-text-fill: white; -fx-font-size: 14px; -fx-background-color: rgba(0,0,0,0.55);"
@@ -159,8 +159,8 @@ public class SourcePreview {
         durationLabel.getStyleClass().add("timecode-label");
         Label sep = new Label("/");
         sep.setStyle("-fx-text-fill: -color-fg-muted;");
-        playBtn.setGraphic(new FontIcon(MaterialDesignP.PLAY_CIRCLE_OUTLINE));
-        playBtn.getStyleClass().addAll("button-transparent", "play-button-main");
+        playBtn.setGraphic(new FontIcon(MaterialDesignP.PLAY));
+        playBtn.getStyleClass().add("play-button-main");
         playBtn.setOnAction(e -> togglePlay());
         Region left = new Region();
         Region right = new Region();
@@ -416,7 +416,7 @@ public class SourcePreview {
         if (time < in - 0.0005f || time >= playEnd() - 0.0005f) time = in;
         playing = true;
         lastNanos = 0;
-        playBtn.setGraphic(new FontIcon(MaterialDesignP.PAUSE_CIRCLE_OUTLINE));
+        playBtn.setGraphic(new FontIcon(MaterialDesignP.PAUSE));
         timer.start();
     }
 
@@ -425,7 +425,7 @@ public class SourcePreview {
         playing = false;
         timer.stop();
         lastNanos = 0;
-        playBtn.setGraphic(new FontIcon(MaterialDesignP.PLAY_CIRCLE_OUTLINE));
+        playBtn.setGraphic(new FontIcon(MaterialDesignP.PLAY));
         if (renderer != null && clip != null) renderer.updateTime(time, true);   // a seek stops the sound
         updateBar();
     }

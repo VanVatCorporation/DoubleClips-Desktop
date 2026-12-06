@@ -31,9 +31,17 @@ public class PropertyPanel extends VBox {
 
     /** The tabs of a selected clip's panel (CapCut style). Mask, Blend and Effect are for video, image and text clips; Background for video and image clips. */
     private enum Tab {
-        PROPERTIES("Properties"), AUDIO("Audio"), MASK("Mask"), BLEND("Blend"), EFFECT("Effect"), BACKGROUND("Background"), MOTION("Motion"), ANIMATION("Animation");
+        PROPERTIES("Properties", org.kordamp.ikonli.materialdesign2.MaterialDesignT.TUNE_VARIANT),
+        AUDIO("Audio", org.kordamp.ikonli.materialdesign2.MaterialDesignW.WAVEFORM),
+        MASK("Mask", org.kordamp.ikonli.materialdesign2.MaterialDesignS.SELECTION_ELLIPSE),
+        BLEND("Blend", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CIRCLE_HALF_FULL),
+        EFFECT("Effect", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CREATION),
+        BACKGROUND("Background", org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAYERS_OUTLINE),
+        MOTION("Motion", org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOTION_PLAY_OUTLINE),
+        ANIMATION("Animation", org.kordamp.ikonli.materialdesign2.MaterialDesignA.ANIMATION_PLAY_OUTLINE);
         final String title;
-        Tab(String title) { this.title = title; }
+        final org.kordamp.ikonli.Ikon icon;
+        Tab(String title, org.kordamp.ikonli.Ikon icon) { this.title = title; this.icon = icon; }
     }
 
     private Tab activeTab = Tab.PROPERTIES;
@@ -89,14 +97,17 @@ public class PropertyPanel extends VBox {
         tabStrip.getChildren().clear();
         ToggleGroup group = new ToggleGroup();
         for (Tab tab : available) {
-            ToggleButton tb = new ToggleButton(I18n.t(tab.title));
+            // An even row of icons: every tab fits however narrow the panel is, and the open tab's name heads its content
+            boolean open = tab == activeTab;
+            ToggleButton tb = new ToggleButton();
+            tb.setGraphic(new org.kordamp.ikonli.javafx.FontIcon(tab.icon));
             tb.setToggleGroup(group);
-            tb.getStyleClass().add("editor-tab");
+            tb.getStyleClass().add("inspector-tab");
+            tb.setTooltip(new javafx.scene.control.Tooltip(I18n.t(tab.title)));
             tb.setMinWidth(0);
             tb.setMaxWidth(Double.MAX_VALUE);
-            tb.setStyle("-fx-font-size: 11px;");
             HBox.setHgrow(tb, Priority.ALWAYS);
-            tb.setSelected(tab == activeTab);
+            tb.setSelected(open);
             tb.setOnAction(e -> {
                 tb.setSelected(true); // a tab can't be switched off by clicking it again
                 if (tab == activeTab) return;
@@ -126,10 +137,25 @@ public class PropertyPanel extends VBox {
             }
         }
         if (selectedClip == null) {
+            // Nothing selected: say what this panel is for, and how to fill it
+            javafx.scene.layout.StackPane art = new javafx.scene.layout.StackPane(
+                    new org.kordamp.ikonli.javafx.FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignC.CURSOR_DEFAULT_CLICK_OUTLINE));
+            art.getStyleClass().add("inspector-empty-art");
+            Label title = new Label(I18n.t("Nothing selected"));
+            title.getStyleClass().add("inspector-empty-title");
             Label placeholder = new Label(I18n.t("Select a clip, or a transition between two clips, to view properties"));
             placeholder.setWrapText(true);
-            placeholder.getStyleClass().add("text-muted");
-            getChildren().add(placeholder);
+            placeholder.getStyleClass().add("inspector-empty-hint");
+            placeholder.setMaxWidth(230);
+            Label keys = new Label(I18n.t("Ctrl / Cmd + click, or drag a box on the timeline, to pick several clips"));
+            keys.setWrapText(true);
+            keys.setMaxWidth(230);
+            keys.getStyleClass().add("inspector-empty-keys");
+            javafx.scene.layout.VBox empty = new javafx.scene.layout.VBox(art, title, placeholder, keys);
+            empty.getStyleClass().add("inspector-empty");
+            empty.setMaxWidth(Double.MAX_VALUE);
+            javafx.scene.layout.VBox.setMargin(keys, new javafx.geometry.Insets(6, 0, 0, 0));
+            getChildren().add(empty);
             return;
         }
 
@@ -147,8 +173,7 @@ public class PropertyPanel extends VBox {
         }
 
         Label sectionTitle = new Label(I18n.t("Clip Properties"));
-        sectionTitle.getStyleClass().add("text-bold");
-        sectionTitle.setStyle("-fx-font-size: 16px;");
+        sectionTitle.getStyleClass().add("inspector-title");
 
         VBox fields = new VBox(10);
         fields.getChildren().add(buildSectionDivider(I18n.t("Basic")));
@@ -337,8 +362,7 @@ public class PropertyPanel extends VBox {
 
     private Label tabTitle(String text) {
         Label title = new Label(text);
-        title.getStyleClass().add("text-bold");
-        title.setStyle("-fx-font-size: 16px;");
+        title.getStyleClass().add("inspector-title");
         return title;
     }
 
@@ -1494,11 +1518,11 @@ public class PropertyPanel extends VBox {
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(12, 0, 4, 0));
         Label lbl = new Label(label);
-        lbl.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -color-fg-subtle;");
+        lbl.getStyleClass().add("inspector-section-title");
         Region line = new Region();
         line.setPrefHeight(1);
         line.setMaxHeight(1);
-        line.setStyle("-fx-background-color: -color-fg-subtle;");
+        line.getStyleClass().add("inspector-section-line");
         HBox.setHgrow(line, Priority.ALWAYS);
         row.getChildren().addAll(lbl, line);
         return row;
