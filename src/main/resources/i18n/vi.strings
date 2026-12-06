@@ -700,3 +700,31 @@
 "There was nothing to translate." = "Không có gì để dịch.";
 "The translation failed, so the captions are in the original language." = "Dịch thất bại nên phụ đề giữ nguyên ngôn ngữ gốc.";
 "The translation stopped early, so some captions are in the original language." = "Việc dịch dừng giữa chừng nên một số phụ đề giữ nguyên ngôn ngữ gốc.";
+
+/* Translate tab */
+"Translate" = "Dịch";
+"Translate text" = "Dịch văn bản";
+"Which text" = "Văn bản nào";
+"Selected text and its group" = "Văn bản đã chọn và cả nhóm của nó";
+"All text on the timeline" = "Toàn bộ văn bản trên dòng thời gian";
+"From (the language of the text)" = "Từ (ngôn ngữ của văn bản)";
+"Translate to" = "Dịch sang";
+"Result" = "Kết quả";
+"Replace the text" = "Thay thế văn bản";
+"Keep the original, add the translation on a new track" = "Giữ bản gốc, thêm bản dịch trên một track mới";
+"%d text clips, %d different texts" = "%d clip văn bản, %d đoạn khác nhau";
+"%d text clips translated" = "Đã dịch %d clip văn bản";
+"%d texts were too long to translate and were left as they are." = "%d đoạn quá dài nên không dịch và được giữ nguyên.";
+"The rest was not translated." = "Phần còn lại chưa được dịch.";
+"Canceled before the end: the rest was not translated." = "Đã hủy trước khi xong: phần còn lại chưa được dịch.";
+"Canceled." = "Đã hủy.";
+"Sign in from the Profile tab to translate text." = "Hãy đăng nhập ở tab Hồ sơ để dịch văn bản.";
+"Translation is offline right now. Try again in a little while." = "Dịch thuật đang tạm ngừng. Hãy thử lại sau ít phút.";
+"Select the text clips to translate on the timeline." = "Hãy chọn các clip văn bản cần dịch trên dòng thời gian.";
+"There is no text on the timeline." = "Không có văn bản nào trên dòng thời gian.";
+"None of that text can be translated (each text can have at most %d characters)." = "Không thể dịch văn bản này (mỗi đoạn tối đa %d ký tự).";
+"Choose two different languages." = "Hãy chọn hai ngôn ngữ khác nhau.";
+"Accept the Terms of Service to translate text. Signing in again will ask you." = "Hãy chấp nhận Điều khoản dịch vụ để dịch văn bản. Đăng nhập lại sẽ hỏi bạn.";
+"This needs about %s credits, more than the %s your plan allows in one day. Select less text, or get more resources." = "Việc này cần khoảng %s tín dụng, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn ít văn bản hơn, hoặc nhận thêm tài nguyên.";
+
+"Computing quota: translation spends compute credits from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: dịch thuật dùng tín dụng tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Giá hiển thị chỉ là ước tính; số thực tế được tính sau. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
