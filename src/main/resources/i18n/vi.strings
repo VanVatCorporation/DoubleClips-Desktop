@@ -728,3 +728,20 @@
 "This needs about %s credits, more than the %s your plan allows in one day. Select less text, or get more resources." = "Việc này cần khoảng %s tín dụng, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn ít văn bản hơn, hoặc nhận thêm tài nguyên.";
 
 "Computing quota: translation spends compute credits from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: dịch thuật dùng tín dụng tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Giá hiển thị chỉ là ước tính; số thực tế được tính sau. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
+
+/* Folders in project files and Assets */
+"New folder..." = "Thư mục mới...";
+"Move to folder..." = "Chuyển vào thư mục...";
+"Move to folder" = "Chuyển vào thư mục";
+"Folder:" = "Thư mục:";
+"Moved to %s" = "Đã chuyển vào %s";
+"Delete folder..." = "Xóa thư mục...";
+"%d file" = "%d tệp";
+"%d files" = "%d tệp";
+"Use this folder" = "Dùng thư mục này";
+"This folder has no video, image or audio files." = "Thư mục này không có video, ảnh hay âm thanh.";
+"The folder is bigger than the app takes in one go, so only the first part was added." = "Thư mục lớn hơn mức ứng dụng lấy một lần nên chỉ thêm phần đầu.";
+"“%1$s” was added to the files of %2$s (%3$d files)." = "Đã thêm “%1$s” vào tệp của %2$s (%3$d tệp).";
+"Which project should get this folder?" = "Thêm thư mục này vào dự án nào?";
+"Folder" = "Thư mục";
+"Folders" = "Thư mục";

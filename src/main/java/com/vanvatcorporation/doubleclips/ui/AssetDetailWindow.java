@@ -131,8 +131,21 @@ public final class AssetDetailWindow {
         title.setStyle("-fx-font-size: 22px; -fx-font-weight: bold;");
         title.setWrapText(true);
 
-        Label meta = new Label(I18n.t(asset.kind.singular) + "  \u00b7  " + AssetUi.size(asset.size)
+        Label meta = new Label(I18n.t(asset.kind.singular) + (asset.kind.isFolder() ? "" : "  \u00b7  " + AssetUi.size(asset.size))
                 + "  \u00b7  \u2193 " + AssetUi.count(asset.downloads));
+        if (asset.kind.isFolder()) {
+            // what is inside, once the tree is known
+            Thread t = new Thread(() -> {
+                try {
+                    com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderTree tree = DoubleClipsDrive.assets.tree(asset);
+                    String line = I18n.t(asset.kind.singular) + "  \u00b7  " + I18n.f(tree.fileCount == 1 ? "%d file" : "%d files", tree.fileCount)
+                            + "  \u00b7  " + AssetUi.size(tree.totalSize) + "  \u00b7  \u2193 " + AssetUi.count(asset.downloads);
+                    Platform.runLater(() -> meta.setText(line));
+                } catch (IOException | RuntimeException ignored) { /* the summary is a nicety */ }
+            }, "asset-folder-summary");
+            t.setDaemon(true);
+            t.start();
+        }
         meta.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
 
         VBox box = new VBox(8, title, meta);
@@ -162,9 +175,10 @@ public final class AssetDetailWindow {
     private Region buildActions() {
         getButton.getStyleClass().add("app-button-primary");
         getButton.setText(getLabel());
-        getButton.setOnAction(e -> get(false));
+        getButton.setOnAction(e -> { if (asset.kind.isFolder()) getFolder(); else get(false); });
 
         saveButton.getStyleClass().add("app-button");
+        if (asset.kind.isFolder()) { saveButton.setVisible(false); saveButton.setManaged(false); }
         saveButton.setOnAction(e -> get(true));
 
         MenuButton more = new MenuButton();
@@ -271,6 +285,8 @@ public final class AssetDetailWindow {
                 case PACK:
                     showNotice(I18n.f("Animation pack \u201c%s\u201d installed. Its animations are in the animation lists.", AssetLibrary.installPack(file)), false);
                     break;
+                case FOLDER:
+                    break;   // handled by getFolder()
                 default:
                     if (target != null) {
                         showNotice(target.add(file, asset.kind), false);
@@ -288,6 +304,58 @@ public final class AssetDetailWindow {
         } catch (AssetLibrary.InstallException e) {
             showNotice(e.getMessage(), true);
         }
+    }
+
+    // ---- folder assets -----------------------------------------------------------------------------------
+
+    /** Folder: into the open project, or into the project the user picks on the Assets tab. */
+    private void getFolder() {
+        if (busy || !requireSignIn()) return;
+        ProjectData project = target != null ? target.project() : pickProject();
+        if (project == null) return;
+        setBusy(true);
+        notice.setManaged(false);
+        notice.setVisible(false);
+        TransferProgressWindow progress = new TransferProgressWindow(stage, I18n.t("Downloading") + " - " + asset.title);
+        progress.show();
+        AtomicBoolean cancel = progress.cancelFlag();
+        Thread t = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderTree tree = DoubleClipsDrive.assets.tree(asset);
+                List<com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderEntry> files = new ArrayList<>();
+                for (com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderEntry e : tree.items) if (!e.isFolder) files.add(e);
+                if (files.isEmpty()) throw new AssetLibrary.InstallException(I18n.t("This folder has no video, image or audio files."));
+                String root = AssetLibrary.beginFolder(project, tree.root);
+                for (com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderEntry e : tree.items) if (e.isFolder) AssetLibrary.addFolderDir(project, root, e.path);
+                for (int i = 0; i < files.size(); i++) {
+                    if (cancel.get()) throw new CancellationException();
+                    com.vanvatcorporation.doubleclips.drive.AssetsClient.FolderEntry entry = files.get(i);
+                    final double fraction = (double) i / files.size();
+                    progress.post(I18n.f("Downloading %s", entry.path), fraction);
+                    File file = DoubleClipsDrive.assets.downloadEntry(asset, entry, i == 0, null, cancel);
+                    AssetLibrary.addFolderFile(project, root, entry.path, file);
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();   // the project has its own copy: the cache doesn't keep a second one
+                }
+                String line = I18n.f("\u201c%1$s\u201d was added to the files of %2$s (%3$d files).", root, project.getProjectTitle(), files.size())
+                        + (tree.truncated ? " " + I18n.t("The folder is bigger than the app takes in one go, so only the first part was added.") : "");
+                Platform.runLater(() -> {
+                    progress.close();
+                    setBusy(false);
+                    showNotice(line, false);
+                    if (target != null) target.onFilesAdded();
+                });
+            } catch (CancellationException stopped) {
+                Platform.runLater(() -> { progress.close(); setBusy(false); });
+            } catch (AssetLibrary.InstallException e) {
+                Platform.runLater(() -> { progress.close(); setBusy(false); showNotice(e.getMessage(), true); });
+            } catch (IOException | RuntimeException e) {
+                String message = DriveError.describe(e);
+                Platform.runLater(() -> { progress.close(); setBusy(false); showNotice(message, true); });
+            }
+        }, "asset-folder-download");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void saveAs(File file) {
@@ -322,7 +390,7 @@ public final class AssetDetailWindow {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(stage);
         dialog.setTitle(I18n.t("Add to project"));
-        dialog.getDialogPane().setContent(new VBox(10, new Label(I18n.t("Which project should get this font?")), box));
+        dialog.getDialogPane().setContent(new VBox(10, new Label(I18n.t(asset.kind.isFolder() ? "Which project should get this folder?" : "Which project should get this font?")), box));
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         Optional<ButtonType> answer = dialog.showAndWait();
         return answer.isPresent() && answer.get() == ButtonType.OK ? box.getValue() : null;

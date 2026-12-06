@@ -20,6 +20,7 @@ final class AssetUi {
             case AUDIO: return MaterialDesignM.MUSIC_NOTE;
             case FONT: return MaterialDesignF.FORMAT_TEXT;
             case EFFECT: return MaterialDesignS.STAR;
+            case FOLDER: return MaterialDesignF.FOLDER;
             default: return MaterialDesignF.FOLDER;
         }
     }

@@ -130,6 +130,51 @@ public final class AssetLibrary {
         }
     }
 
+    // ---- folders -----------------------------------------------------------------------------------------
+
+    /** A relative path from the server ("Intro/a.mp4") is only used when no piece of it can climb out of the folder. */
+    public static boolean isSafePath(String path) {
+        if (path == null || path.isEmpty() || path.startsWith("/") || path.indexOf('\\') >= 0 || path.indexOf('\0') >= 0) return false;
+        for (String piece : path.split("/", -1)) {
+            if (piece.trim().isEmpty() || piece.equals(".") || piece.equals("..") || piece.matches(".*[:*?\"<>|].*")) return false;
+        }
+        return true;
+    }
+
+    /** Makes Clips/&lt;name&gt; for a folder asset (a taken name gets " (1)") and returns its name. */
+    public static String beginFolder(ProjectData project, String name) throws InstallException {
+        File clips = ProjectLibrary.clipsDirectory(project.getProjectPath());
+        String clean = ProjectLibrary.safeFileName(name == null || name.trim().isEmpty() ? "Folder" : name);
+        File dir = new File(clips, clean);
+        for (int i = 1; dir.exists(); i++) dir = new File(clips, clean + " (" + i + ")");
+        if (!dir.mkdirs()) throw new InstallException("Couldn't create the folder in the project.");
+        return dir.getName();
+    }
+
+    /** Makes a (possibly empty) sub-folder of a folder asset under Clips/&lt;root&gt;/. */
+    public static void addFolderDir(ProjectData project, String root, String path) throws InstallException {
+        if (!isSafePath(path)) throw new InstallException("This folder has a name the app can't use.");
+        File dir = new File(new File(ProjectLibrary.clipsDirectory(project.getProjectPath()), root), safePath(path));
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new InstallException("Couldn't create the folder in the project.");
+    }
+
+    /** Copies a downloaded file to Clips/&lt;root&gt;/&lt;path&gt; (never over another file). */
+    public static void addFolderFile(ProjectData project, String root, String path, File file) throws InstallException {
+        if (!isSafePath(path)) throw new InstallException("This folder has a name the app can't use.");
+        try {
+            ProjectLibrary.copyIn(file, project.getProjectPath(), ProjectLibrary.join(root, ProjectLibrary.parentOf(safePath(path))), ProjectLibrary.safeFileName(ProjectLibrary.leafOf(path)));
+        } catch (ProjectLibrary.LibraryException e) {
+            throw new InstallException(e.getMessage());
+        }
+    }
+
+    /** Each piece of a server path in the file-name form the pipeline accepts (the same one the Import button uses). */
+    private static String safePath(String path) {
+        StringBuilder out = new StringBuilder();
+        for (String piece : path.split("/")) out.append(out.length() == 0 ? "" : "/").append(ProjectLibrary.safeFileName(piece));
+        return out.toString();
+    }
+
     // ---- helpers -----------------------------------------------------------------------------------------
 
     private static String readUtf8(File file) throws IOException {

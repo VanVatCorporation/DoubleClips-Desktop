@@ -117,15 +117,77 @@ public final class ProjectLibrary {
     /** Every media file in Clips; folders, hidden files and files that are not media are not part of the library. */
     public static List<Item> scan(String projectPath) {
         List<Item> items = new ArrayList<>();
-        File[] files = clipsDirectory(projectPath).listFiles();
-        if (files == null) return items;
+        scanInto(clipsDirectory(projectPath), "", items, null);
+        return items;
+    }
+
+    /** Every folder under Clips as a path inside Clips ("Intro", "Intro/B-roll"). */
+    public static List<String> folders(String projectPath) {
+        List<String> folders = new ArrayList<>();
+        scanInto(clipsDirectory(projectPath), "", new ArrayList<>(), folders);
+        java.util.Collections.sort(folders, String.CASE_INSENSITIVE_ORDER);
+        return folders;
+    }
+
+    private static void scanInto(File directory, String prefix, List<Item> items, List<String> folders) {
+        File[] files = directory.listFiles();
+        if (files == null) return;
         for (File f : files) {
-            if (f.isDirectory() || f.getName().startsWith(".")) continue;
+            if (f.getName().startsWith(".")) continue;
+            String name = join(prefix, f.getName());
+            if (f.isDirectory()) {
+                if (folders != null) folders.add(name);
+                scanInto(f, name, items, folders);
+                continue;
+            }
             Kind kind = Kind.ofName(f.getName());
             if (kind == Kind.OTHER) continue;
-            items.add(new Item(f.getName(), f, kind, f.length(), f.lastModified()));
+            items.add(new Item(name, f, kind, f.length(), f.lastModified()));
         }
-        return items;
+    }
+
+    // ---- folders (a file's name is its path inside Clips: "Intro/a.mp4") --------------------------------------
+
+    public static String parentOf(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? "" : path.substring(0, slash);
+    }
+
+    public static String leafOf(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    public static String join(String folder, String name) {
+        return folder == null || folder.isEmpty() ? name : folder + "/" + name;
+    }
+
+    /** Makes {@code parent/name} under Clips and returns its path inside Clips. */
+    public static String createFolder(String name, String parent, String projectPath) throws LibraryException {
+        String clean = validatedName(name, "");
+        File dir = new File(clipsDirectory(projectPath), join(parent, clean));
+        if (dir.exists()) throw new LibraryException("There is already a folder or file called \"" + clean + "\" here.");
+        if (!dir.mkdirs()) throw new LibraryException("Couldn't create the folder.");
+        return join(parent, clean);
+    }
+
+    /** Deletes a folder, everything in it and the preview files of those files. */
+    public static void deleteFolder(String folder, String projectPath) {
+        for (Item item : scan(projectPath)) {
+            if (item.name.startsWith(folder + "/")) for (File preview : previewFiles(item.name, projectPath)) preview.delete();
+        }
+        deleteTree(new File(clipsDirectory(projectPath), folder));
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    /** The name a file would have in another folder. */
+    public static String movedName(String name, String folder) {
+        return join(folder, leafOf(name));
     }
 
     // ---- names -----------------------------------------------------------------------------------
@@ -180,18 +242,28 @@ public final class ProjectLibrary {
      * standing in for the old one (and so changing every clip that uses it).
      */
     public static String copyIn(File source, String projectPath) throws LibraryException {
-        File directory = clipsDirectory(projectPath);
+        return copyIn(source, projectPath, "");
+    }
+
+    /** Same, into a folder under Clips; the returned name is the path inside Clips ("Intro/a.mp4"). */
+    public static String copyIn(File source, String projectPath, String folder) throws LibraryException {
+        return copyIn(source, projectPath, folder, safeFileName(source.getName()));
+    }
+
+    /** Same, under a name of the caller's choosing (already made safe). */
+    public static String copyIn(File source, String projectPath, String folder, String safeName) throws LibraryException {
+        File directory = folder == null || folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
         if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
-        String name = safeFileName(source.getName());   // the same name for the same file, so re-importing still reuses it
+        String name = safeName;   // the same name for the same file, so re-importing still reuses it
         File target = new File(directory, name);
         if (target.exists()) {
-            if (sameLocation(source, target) || target.length() == source.length()) return name;
+            if (sameLocation(source, target) || target.length() == source.length()) return join(folder, name);
             String unique = uniqueName(name, directory);
             copy(source, new File(directory, unique));
-            return unique;
+            return join(folder, unique);
         }
         copy(source, target);
-        return name;
+        return join(folder, name);
     }
 
     /**
@@ -244,18 +316,19 @@ public final class ProjectLibrary {
         List<File> found = new ArrayList<>();
         File[] files = previewDirectory(projectPath).listFiles();
         if (files == null) return found;
-        String stem = stemOf(name);
+        String flat = PreviewMedia.flat(name);
+        String stem = stemOf(flat);
         for (File f : files) {
             if (f.isDirectory() || f.getName().startsWith(".")) continue;
-            if (f.getName().equals(name + ".jpg") || stemOf(f.getName()).equals(stem)) found.add(f);
+            if (f.getName().equals(flat + ".jpg") || stemOf(f.getName()).equals(stem)) found.add(f);
         }
         return found;
     }
 
     private static File renamedPreview(File preview, String oldName, String newName) {
         String fileName = preview.getName();
-        String renamed = fileName.equals(oldName + ".jpg") ? newName + ".jpg"
-                : stemOf(newName) + (extensionOf(fileName).isEmpty() ? "" : "." + extensionOf(fileName));
+        String renamed = fileName.equals(PreviewMedia.flat(oldName) + ".jpg") ? PreviewMedia.flat(newName) + ".jpg"
+                : stemOf(PreviewMedia.flat(newName)) + (extensionOf(fileName).isEmpty() ? "" : "." + extensionOf(fileName));
         return new File(preview.getParentFile(), renamed);
     }
 
@@ -271,8 +344,10 @@ public final class ProjectLibrary {
 
         List<File> previews = previewFiles(oldName, projectPath);
         try {
+            File targetParent = target.getParentFile();
+            if (targetParent != null && !targetParent.isDirectory()) targetParent.mkdirs();
             if (caseOnly) {
-                File temporary = new File(directory, ".rename-" + System.nanoTime());
+                File temporary = new File(source.getParentFile(), ".rename-" + System.nanoTime());
                 Files.move(source.toPath(), temporary.toPath());
                 Files.move(temporary.toPath(), target.toPath());
             } else {
@@ -321,7 +396,7 @@ public final class ProjectLibrary {
             for (File preview : previewFiles(oldName, projectPath)) preview.delete();
             return oldName;
         }
-        return copyIn(source, projectPath);
+        return copyIn(source, projectPath, parentOf(oldName));
     }
 
     // ---- solid colour ---------------------------------------------------------------------------------

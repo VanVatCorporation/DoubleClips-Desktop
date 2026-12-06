@@ -235,8 +235,10 @@ public final class PostAssetWindow {
     private void adopt(String name, File file) {
         showError(null);
         fileLabel.setText(name);
-        AssetKind detected = AssetKind.detect(name);
+        AssetKind detected = node != null && node.isFolder ? AssetKind.FOLDER : AssetKind.detect(name);
+        if (detected == null && kindBox.getValue() == AssetKind.FOLDER) detected = AssetKind.PACK;
         if (detected != null) kindBox.getSelectionModel().select(detected);
+        kindBox.setDisable(node != null && node.isFolder);   // a folder is posted as a folder
         if (titleField.getText().trim().isEmpty()) {
             int dot = name.lastIndexOf('.');
             titleField.setText(dot > 0 ? name.substring(0, dot) : name);
@@ -295,7 +297,7 @@ public final class PostAssetWindow {
         if (!canPost()) return;
         final String name = fileName();
         final AssetKind kind = kindBox.getValue();
-        if (kind == null || !kind.accepts(name)) {
+        if (kind == null || (!kind.isFolder() && !kind.accepts(name))) {
             showError(I18n.f("This file doesn't fit the kind \u201c%s\u201d. Pick the kind that matches it.", kind == null ? "" : I18n.t(kind.singular)));
             return;
         }
