@@ -82,7 +82,8 @@ public final class AssetDetailWindow {
 
         VBox root = new VBox(12);
         root.setPadding(new Insets(20));
-        root.getChildren().addAll(buildPreview(), buildDetails(), buildActions(), notice, buildDisclaimer());
+        root.getChildren().addAll(buildPreviewArea(), buildDetails(), buildTree(), buildActions(), notice, buildDisclaimer());
+        stage.setOnHidden(e -> { previewGen++; disposePlayer(); });
 
         ScrollPane scroll = new ScrollPane(root);
         scroll.setFitToWidth(true);
@@ -101,8 +102,243 @@ public final class AssetDetailWindow {
 
     // ---- layout ------------------------------------------------------------------------------------------
 
+    // ---- preview: play / show what is in the asset ------------------------------------------------------------
+
+    private StackPane previewBox;
+    private final HBox controlsRow = new HBox(8);
+    private final Label nowPlaying = new Label();
+    private javafx.scene.media.MediaPlayer player;
+    private List<javafx.scene.Node> coverNodes = new ArrayList<>();
+    private int previewGen;
+    private AtomicBoolean previewCancel = new AtomicBoolean();
+
+    private Region buildPreviewArea() {
+        Region cover = buildPreview();
+        controlsRow.setAlignment(Pos.CENTER_LEFT);
+        controlsRow.setManaged(false);
+        controlsRow.setVisible(false);
+        nowPlaying.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
+        nowPlaying.setManaged(false);
+        nowPlaying.setVisible(false);
+        return new VBox(6, cover, controlsRow, nowPlaying);
+    }
+
+    /** A video or audio asset: the play button over its cover picture. */
+    private void addPlayOverlay(StackPane box) {
+        if (asset.kind != AssetKind.VIDEO && asset.kind != AssetKind.AUDIO) return;
+        Button play = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAY_CIRCLE));
+        play.getStyleClass().add("button-transparent");
+        ((FontIcon) play.getGraphic()).setIconSize(56);
+        play.setOnAction(e -> loadAndShow(progress -> DoubleClipsDrive.assets.download(asset, progress, previewCancel), asset.kind, asset.title));
+        box.getChildren().add(play);
+    }
+
+    /**
+     * Downloads the file (the cache keeps it, so asking again is free) and shows it: a player with controls for video and audio, the
+     * picture for an image. JavaFX can't send the login with a stream, so the file comes down first; a download counts as one.
+     */
+    private interface Fetch { File get(java.util.function.LongConsumer progress) throws IOException; }
+
+    private void loadAndShow(Fetch fetch, AssetKind media, String title) {
+        if (!requireSignIn()) return;
+        disposePlayer();
+        previewCancel.set(true);
+        previewCancel = new AtomicBoolean();
+        final AtomicBoolean mine = previewCancel;
+        final int gen = ++previewGen;
+        previewBox.getChildren().setAll(new javafx.scene.control.ProgressIndicator(), closeButton());
+        Thread t = new Thread(() -> {
+            try {
+                File file = fetch.get(got -> { });
+                Platform.runLater(() -> { if (gen == previewGen && !mine.get()) showMedia(file, media, title); });
+            } catch (IOException | RuntimeException e) {
+                String message = DriveError.describe(e);
+                Platform.runLater(() -> { if (gen == previewGen) { restoreCover(); showNotice(message, true); } });
+            }
+        }, "asset-preview");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private Button closeButton() {
+        Button close = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignC.CLOSE));
+        close.getStyleClass().add("button-transparent");
+        StackPane.setAlignment(close, Pos.TOP_RIGHT);
+        close.setOnAction(e -> { previewGen++; previewCancel.set(true); disposePlayer(); restoreCover(); });
+        return close;
+    }
+
+    private void restoreCover() {
+        controlsRow.getChildren().clear();
+        controlsRow.setManaged(false);
+        controlsRow.setVisible(false);
+        nowPlaying.setManaged(false);
+        nowPlaying.setVisible(false);
+        previewBox.getChildren().setAll(coverNodes);
+    }
+
+    private void disposePlayer() {
+        if (player != null) {
+            player.stop();
+            player.dispose();
+            player = null;
+        }
+    }
+
+    private static String clock(double seconds) {
+        int s = (int) Math.max(0, Math.round(seconds));
+        return String.format("%d:%02d", s / 60, s % 60);
+    }
+
+    private void showMedia(File file, AssetKind media, String title) {
+        disposePlayer();
+        nowPlaying.setText(title);
+        nowPlaying.setManaged(true);
+        nowPlaying.setVisible(true);
+        if (media == AssetKind.IMAGE) {
+            Image image = new Image(file.toURI().toString(), 560, 0, true, true);
+            ImageView view = new ImageView(image);
+            view.setFitWidth(500);
+            view.setFitHeight(280);
+            view.setPreserveRatio(true);
+            controlsRow.setManaged(false);
+            controlsRow.setVisible(false);
+            previewBox.getChildren().setAll(view, closeButton());
+            if (image.isError()) { restoreCover(); showNotice(I18n.t("This file couldn't be played or shown here. Get it to open it."), true); }
+            return;
+        }
+        javafx.scene.media.MediaPlayer mp;
+        try {
+            mp = new javafx.scene.media.MediaPlayer(new javafx.scene.media.Media(file.toURI().toString()));
+        } catch (RuntimeException e) {
+            restoreCover();
+            showNotice(I18n.t("This file couldn't be played or shown here. Get it to open it."), true);
+            return;
+        }
+        player = mp;
+        mp.setOnError(() -> {
+            if (player != mp) return;
+            restoreCover();
+            showNotice(I18n.t("This file couldn't be played or shown here. Get it to open it."), true);
+        });
+        if (media == AssetKind.AUDIO) {
+            FontIcon note = new FontIcon(AssetUi.icon(AssetKind.AUDIO));
+            note.setIconSize(64);
+            previewBox.getChildren().setAll(note, closeButton());
+        } else {
+            javafx.scene.media.MediaView view = new javafx.scene.media.MediaView(mp);
+            view.setFitWidth(500);
+            view.setFitHeight(280);
+            view.setPreserveRatio(true);
+            previewBox.getChildren().setAll(view, closeButton());
+        }
+
+        Button toggle = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PAUSE));
+        toggle.getStyleClass().add("button-transparent");
+        javafx.scene.control.Slider seek = new javafx.scene.control.Slider(0, 1, 0);
+        HBox.setHgrow(seek, Priority.ALWAYS);
+        Label time = new Label("0:00");
+        time.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
+        toggle.setOnAction(e -> {
+            if (mp.getStatus() == javafx.scene.media.MediaPlayer.Status.PLAYING) mp.pause();
+            else mp.play();
+        });
+        mp.statusProperty().addListener((o, was, now) -> ((FontIcon) toggle.getGraphic()).setIconCode(
+                now == javafx.scene.media.MediaPlayer.Status.PLAYING
+                        ? org.kordamp.ikonli.materialdesign2.MaterialDesignP.PAUSE : org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAY));
+        mp.setOnReady(() -> seek.setMax(Math.max(1, mp.getTotalDuration().toSeconds())));
+        mp.currentTimeProperty().addListener((o, was, now) -> {
+            if (!seek.isValueChanging()) seek.setValue(now.toSeconds());
+            time.setText(clock(now.toSeconds()) + " / " + clock(mp.getTotalDuration() == null ? 0 : mp.getTotalDuration().toSeconds()));
+        });
+        seek.valueChangingProperty().addListener((o, was, now) -> { if (!now) mp.seek(javafx.util.Duration.seconds(seek.getValue())); });
+        seek.setOnMouseClicked(e -> mp.seek(javafx.util.Duration.seconds(seek.getValue())));
+        mp.setOnEndOfMedia(() -> { mp.pause(); mp.seek(javafx.util.Duration.ZERO); });
+        controlsRow.getChildren().setAll(toggle, seek, time);
+        controlsRow.setManaged(true);
+        controlsRow.setVisible(true);
+        mp.play();
+    }
+
+    // ---- a folder asset's outline ------------------------------------------------------------------------------
+
+    private Region buildTree() {
+        VBox holder = new VBox();
+        if (!asset.kind.isFolder()) {
+            holder.setManaged(false);
+            holder.setVisible(false);
+            return holder;
+        }
+        javafx.scene.control.TreeView<AssetsClient.FolderEntry> tree = new javafx.scene.control.TreeView<>();
+        tree.setPrefHeight(220);
+        tree.setMinHeight(220);
+        tree.setPlaceholder(new Label(I18n.t("Loading\u2026")));
+        tree.setCellFactory(v -> new javafx.scene.control.TreeCell<AssetsClient.FolderEntry>() {
+            @Override protected void updateItem(AssetsClient.FolderEntry entry, boolean empty) {
+                super.updateItem(entry, empty);
+                if (empty) { setText(null); setGraphic(null); return; }
+                if (entry == null) {   // the root: the folder's own name
+                    setText(getTreeItem().getValue() == null ? asset.title : null);
+                    return;
+                }
+                String leaf = entry.path.substring(entry.path.lastIndexOf('/') + 1);
+                AssetKind media = entry.isFolder ? null : AssetKind.detect(leaf);
+                FontIcon icon = new FontIcon(entry.isFolder ? org.kordamp.ikonli.materialdesign2.MaterialDesignF.FOLDER_OUTLINE
+                        : media == AssetKind.VIDEO ? org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOVIE
+                        : media == AssetKind.AUDIO ? org.kordamp.ikonli.materialdesign2.MaterialDesignM.MUSIC_NOTE
+                        : org.kordamp.ikonli.materialdesign2.MaterialDesignI.IMAGE);
+                setGraphic(icon);
+                setText(leaf + (entry.isFolder ? "" : "   " + AssetUi.size(entry.size)));
+            }
+        });
+        // a media file is previewed when it is picked
+        tree.getSelectionModel().selectedItemProperty().addListener((o, was, now) -> {
+            AssetsClient.FolderEntry entry = now == null ? null : now.getValue();
+            if (entry == null || entry.isFolder) return;
+            AssetKind media = AssetKind.detect(entry.path.substring(entry.path.lastIndexOf('/') + 1));
+            if (media != AssetKind.VIDEO && media != AssetKind.AUDIO && media != AssetKind.IMAGE) return;
+            loadAndShow(progress -> DoubleClipsDrive.assets.downloadEntry(asset, entry, false, progress, previewCancel), media,
+                    entry.path);
+        });
+        Thread t = new Thread(() -> {
+            try {
+                AssetsClient.FolderTree loaded = DoubleClipsDrive.assets.tree(asset);
+                java.util.Map<String, List<AssetsClient.FolderEntry>> byParent = new java.util.HashMap<>();
+                for (AssetsClient.FolderEntry e : loaded.items) {
+                    int slash = e.path.lastIndexOf('/');
+                    byParent.computeIfAbsent(slash < 0 ? "" : e.path.substring(0, slash), k -> new ArrayList<>()).add(e);
+                }
+                javafx.scene.control.TreeItem<AssetsClient.FolderEntry> root = new javafx.scene.control.TreeItem<>(null);
+                fillTree(root, "", byParent);
+                root.setExpanded(true);
+                Platform.runLater(() -> { tree.setRoot(root); tree.setShowRoot(false); });
+            } catch (IOException | RuntimeException ignored) { /* the outline is a nicety */ }
+        }, "asset-folder-tree");
+        t.setDaemon(true);
+        t.start();
+        holder.getChildren().add(tree);
+        return holder;
+    }
+
+    private static void fillTree(javafx.scene.control.TreeItem<AssetsClient.FolderEntry> parent, String folder,
+                                 java.util.Map<String, List<AssetsClient.FolderEntry>> byParent) {
+        List<AssetsClient.FolderEntry> list = byParent.get(folder);
+        if (list == null) return;
+        list.sort((a, b) -> a.isFolder != b.isFolder ? (a.isFolder ? -1 : 1)
+                : a.path.substring(a.path.lastIndexOf('/') + 1).compareToIgnoreCase(b.path.substring(b.path.lastIndexOf('/') + 1)));
+        for (AssetsClient.FolderEntry e : list) {
+            javafx.scene.control.TreeItem<AssetsClient.FolderEntry> item = new javafx.scene.control.TreeItem<>(e);
+            if (e.isFolder) {
+                item.setExpanded(true);
+                fillTree(item, e.path, byParent);
+            }
+            parent.getChildren().add(item);
+        }
+    }
+
     private Region buildPreview() {
         StackPane box = new StackPane();
+        previewBox = box;
         box.getStyleClass().add("project-thumbnail");
         box.setPrefHeight(280);
         box.setMinHeight(280);
@@ -123,6 +359,8 @@ public final class AssetDetailWindow {
             decide.run();
             box.getChildren().add(view);
         }
+        addPlayOverlay(box);
+        coverNodes = new ArrayList<>(box.getChildren());
         return box;
     }
 
