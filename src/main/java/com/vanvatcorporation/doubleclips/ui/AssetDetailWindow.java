@@ -35,6 +35,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.media.MediaView;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -108,6 +109,7 @@ public final class AssetDetailWindow {
     private final HBox controlsRow = new HBox(8);
     private final Label nowPlaying = new Label();
     private javafx.scene.media.MediaPlayer player;
+    private MediaView videoView;
     private List<javafx.scene.Node> coverNodes = new ArrayList<>();
     private int previewGen;
     private AtomicBoolean previewCancel = new AtomicBoolean();
@@ -120,7 +122,68 @@ public final class AssetDetailWindow {
         nowPlaying.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         nowPlaying.setManaged(false);
         nowPlaying.setVisible(false);
-        return new VBox(6, cover, controlsRow, nowPlaying);
+        VBox area = new VBox(6, cover, controlsRow, nowPlaying);
+        area.setAlignment(Pos.TOP_CENTER);          // a tall (9:16) picture sits in the middle instead of against the left edge
+        return area;
+    }
+
+    // The preview box takes the shape of what it shows: 16:9 stays wide, 9:16 gets tall and narrow (it used to be a fixed 500 x 280).
+    private static final double PREVIEW_W = 500, PREVIEW_MAX_H = 440;
+    private double coverRatio = PREVIEW_W / 280;                // until the cover picture says otherwise
+
+    private double boxHeight(double ratio) { return Math.max(120, Math.min(PREVIEW_MAX_H, PREVIEW_W / ratio)); }
+    private double boxWidth(double ratio) { return Math.min(PREVIEW_W, boxHeight(ratio) * ratio); }
+
+    /** Resizes the preview box (and the picture / video in it) to a width : height ratio. */
+    private void fitPreview(double ratio, ImageView picture, MediaView video) {
+        if (!(ratio > 0) || Double.isInfinite(ratio)) return;
+        double w = boxWidth(ratio), h = boxHeight(ratio);
+        previewBox.setPrefSize(w, h);
+        previewBox.setMinSize(w, h);
+        previewBox.setMaxSize(w, h);
+        if (picture != null) { picture.setFitWidth(w); picture.setFitHeight(h); }
+        if (video != null) { video.setFitWidth(w); video.setFitHeight(h); }
+    }
+
+    private Button fullScreenButton(Runnable open) {
+        Button b = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignF.FULLSCREEN));
+        b.getStyleClass().add("button-transparent");
+        StackPane.setAlignment(b, Pos.TOP_LEFT);
+        b.setOnAction(e -> open.run());
+        return b;
+    }
+
+    /** Full screen: the video (same player, so it carries on from where it is) or the picture on black; Esc or a double click leaves. */
+    private void openFullScreen(javafx.scene.media.MediaPlayer mp, Image image) {
+        StackPane pane = new StackPane();
+        pane.setStyle("-fx-background-color: black;");
+        if (mp != null) {
+            MediaView v = new MediaView(mp);
+            v.setPreserveRatio(true);
+            v.fitWidthProperty().bind(pane.widthProperty());
+            v.fitHeightProperty().bind(pane.heightProperty());
+            pane.getChildren().add(v);
+        } else if (image != null) {
+            ImageView v = new ImageView(image);
+            v.setPreserveRatio(true);
+            v.setSmooth(true);
+            v.fitWidthProperty().bind(pane.widthProperty());
+            v.fitHeightProperty().bind(pane.heightProperty());
+            pane.getChildren().add(v);
+        } else return;
+        Stage full = new Stage();
+        full.initOwner(stage);
+        pane.setOnMouseClicked(e -> {
+            if (e.getClickCount() >= 2) { full.close(); return; }
+            if (mp != null && e.getClickCount() == 1) {
+                if (mp.getStatus() == javafx.scene.media.MediaPlayer.Status.PLAYING) mp.pause(); else mp.play();
+            }
+        });
+        Scene scene = new Scene(pane, 960, 540, javafx.scene.paint.Color.BLACK);
+        full.setScene(scene);
+        full.setFullScreenExitHint(I18n.t("Press Esc or double-click to leave full screen"));
+        full.setFullScreen(true);
+        full.show();
     }
 
     /** A video or audio asset: the play button over its cover picture. */
@@ -174,6 +237,7 @@ public final class AssetDetailWindow {
         controlsRow.setVisible(false);
         nowPlaying.setManaged(false);
         nowPlaying.setVisible(false);
+        fitPreview(coverRatio, null, null);
         previewBox.getChildren().setAll(coverNodes);
     }
 
@@ -198,12 +262,11 @@ public final class AssetDetailWindow {
         if (media == AssetKind.IMAGE) {
             Image image = new Image(file.toURI().toString(), 560, 0, true, true);
             ImageView view = new ImageView(image);
-            view.setFitWidth(500);
-            view.setFitHeight(280);
             view.setPreserveRatio(true);
+            fitPreview(image.getWidth() / image.getHeight(), view, null);
             controlsRow.setManaged(false);
             controlsRow.setVisible(false);
-            previewBox.getChildren().setAll(view, closeButton());
+            previewBox.getChildren().setAll(view, closeButton(), fullScreenButton(() -> openFullScreen(null, image)));
             if (image.isError()) { restoreCover(); showNotice(I18n.t("This file couldn't be played or shown here. Get it to open it."), true); }
             return;
         }
@@ -226,11 +289,11 @@ public final class AssetDetailWindow {
             note.setIconSize(64);
             previewBox.getChildren().setAll(note, closeButton());
         } else {
-            javafx.scene.media.MediaView view = new javafx.scene.media.MediaView(mp);
-            view.setFitWidth(500);
-            view.setFitHeight(280);
+            MediaView view = new MediaView(mp);
             view.setPreserveRatio(true);
-            previewBox.getChildren().setAll(view, closeButton());
+            fitPreview(coverRatio, null, view);            // the cover's shape until the video says its own (below)
+            videoView = view;
+            previewBox.getChildren().setAll(view, closeButton(), fullScreenButton(() -> openFullScreen(mp, null)));
         }
 
         Button toggle = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PAUSE));
@@ -246,7 +309,12 @@ public final class AssetDetailWindow {
         mp.statusProperty().addListener((o, was, now) -> ((FontIcon) toggle.getGraphic()).setIconCode(
                 now == javafx.scene.media.MediaPlayer.Status.PLAYING
                         ? org.kordamp.ikonli.materialdesign2.MaterialDesignP.PAUSE : org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAY));
-        mp.setOnReady(() -> seek.setMax(Math.max(1, mp.getTotalDuration().toSeconds())));
+        mp.setOnReady(() -> {
+            seek.setMax(Math.max(1, mp.getTotalDuration().toSeconds()));
+            // the real shape of the video: a 9:16 clip must not be squeezed into a 16:9 box
+            int vw = mp.getMedia().getWidth(), vh = mp.getMedia().getHeight();
+            if (videoView != null && player == mp && vw > 0 && vh > 0) fitPreview((double) vw / vh, null, videoView);
+        });
         mp.currentTimeProperty().addListener((o, was, now) -> {
             if (!seek.isValueChanging()) seek.setValue(now.toSeconds());
             time.setText(clock(now.toSeconds()) + " / " + clock(mp.getTotalDuration() == null ? 0 : mp.getTotalDuration().toSeconds()));
@@ -342,6 +410,7 @@ public final class AssetDetailWindow {
         box.setPrefHeight(280);
         box.setMinHeight(280);
         box.setMaxHeight(280);
+        box.setMaxWidth(PREVIEW_W);
         FontIcon placeholder = new FontIcon(AssetUi.icon(asset.kind));
         placeholder.setIconSize(48);
         box.getChildren().add(placeholder);
@@ -352,7 +421,14 @@ public final class AssetDetailWindow {
             view.setFitHeight(280);
             view.setPreserveRatio(true);
             view.setVisible(false);
-            Runnable decide = () -> view.setVisible(image.getProgress() >= 1.0 && !image.isError());
+            Runnable decide = () -> {
+                boolean ready = image.getProgress() >= 1.0 && !image.isError();
+                view.setVisible(ready);
+                if (ready && image.getHeight() > 0 && player == null) {
+                    coverRatio = image.getWidth() / image.getHeight();
+                    fitPreview(coverRatio, view, null);          // the cover has the shape of the video: 9:16 stays 9:16
+                }
+            };
             image.progressProperty().addListener((o, was, now) -> decide.run());
             image.errorProperty().addListener((o, was, now) -> decide.run());
             decide.run();
