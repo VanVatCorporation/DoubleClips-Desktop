@@ -198,6 +198,8 @@ public class EditorWindow extends Stage implements PropertyContext {
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Filter mediaFilter = com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.ALL;
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Sort mediaSort = com.vanvatcorporation.doubleclips.ProjectLibrary.Sort.NEWEST;
     private HBox mediaToolbar;
+    /** "Media > Folder > Sub": where the Media tab is; each part is a click back to that folder. Only shown inside a folder. */
+    private HBox mediaCrumbs;
     private com.vanvatcorporation.doubleclips.ui.components.TilePreviewAnimator effectAnimator;
     private final Label toastLabel = new Label();
     private javafx.animation.SequentialTransition toastAnimation;
@@ -333,6 +335,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         // === Main 3-column middle section ===
         HBox centerRow = new HBox();
+        centerRow.setPadding(new Insets(6, 6, 0, 6));          // a gutter: the panels read as rounded cards
         HBox.setHgrow(centerRow, Priority.ALWAYS);
 
         VBox leftPanel = buildLeftPanel();
@@ -1338,7 +1341,13 @@ public class EditorWindow extends Stage implements PropertyContext {
         StackPane.setMargin(toastLabel, new Insets(0, 0, 14, 0));
         leftStack.getChildren().add(toastLabel);
 
-        panel.getChildren().addAll(tabStrip, importBar, mediaToolbar, leftStack);
+        mediaCrumbs = new HBox(4);
+        mediaCrumbs.setPadding(new Insets(0, 10, 6, 10));
+        mediaCrumbs.setAlignment(Pos.CENTER_LEFT);
+        mediaCrumbs.setVisible(false);
+        mediaCrumbs.setManaged(false);
+
+        panel.getChildren().addAll(tabStrip, importBar, mediaToolbar, mediaCrumbs, leftStack);
 
         leftStack.setOnDragEntered(event -> {
             if (event.getDragboard().hasFiles() && mediaTab.isSelected()) {
@@ -1416,6 +1425,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         List<String> folders = com.vanvatcorporation.doubleclips.ProjectLibrary.folders(project.getProjectPath());
         if (!mediaFolder.isEmpty() && !folders.contains(mediaFolder)) mediaFolder = "";   // it was deleted
         boolean inUnused = mediaFilter == com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.UNUSED;
+        updateMediaCrumbs(inUnused);
         List<com.vanvatcorporation.doubleclips.ProjectLibrary.Item> here = new ArrayList<>();
         for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item item : libraryItems()) {
             if (inUnused || com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(item.name).equals(mediaFolder)) here.add(item);
@@ -1450,6 +1460,35 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
     }
 
+    /** The breadcrumb under the filter row: Media > a > b. Hidden at the top level and in the Unused list (which ignores folders). */
+    private void updateMediaCrumbs(boolean inUnused) {
+        if (mediaCrumbs == null) return;
+        boolean show = !mediaFolder.isEmpty() && !inUnused;
+        mediaCrumbs.setVisible(show);
+        mediaCrumbs.setManaged(show);
+        mediaCrumbs.getChildren().clear();
+        if (!show) return;
+        mediaCrumbs.getChildren().add(crumb(I18n.t("Media"), ""));
+        String path = "";
+        for (String part : mediaFolder.split("/")) {
+            if (part.isEmpty()) continue;
+            path = path.isEmpty() ? part : path + "/" + part;
+            Label sep = new Label("\u203A");
+            sep.setStyle("-fx-text-fill: -color-fg-muted;");
+            mediaCrumbs.getChildren().addAll(sep, crumb(part, path));
+        }
+    }
+
+    private Label crumb(String text, String folder) {
+        Label label = new Label(text);
+        boolean here = folder.equals(mediaFolder);
+        label.setStyle("-fx-font-size: 11px; -fx-padding: 2 8 2 8; -fx-background-radius: 10; "
+                + (here ? "-fx-background-color: -color-accent-subtle; -fx-text-fill: -color-accent-fg; -fx-font-weight: bold;"
+                        : "-fx-background-color: -color-bg-default; -fx-text-fill: -color-fg-default; -fx-cursor: hand;"));
+        if (!here) label.setOnMouseClicked(e -> { mediaFolder = folder; renderMediaGrid(); });
+        return label;
+    }
+
     /** A folder in the Media tab; {@code folder} null = the ".." tile that goes up one level. A click opens it, right-click deletes it. */
     private VBox folderTile(String folder, int files) {
         VBox box = new VBox(4);
@@ -1457,12 +1496,14 @@ public class EditorWindow extends Stage implements PropertyContext {
         box.setPrefWidth(80);
         box.setPrefHeight(96);
         box.getStyleClass().add("media-grid-item");
+        box.setStyle(String.format(MEDIA_TILE_STYLE, "#555"));       // the same dark rounded tile as a file: it was white text on white
         FontIcon icon = new FontIcon(folder == null ? MaterialDesignF.FOLDER_UPLOAD : MaterialDesignF.FOLDER);
         icon.setIconSize(36);
-        icon.setIconColor(Color.WHITE);
+        icon.setIconColor(Color.web("#6EA8FF"));
         Label name = new Label(folder == null ? ".." : com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(folder));
         name.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
         name.setMaxWidth(70);
+        name.setTextOverrun(javafx.scene.control.OverrunStyle.CENTER_ELLIPSIS);
         name.setAlignment(Pos.CENTER);
         box.getChildren().addAll(icon, name);
         if (folder != null) {
@@ -1967,7 +2008,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** The in / out range ({in, out} seconds of the file) chosen in the Source view for a Media tab file; kept while the editor is open. */
     private final java.util.Map<String, float[]> mediaRanges = new java.util.HashMap<>();
-    private static final String MEDIA_TILE_STYLE = "-fx-border-color: %s; -fx-border-radius: 4px; -fx-background-color: #222; -fx-padding: 4px;";
+    private static final String MEDIA_TILE_STYLE = "-fx-border-color: %s; -fx-border-radius: 8px; -fx-background-radius: 8px; -fx-background-color: #222; -fx-padding: 4px;";
 
     private void markMediaTile(javafx.scene.Node tile, boolean trimmed) {
         tile.setStyle(String.format(MEDIA_TILE_STYLE, trimmed ? "#FFB020" : "#555"));
@@ -4316,6 +4357,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             mediaToolbar.setVisible(media);
             mediaToolbar.setManaged(media);
         }
+        if (mediaCrumbs != null && !"Media".equals(tabName)) { mediaCrumbs.setVisible(false); mediaCrumbs.setManaged(false); }
         switch (tabName) {
             case "Media":
                 loadMediaGrid(mediaGrid);
