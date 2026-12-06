@@ -208,7 +208,7 @@ public class SettingsOverlay extends StackPane {
         thumbsRow.getChildren().add(thumbsSwitch);
         driveGroup.getChildren().add(thumbsRow);
         // The full pages (web): the Terms of Service of Van Vat Drive and the shared Privacy Policy.
-        javafx.scene.control.Hyperlink terms = new javafx.scene.control.Hyperlink(I18n.t("Terms of Service"));
+        javafx.scene.control.Hyperlink terms = new javafx.scene.control.Hyperlink(I18n.t("Van Vat Drive Terms of Service"));
         terms.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.components.QuotaUi.openUrl(
                 com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive.client.legalPageUrl("terms", null)));
         javafx.scene.control.Hyperlink privacy = new javafx.scene.control.Hyperlink(I18n.t("Privacy Policy"));
@@ -230,6 +230,14 @@ public class SettingsOverlay extends StackPane {
         });
         licensesRow.getChildren().add(licensesBtn);
         aboutGroup.getChildren().add(licensesRow);
+        // The OpenEditz terms (the ones asked when you sign in) and the shared privacy policy: the full pages on the web.
+        javafx.scene.control.Hyperlink appTerms = new javafx.scene.control.Hyperlink(I18n.t("OpenEditz Terms of Service"));
+        appTerms.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.components.QuotaUi.openUrl(
+                com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("terms")));
+        javafx.scene.control.Hyperlink appPrivacy = new javafx.scene.control.Hyperlink(I18n.t("Privacy Policy"));
+        appPrivacy.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.components.QuotaUi.openUrl(
+                com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("privacy")));
+        aboutGroup.getChildren().add(new HBox(18, appTerms, appPrivacy));
 
         content.getChildren().addAll(generalGroup, editingGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, aboutGroup);
         scrollPane.setContent(content);

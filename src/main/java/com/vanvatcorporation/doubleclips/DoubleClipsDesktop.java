@@ -136,9 +136,13 @@ public class DoubleClipsDesktop extends Application {
 
 
 
-        // Initial session check
+        // Initial session check. A restored session is a signed-in account like any other: if it has not accepted the current
+        // OpenEditz terms yet (they are new, or were updated), the popup asks now; declining signs it out.
+        com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.install();
         AuthRepository.getInstance().checkSession(new AuthRepository.AuthCallback<>() {
-            @Override public void onSuccess(User data) {}
+            @Override public void onSuccess(User data) {
+                com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.ensureAccepted();
+            }
             @Override public void onError(String message) {}
         });
     }

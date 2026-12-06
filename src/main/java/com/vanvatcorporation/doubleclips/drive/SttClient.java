@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -48,6 +49,11 @@ public final class SttClient {
     public volatile Consumer<String> onTokenRefreshed;
     /** Called on any 401, so the app can treat the session as gone. */
     public volatile Runnable onUnauthorized;
+    /**
+     * Called (on the calling thread, which blocks) when the service answers {@code 403 tos_required}: the account has not accepted
+     * the current Terms of Service. It returns true once the user accepted; the call is then repeated once. Null = no handling.
+     */
+    public volatile BooleanSupplier onTosRequired;
 
     public SttClient(Supplier<String> tokenProvider) { this(DEFAULT_BASE, tokenProvider); }
 
@@ -100,6 +106,28 @@ public final class SttClient {
         }
     }
 
+    /** One translated segment: {@code id} is the id of the {@link Segment} it translates. */
+    public static final class TranslatedItem {
+        public final int id;
+        public final String text;
+        TranslatedItem(int id, String text) { this.id = id; this.text = text; }
+    }
+
+    /**
+     * The translation part of a job that asked for {@code translateTo}. {@code state}: pending | running | done | skipped | failed |
+     * canceled. {@code skipReason} (when skipped): same_language | unknown_source | no_speech. A failed translation never fails
+     * the job: the transcript stays. {@code items} holds only the NEW ones since the {@code translationSince} that was asked.
+     */
+    public static final class Translation {
+        public String target = "", state = "", skipReason, errorCode, errorMessage;
+        public int done, total, count;
+        public final List<TranslatedItem> items = new ArrayList<>();
+
+        public boolean isDone() { return "done".equals(state); }
+        public boolean isSkipped() { return "skipped".equals(state); }
+        public boolean isFailed() { return "failed".equals(state); }
+    }
+
     /** One job as the server shows it. {@code segments} holds only the NEW ones since the {@code since} that was asked. */
     public static final class Job {
         public String id = "", status = "", phase = "";
@@ -112,6 +140,8 @@ public final class SttClient {
         public boolean partial;
         public int segmentCount;
         public final List<Segment> segments = new ArrayList<>();
+        /** Null unless the job was sent with a translateTo. */
+        public Translation translation;
 
         public boolean isDone() { return "done".equals(status); }
         public boolean isOver() { return "done".equals(status) || "failed".equals(status) || "canceled".equals(status); }
@@ -229,8 +259,14 @@ public final class SttClient {
      * {@link Job#segments}. A 404 ({@code not_found}) means the job expired or the server restarted.
      */
     public Job job(String id, int since) throws IOException {
+        return job(id, since, 0);
+    }
+
+    /** Same, and {@code translationSince} = how many translated segments the caller already has: only the newer ones come back in {@link Translation#items}. */
+    public Job job(String id, int since, int translationSince) throws IOException {
         java.util.Map<String, String> q = new java.util.LinkedHashMap<>();
         q.put("since", String.valueOf(Math.max(0, since)));
+        q.put("translationSince", String.valueOf(Math.max(0, translationSince)));
         return job(get("/jobs/" + enc(id), q, Duration.ofSeconds(30)));
     }
 
@@ -273,15 +309,28 @@ public final class SttClient {
     }
 
     private byte[] send(HttpRequest req) throws IOException {
-        HttpResponse<byte[]> res;
+        HttpResponse<byte[]> res = exchange(req);
+        if (res.statusCode() == 403 && isTosRequired(res.body())) {
+            BooleanSupplier accept = onTosRequired;
+            // The user accepts in a popup (or declines and is signed out); a request that was refused before it did anything is safe to repeat.
+            if (accept != null && accept.getAsBoolean()) res = exchange(req);
+        }
+        check(res.statusCode(), res.headers(), res.body());
+        return res.body();
+    }
+
+    private HttpResponse<byte[]> exchange(HttpRequest req) throws IOException {
         try {
-            res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            return http.send(req, HttpResponse.BodyHandlers.ofByteArray());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException("Interrupted");
         }
-        check(res.statusCode(), res.headers(), res.body());
-        return res.body();
+    }
+
+    private static boolean isTosRequired(byte[] body) {
+        JsonObject o = tryObject(body);
+        return o != null && "tos_required".equals(DriveJson.str(o, "code"));
     }
 
     private void check(int status, HttpHeaders headers, byte[] body) throws DriveError {
@@ -340,6 +389,30 @@ public final class SttClient {
         if (err != null) {
             job.errorCode = DriveJson.str(err, "code");
             job.errorMessage = DriveJson.str(err, "message");
+        }
+        JsonObject tr = DriveJson.obj(j, "translation");
+        if (tr != null) {
+            Translation t = new Translation();
+            t.target = orEmpty(DriveJson.str(tr, "target"));
+            t.state = orEmpty(DriveJson.str(tr, "state"));
+            t.skipReason = DriveJson.str(tr, "skipReason");
+            t.done = (int) DriveJson.lng(tr, "done", 0);
+            t.total = (int) DriveJson.lng(tr, "total", 0);
+            t.count = (int) DriveJson.lng(tr, "count", 0);
+            JsonObject te = DriveJson.obj(tr, "error");
+            if (te != null) {
+                t.errorCode = DriveJson.str(te, "code");
+                t.errorMessage = DriveJson.str(te, "message");
+            }
+            JsonElement items = tr.get("items");
+            if (items != null && items.isJsonArray()) {
+                for (JsonElement e : items.getAsJsonArray()) {
+                    if (!e.isJsonObject()) continue;
+                    JsonObject it = e.getAsJsonObject();
+                    t.items.add(new TranslatedItem((int) DriveJson.lng(it, "id", -1), orEmpty(DriveJson.str(it, "text"))));
+                }
+            }
+            job.translation = t;
         }
         JsonObject result = DriveJson.obj(j, "result");
         if (result != null) {
