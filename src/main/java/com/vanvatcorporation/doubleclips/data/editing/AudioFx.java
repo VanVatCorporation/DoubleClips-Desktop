@@ -89,14 +89,21 @@ public final class AudioFx {
         migrate(clip);
         VideoProperties v = clip.videoProperties;
         return v.valueAudioGain == 0f && v.valueAudioPan == 0f && v.valueAudioLeft == 1f && v.valueAudioRight == 1f
-                && !channelsKeyed(clip) && clip.audioFadeIn <= 0f && clip.audioFadeOut <= 0f;
+                && normalizeLinear(clip) == 1f && !channelsKeyed(clip) && clip.audioFadeIn <= 0f && clip.audioFadeOut <= 0f;
     }
 
     /** Whether the channels differ from the plain stereo (gain, pan or L / R volume, plain or keyed), i.e. a channel stage is needed. */
     public static boolean hasChannelFx(Clip clip) {
         migrate(clip);
         VideoProperties v = clip.videoProperties;
-        return v.valueAudioGain != 0f || v.valueAudioPan != 0f || v.valueAudioLeft != 1f || v.valueAudioRight != 1f || channelsKeyed(clip);
+        return v.valueAudioGain != 0f || v.valueAudioPan != 0f || v.valueAudioLeft != 1f || v.valueAudioRight != 1f
+                || normalizeLinear(clip) != 1f || channelsKeyed(clip);
+    }
+
+    /** The multiplier of the clip's normalize (1 when it is off or measured nothing to change). */
+    public static float normalizeLinear(Clip clip) {
+        if (clip == null || !clip.audioNormalize || clip.audioNormalizeDb == 0f) return 1f;
+        return (float) Math.pow(10.0, Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, clip.audioNormalizeDb)) / 20.0);
     }
 
     private static float linearGain(float db) {
@@ -109,14 +116,14 @@ public final class AudioFx {
     /** The left channel's multiplier at a global time: gain x balance x left volume. */
     public static float left(Clip clip, float globalTime) {
         float p = Math.max(-1f, Math.min(1f, valueAt(clip, ValueType.AudioPan, globalTime)));
-        return linearGain(valueAt(clip, ValueType.AudioGain, globalTime)) * (p > 0f ? 1f - p : 1f)
+        return normalizeLinear(clip) * linearGain(valueAt(clip, ValueType.AudioGain, globalTime)) * (p > 0f ? 1f - p : 1f)
                 * Math.max(0f, Math.min(CHANNEL_MAX, valueAt(clip, ValueType.AudioLeft, globalTime)));
     }
 
     /** The right channel's multiplier at a global time. */
     public static float right(Clip clip, float globalTime) {
         float p = Math.max(-1f, Math.min(1f, valueAt(clip, ValueType.AudioPan, globalTime)));
-        return linearGain(valueAt(clip, ValueType.AudioGain, globalTime)) * (p < 0f ? 1f + p : 1f)
+        return normalizeLinear(clip) * linearGain(valueAt(clip, ValueType.AudioGain, globalTime)) * (p < 0f ? 1f + p : 1f)
                 * Math.max(0f, Math.min(CHANNEL_MAX, valueAt(clip, ValueType.AudioRight, globalTime)));
     }
 

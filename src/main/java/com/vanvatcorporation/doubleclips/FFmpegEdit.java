@@ -140,6 +140,22 @@ public class FFmpegEdit {
     // Mirrors the inputPath resolution logic used when building "-i" arguments, so the dedup
     // pre-pass groups clips by the exact same path that will actually be opened.
     /** The clip's track is muted ("Mute track"): the clip's sound is left out of the export, as in the preview. */
+    /** The volume stage that ducks this clip under the clips that duck the others (AudioDuck), or "" when none touches it. */
+    private static String duckStage(Clip clip, RenderSettings rs) {
+        if (clip.audioDuck || rs == null || rs.timeline == null || rs.timeline.tracks == null) return "";
+        java.util.List<com.vanvatcorporation.doubleclips.data.editing.AudioDuck.Zone> zones = new java.util.ArrayList<>();
+        for (Track track : rs.timeline.tracks) {
+            if (track == null || track.muted || track.clips == null) continue;
+            for (Clip c : track.clips) {
+                if (c == null || !c.audioDuck) continue;
+                if (c.type == ClipType.VIDEO && (c.isMute() || !c.isClipHasAudio())) continue;
+                if (c.type != ClipType.VIDEO && c.type != ClipType.AUDIO) continue;
+                zones.add(com.vanvatcorporation.doubleclips.data.editing.AudioDuck.zoneOf(c));
+            }
+        }
+        return com.vanvatcorporation.doubleclips.data.editing.AudioDuck.ffmpegStage(zones, clip.startTime, clip.duration, clip.isReverse());
+    }
+
     private static boolean isTrackMuted(Clip clip, RenderSettings rs) {
         if (rs == null || rs.timeline == null || rs.timeline.tracks == null) return false;
         int i = clip.trackIndex;
@@ -702,6 +718,7 @@ public class FFmpegEdit {
                     int delayMs = (int) (clip.startTime * 1000);
                     // A keyframed volume is one volume filter of the clip's own time, right after the trim (before the delay).
                     final String keyedVolume = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.ffmpegStage(clip);
+                    final String duckStage = duckStage(clip, templateSettings);
                     // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does);
                     // at speed 1 it is the plain atrim, exactly as before.
                     final String speedLabel = "[asp" + audioClipCount + "]";
@@ -713,6 +730,7 @@ public class FFmpegEdit {
                     else filterComplex.append("[").append(inputLayerIndex).append(":a]")
                             .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration).append(",");
                     filterComplex.append(keyedVolume)
+                            .append(duckStage)
                             .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
                             .append("adelay=").append(delayMs).append("|").append(delayMs).append(",")
                             .append(keyedVolume.isEmpty() ? "volume=" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip) + "," : "")
@@ -742,6 +760,7 @@ public class FFmpegEdit {
 
                 // A keyframed volume is one volume filter of the clip's own time, right after the trim (before the delay).
                 final String keyedVideoVolume = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.ffmpegStage(clip);
+                final String videoDuckStage = duckStage(clip, templateSettings);
                 // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does);
                 // the transition's extension stays silent padding (apad below). At speed 1: the plain atrim, exactly as before.
                 final String videoSpeedLabel = "[asp" + audioClipCount + "]";
@@ -753,6 +772,7 @@ public class FFmpegEdit {
                 else filterComplex.append("[").append(effectiveSourceInputIndex).append(":a]")
                         .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration + extendMediaDuration).append(",");
                 filterComplex.append(keyedVideoVolume)
+                        .append(videoDuckStage)
                         .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
                         .append("adelay=").append(delayMs).append("|").append(delayMs).append(",")
                         // This handle the extension in silent to match the video

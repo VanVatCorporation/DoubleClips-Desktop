@@ -808,3 +808,8 @@
 "Pitch keyframes (Experimental)" = "Khung khóa cao độ (Thử nghiệm)";
 "Keyframing the pitch is experimental" = "Khung khóa cao độ là tính năng thử nghiệm";
 "With two or more pitch keyframes the pitch follows a curve. The preview and the export may sound slightly different, and fast changes can make the sound a little rough. With a single keyframe the pitch stays one value. Continue?" = "Với hai khung khóa cao độ trở lên, cao độ sẽ chạy theo một đường cong. Bản xem trước và bản xuất có thể nghe hơi khác nhau, và thay đổi nhanh có thể làm âm thanh hơi gắt. Với một khung khóa, cao độ vẫn là một giá trị. Tiếp tục?";
+"Normalize (peak)" = "Chuẩn hóa (đỉnh)";
+"Measuring..." = "Đang đo...";
+"Nothing to measure (no preview sound or silence)." = "Không có gì để đo (chưa có âm thanh xem trước hoặc im lặng).";
+"Duck other audio while this plays" = "Hạ âm thanh khác khi đoạn này phát";
+"Duck depth (dB)" = "Độ hạ (dB)";
