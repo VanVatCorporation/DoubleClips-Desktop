@@ -89,7 +89,8 @@ public final class AudioFx {
         migrate(clip);
         VideoProperties v = clip.videoProperties;
         return v.valueAudioGain == 0f && v.valueAudioPan == 0f && v.valueAudioLeft == 1f && v.valueAudioRight == 1f
-                && normalizeLinear(clip) == 1f && !channelsKeyed(clip) && clip.audioFadeIn <= 0f && clip.audioFadeOut <= 0f;
+                && normalizeLinear(clip) == 1f && !channelsKeyed(clip) && clip.audioFadeIn <= 0f && clip.audioFadeOut <= 0f
+                && !AudioDenoise.active(clip);
     }
 
     /** Whether the channels differ from the plain stereo (gain, pan or L / R volume, plain or keyed), i.e. a channel stage is needed. */
@@ -162,6 +163,7 @@ public final class AudioFx {
     public static String ffmpegStage(Clip clip) {
         if (isDefault(clip)) return "";
         StringBuilder sb = new StringBuilder("asetpts=PTS-STARTPTS,");
+        sb.append(AudioDenoise.ffmpegStage(clip));
         if (channelsKeyed(clip)) {
             sb.append("aformat=channel_layouts=stereo,aeval=exprs='val(0)*(").append(curve(clip, true)).append(")|val(1)*(")
                     .append(curve(clip, false)).append(")':channel_layout=stereo,");

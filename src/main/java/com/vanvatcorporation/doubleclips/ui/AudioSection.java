@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.data.editing.AudioDenoise;
 import com.vanvatcorporation.doubleclips.data.editing.AudioFx;
 import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
@@ -70,6 +71,7 @@ final class AudioSection {
         box.getChildren().addAll(adjust, adjustNote);
 
         box.getChildren().add(normalizeBlock(clip));
+        box.getChildren().add(denoiseBlock(clip));
         box.getChildren().add(duckBlock(clip));
 
         Button reset = new Button(I18n.t("Reset audio effects"));
@@ -214,6 +216,40 @@ final class AudioSection {
             context.saveProject();
             context.updatePropertiesPane();
         });
+    }
+
+    /** Noise reduction: a switch and its strength (AudioDenoise); the preview plays a denoised copy made in the background. */
+    private VBox denoiseBlock(Clip clip) {
+        javafx.scene.control.CheckBox box = new javafx.scene.control.CheckBox(I18n.t("Noise reduction"));
+        box.setSelected(clip.audioDenoise);
+        box.setOnAction(e -> {
+            final boolean now = box.isSelected(), old = clip.audioDenoise;
+            if (now == old) return;
+            context.executePropertyChange("Change Noise Reduction", () -> {
+                clip.audioDenoise = now;
+                afterDenoiseChange(clip);
+            }, () -> {
+                clip.audioDenoise = old;
+                afterDenoiseChange(clip);
+            });
+        });
+        VBox v = new VBox(4, box);
+        if (clip.audioDenoise) {
+            v.getChildren().add(row(clip, I18n.t("Reduction (dB)"), AudioDenoise.MIN_DB, AudioDenoise.MAX_DB, 1, "%.0f",
+                    () -> clip.audioDenoiseDb, val -> { clip.audioDenoiseDb = val; AudioDenoise.ensure(clip, context.getProject(), () -> javafx.application.Platform.runLater(context::refreshTimelineUI)); }));
+            Label note = new Label(I18n.t("The preview plays a cleaned copy, made in the background; the export applies the same filter."));
+            note.setWrapText(true);
+            note.getStyleClass().add("text-muted");
+            note.setStyle("-fx-font-size: 10px;");
+            v.getChildren().add(note);
+        }
+        return v;
+    }
+
+    private void afterDenoiseChange(Clip clip) {
+        context.saveProject();
+        context.updatePropertiesPane();
+        context.refreshTimelineUI();     // rebuilds the preview mix (and makes the denoised copy when it is missing)
     }
 
     /** "Duck other audio": this clip lowers every other clip while it plays, by the depth below (AudioDuck). */

@@ -83,6 +83,7 @@ public final class AudioEngine {
         for (Src s : sources) old.put(s.clip, s);
 
         List<Src> next = new ArrayList<>();
+        List<Src> retiredLater = new ArrayList<>();
         if (timeline != null && timeline.tracks != null) {
             for (Track track : timeline.tracks) {
                 if (track == null || track.clips == null) continue;
@@ -92,12 +93,16 @@ public final class AudioEngine {
                             || (clip.type == ClipType.VIDEO && clip.isClipHasAudio());
                     if (!audible) continue;
                     Src existing = old.remove(clip);
-                    Src src = existing != null ? existing : new Src(clip, clip.getAbsolutePreviewPath(project, ".wav"));
+                    // The preview plays the denoised copy when the clip has noise reduction on and the copy is made.
+                    final String wanted = com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.previewPath(clip, project);
+                    if (existing != null && !existing.path.equals(wanted)) { retiredLater.add(existing); existing = null; }
+                    Src src = existing != null ? existing : new Src(clip, wanted);
                     src.track = track;                       // read live by the mixer: muting a track needs no rebuild
                     next.add(src);
                 }
             }
         }
+        retired.addAll(retiredLater);
         retired.addAll(old.values()); // the mixer thread closes them, it is the only one reading them
         sources = next;
 
