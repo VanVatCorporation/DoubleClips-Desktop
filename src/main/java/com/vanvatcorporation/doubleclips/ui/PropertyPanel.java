@@ -27,10 +27,11 @@ public class PropertyPanel extends VBox {
     private final MotionSection motionSection;
     private final EffectStrengthRow effectStrengthRow;
     private final AudioVolumeRow audioVolumeRow;
+    private final AudioSection audioSection;
 
     /** The tabs of a selected clip's panel (CapCut style). Mask, Blend and Effect are for video, image and text clips; Background for video and image clips. */
     private enum Tab {
-        PROPERTIES("Properties"), MASK("Mask"), BLEND("Blend"), EFFECT("Effect"), BACKGROUND("Background"), MOTION("Motion"), ANIMATION("Animation");
+        PROPERTIES("Properties"), AUDIO("Audio"), MASK("Mask"), BLEND("Blend"), EFFECT("Effect"), BACKGROUND("Background"), MOTION("Motion"), ANIMATION("Animation");
         final String title;
         Tab(String title) { this.title = title; }
     }
@@ -49,6 +50,7 @@ public class PropertyPanel extends VBox {
         this.motionSection = new MotionSection(context);
         this.effectStrengthRow = new EffectStrengthRow(context);
         this.audioVolumeRow = new AudioVolumeRow(context);
+        this.audioSection = new AudioSection(context);
         this.setPadding(new Insets(16));
         tabStrip.getStyleClass().add("editor-tab-strip");
         tabStrip.setVisible(false);
@@ -76,8 +78,11 @@ public class PropertyPanel extends VBox {
             if (clip.type == ClipType.TEXT) available.remove(Tab.BACKGROUND);
             // Optical flow and motion blur follow a video's own motion: video clips only
             if (clip.type != ClipType.VIDEO) available.remove(Tab.MOTION);
+            // The audio tab is for clips that carry sound
+            if (clip.type != ClipType.VIDEO || !clip.isClipHasAudio()) available.remove(Tab.AUDIO);
         } else {
             available.add(Tab.PROPERTIES);
+            if (clip.type == ClipType.AUDIO) available.add(Tab.AUDIO);
             available.add(Tab.ANIMATION);
         }
         if (!available.contains(activeTab)) activeTab = Tab.PROPERTIES;
@@ -131,6 +136,7 @@ public class PropertyPanel extends VBox {
         syncTabStrip(selectedClip);
         if (activeTab != Tab.MASK) maskSection.suspend(selectedClip); // mask handles show on the canvas only on the Mask tab
         switch (activeTab) {
+            case AUDIO: buildAudioTab(selectedClip); return;
             case MASK: buildMaskTab(selectedClip); return;
             case BLEND: buildBlendTab(selectedClip); return;
             case EFFECT: buildClipEffectTab(selectedClip); return;
@@ -369,6 +375,10 @@ public class PropertyPanel extends VBox {
         reverseBusy.setVisible(busy);
         reverseBusy.setManaged(busy);
         if (busy) reverseBusy.setText("Processing " + ClipProcessingTracker.percent(job.progress()));
+    }
+
+    private void buildAudioTab(Clip clip) {
+        getChildren().addAll(tabTitle(I18n.t("Audio")), audioSection.build(clip));
     }
 
     private void buildClipEffectTab(Clip clip) {

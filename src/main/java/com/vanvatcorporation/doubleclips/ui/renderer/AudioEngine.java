@@ -342,6 +342,9 @@ public final class AudioEngine {
             boolean keyed = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.isAnimated(clip);
             float gain = keyed ? 1f : com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip);
             if (!keyed && gain <= 0f) continue;
+            final float fxL = com.vanvatcorporation.doubleclips.data.editing.AudioFx.left(clip);
+            final float fxR = com.vanvatcorporation.doubleclips.data.editing.AudioFx.right(clip);
+            final boolean fades = clip.audioFadeIn > 0f || clip.audioFadeOut > 0f;
 
             double c0 = clip.startTime, c1 = clip.startTime + clip.duration;
             if (t1 <= c0 || t0 >= c1) continue;
@@ -381,8 +384,9 @@ public final class AudioEngine {
                 float left = samples[a] * (1f - f) + samples[b] * f;
                 float right = ch >= 2 ? samples[a + 1] * (1f - f) + samples[b + 1] * f : left;
                 float g = g0 + gStep * (i - i0);
-                acc[i * 2] += left * g;
-                acc[i * 2 + 1] += right * g;
+                if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
+                acc[i * 2] += left * g * fxL;
+                acc[i * 2 + 1] += right * g * fxR;
             }
         }
     }
