@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.auth;
 
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.application.Platform;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
@@ -52,10 +53,12 @@ public class AuthRepository {
                         cacheUser(user);
                         callback.onSuccess(user);
                     } else {
-                        callback.onError(response.body().getError());
+                        String reason = response.body().getError();
+                        if (reason == null || reason.isEmpty()) reason = response.body().getMessage();
+                        callback.onError(reason == null || reason.isEmpty() ? loginFailureText(response.code()) : reason);
                     }
                 } else {
-                    callback.onError("Login failed: " + response.code());
+                    callback.onError(loginFailure(response));
                 }
             }
 
@@ -64,6 +67,33 @@ public class AuthRepository {
                 callback.onError("Network error: " + t.getMessage());
             }
         });
+    }
+
+    /**
+     * Why a sign-in was refused, in words for the person: the server's own reason when its error body has one (the same
+     * {success, error / message} shape as a success), else a plain sentence for the HTTP code. Never just "401".
+     */
+    private static String loginFailure(Response<?> response) {
+        try {
+            if (response.errorBody() != null) {
+                String raw = response.errorBody().string();
+                ApiResponse<?> body = new com.google.gson.Gson().fromJson(raw, ApiResponse.class);
+                if (body != null) {
+                    if (body.getError() != null && !body.getError().isEmpty()) return body.getError();
+                    if (body.getMessage() != null && !body.getMessage().isEmpty()) return body.getMessage();
+                }
+            }
+        } catch (Exception ignored) {
+            // not JSON (an HTML error page, an empty body): fall back to the code below
+        }
+        return loginFailureText(response.code());
+    }
+
+    private static String loginFailureText(int code) {
+        if (code == 400 || code == 401 || code == 403) return I18n.t("Wrong email, username or password.");
+        if (code == 429) return I18n.t("Too many attempts. Try again in a little while.");
+        if (code >= 500) return I18n.f("The account server had a problem (%d). Try again later.", code);
+        return I18n.f("Could not sign in (%d).", code);
     }
 
     public void checkSession(AuthCallback<User> callback) {
