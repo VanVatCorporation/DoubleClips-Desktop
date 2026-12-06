@@ -2424,6 +2424,12 @@ public class EditorWindow extends Stage implements PropertyContext {
         sliceToolButton = sliceTool;
         sliceTool.setOnAction(e -> handleSplitOrJoin());
 
+        Button detachTool = buildToolBtn(MaterialDesignM.MUSIC_NOTE_OFF);
+        detachTool.setTooltip(new Tooltip(I18n.t("Detach audio from video")));
+        detachTool.setOnAction(e -> handleDetachAudio());
+        detachAudioButton = detachTool;
+        detachTool.setDisable(true);
+
         Button trimLeft = buildToolBtn(MaterialDesignF.FORMAT_INDENT_DECREASE);
         Button trimRight = buildToolBtn(MaterialDesignF.FORMAT_INDENT_INCREASE);
         Button deleteTool = buildToolBtn(MaterialDesignT.TRASH_CAN_OUTLINE);
@@ -2481,7 +2487,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         });
 
-        toolbar.getChildren().addAll(selectTool, sliceTool, trimLeft, trimRight, deleteTool, groupTool, ungroupTool, textTool, keyframeBtn, clearKfBtn,
+        toolbar.getChildren().addAll(selectTool, sliceTool, detachTool, trimLeft, trimRight, deleteTool, groupTool, ungroupTool, textTool, keyframeBtn, clearKfBtn,
                 toolSpacer, micBtn, previewOptionsBtn, zoomLabel, zoomSlider);
 
         // --- Ruler + Track content ---
@@ -4227,6 +4233,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** The Split button; it reads "Join" while the playhead sits on the seam of the one selected clip and its other half. */
     private Button sliceToolButton;
+    private Button detachAudioButton;
     private boolean sliceToolIsJoin;
 
     /** The clips that would be joined by the toolbar button right now, or null (then the button splits). */
@@ -4235,7 +4242,21 @@ public class EditorWindow extends Stage implements PropertyContext {
         return ClipCombiner.pairAtSeam(timeline, selectedClip, currentTime, videoSettings.frameRate);
     }
 
+    /** "Detach audio from video": one video clip with sound selected. */
+    private void handleDetachAudio() {
+        Clip c = selectedClip;
+        if (selectedClips.size() != 1 || !com.vanvatcorporation.doubleclips.history.DetachAudioCommand.canDetach(c)) return;
+        historyManager.execute(new com.vanvatcorporation.doubleclips.history.DetachAudioCommand(timeline, c, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+    }
+
     private void refreshSliceTool() {
+        if (detachAudioButton != null) {
+            detachAudioButton.setDisable(selectedClips.size() != 1
+                    || !com.vanvatcorporation.doubleclips.history.DetachAudioCommand.canDetach(selectedClip));
+        }
         if (sliceToolButton == null) return;
         boolean join = joinPairAtPlayhead() != null;
         if (join == sliceToolIsJoin) return;
