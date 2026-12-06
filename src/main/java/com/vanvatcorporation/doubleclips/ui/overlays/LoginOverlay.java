@@ -92,7 +92,7 @@ public class LoginOverlay extends StackPane {
         
         errorLabel = new Label();
         errorLabel.getStyleClass().add("text-danger");
-        errorLabel.setStyle("-fx-font-size: 13px;");
+        errorLabel.setStyle("-fx-font-size: 13px; -fx-text-fill: -color-danger-fg;");
         errorLabel.setWrapText(true);
         errorLabel.setVisible(false);
         errorLabel.setManaged(false);
@@ -180,7 +180,7 @@ public class LoginOverlay extends StackPane {
             public void onError(String message) {
                 Platform.runLater(() -> {
                     setLoading(false);
-                    showError("Login failed: " + message);
+                    showError(message);   // already a full sentence from AuthRepository (the reason, or a plain text for the HTTP code)
                 });
             }
         });

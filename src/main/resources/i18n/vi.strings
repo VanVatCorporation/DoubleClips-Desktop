@@ -677,3 +677,7 @@
 "Use your DoubleClips account" = "Dùng tài khoản DoubleClips của bạn";
 "Create account" = "Tạo tài khoản";
 "Opens the account page in your browser" = "Mở trang tài khoản trong trình duyệt";
+"Wrong email, username or password." = "Email, tên đăng nhập hoặc mật khẩu không đúng.";
+"Too many attempts. Try again in a little while." = "Thử quá nhiều lần. Hãy thử lại sau ít phút.";
+"The account server had a problem (%d). Try again later." = "Máy chủ tài khoản gặp sự cố (%d). Hãy thử lại sau.";
+"Could not sign in (%d)." = "Không thể đăng nhập (%d).";
