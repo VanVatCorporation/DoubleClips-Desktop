@@ -1199,7 +1199,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         panel.getStyleClass().add("editor-left-panel");
 
         // --- Tool tab strip
-        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions" };
+        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Captions" };
         HBox tabStrip = new HBox(0);
         tabStrip.getStyleClass().add("editor-tab-strip");
         ToggleGroup tabGroup = new ToggleGroup();
@@ -4146,12 +4146,69 @@ public class EditorWindow extends Stage implements PropertyContext {
             case "Transitions":
                 loadTransitionTiles();
                 break;
+            case "Captions":
+                loadCaptionsTab();
+                break;
             default:
                 Label placeholder = new Label(tabName + " coming soon!");
                 placeholder.setStyle("-fx-text-fill: -color-fg-muted;");
                 mediaGrid.getChildren().add(placeholder);
                 break;
         }
+    }
+
+    // ---- Captions (speech-to-text) ------------------------------------------------------------------------------
+
+    /** Built once and kept: switching tabs must not drop a run that is in progress. */
+    private CaptionsPanel captionsPanel;
+
+    private void loadCaptionsTab() {
+        if (captionsPanel == null) captionsPanel = new CaptionsPanel(captionHost());
+        captionsPanel.prefWidthProperty().bind(mediaGrid.widthProperty().subtract(24));
+        mediaGrid.getChildren().add(captionsPanel);
+    }
+
+    private CaptionsPanel.Host captionHost() {
+        return new CaptionsPanel.Host() {
+            @Override public Timeline timeline() { return timeline; }
+            @Override public VideoSettings videoSettings() { return videoSettings; }
+            @Override public ProjectData project() { return project; }
+            @Override public List<Clip> selectedClips() { return orderedSelection(); }
+            @Override public Clip primaryClip() { return selectedClip; }
+            @Override public javafx.stage.Window window() { return EditorWindow.this; }
+            @Override public void placeCaptions(List<Clip> clips, boolean replaceOld) { placeCaptionClips(clips, replaceOld); }
+        };
+    }
+
+    /**
+     * Puts the generated captions on ONE new track (or, replacing the previous captions, on the track they were on), as a single
+     * undo step, and selects them. They already share one group id, so the whole transcript moves as one.
+     */
+    private void placeCaptionClips(List<Clip> clips, boolean replaceOld) {
+        if (clips.isEmpty()) return;
+        List<Command> steps = new ArrayList<>();
+        int track = timeline.tracks.size();   // a new track on top
+        if (replaceOld) {
+            List<Clip> old = new ArrayList<>();
+            for (Clip c : timeline.getAllClips()) {
+                if (c.groupId != null && c.groupId.startsWith(CaptionsPanel.GROUP_PREFIX)) old.add(c);
+            }
+            if (!old.isEmpty()) {
+                int first = old.get(0).trackIndex;
+                boolean oneTrack = true;
+                for (Clip c : old) if (c.trackIndex != first) oneTrack = false;
+                if (oneTrack) track = first;
+                steps.add(new DeleteClipsCommand(timeline, old, () -> { }));
+            }
+        }
+        List<AddClipsCommand.Entry> entries = new ArrayList<>();
+        for (Clip c : clips) entries.add(new AddClipsCommand.Entry(c, track));
+        steps.add(new AddClipsCommand(timeline, entries, () -> { }));
+        historyManager.execute(new CompositeCommand("Generate captions", steps, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+        selectClips(clips);
     }
 
     private void loadTextPresets() {
