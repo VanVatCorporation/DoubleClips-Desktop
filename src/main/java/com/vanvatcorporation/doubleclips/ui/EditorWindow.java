@@ -1582,8 +1582,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Drawn as a shape: the icon font showed this glyph as a stack of bars on some machines
         javafx.scene.shape.SVGPath icon = new javafx.scene.shape.SVGPath();
         icon.setContent("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z");
-        icon.setFill(new javafx.scene.paint.LinearGradient(0, 0, 1, 1, true, javafx.scene.paint.CycleMethod.NO_CYCLE,
-                new javafx.scene.paint.Stop(0, Color.web("#6ea8ff")), new javafx.scene.paint.Stop(1, Color.web("#3d6fe6"))));
+        icon.setFill(Color.web("#4a8cff"));
         icon.setScaleX(1.7);
         icon.setScaleY(1.7);
         StackPane iconBox = new StackPane(icon);
@@ -1982,9 +1981,9 @@ public class EditorWindow extends Stage implements PropertyContext {
                     : clip.type == ClipType.EFFECT ? MaterialDesignC.CREATION
                     : MaterialDesignF.FILE_QUESTION);
             graphicNode = icon;
-            if (clip.type == ClipType.AUDIO) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #27c48d, #0d8a5e);");
-            else if (clip.type == ClipType.TEXT) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #9b6bff, #6d3fe0);");
-            else if (clip.type == ClipType.EFFECT) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #f9b233, #d1760c);");
+            if (clip.type == ClipType.AUDIO) thumb.setStyle("-fx-background-color: #22a06b;");
+            else if (clip.type == ClipType.TEXT) thumb.setStyle("-fx-background-color: #7c5ce0;");
+            else if (clip.type == ClipType.EFFECT) thumb.setStyle("-fx-background-color: #d9921f;");
         }
         thumb.getChildren().add(graphicNode);
         // What kind of file, bottom left of the picture

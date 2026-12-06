@@ -11,10 +11,10 @@
 
 .editor-root {
     -fx-background-color: -color-bg-inset;
-    -studio-grad-start: #2f7bff;
-    -studio-grad-end: #9457ff;
     -studio-playhead: #ff375f;
-    -studio-card-shadow: rgba(0, 0, 0, 0.10);
+    /* Soft, neutral elevation (Material 3 level 1 / iOS cards): never coloured */
+    -studio-shadow: rgba(0, 0, 0, 0.07);
+    -studio-shadow-strong: rgba(0, 0, 0, 0.14);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -37,14 +37,13 @@
 .studio-back .ikonli-font-icon { -fx-icon-size: 18px; -fx-icon-color: -color-fg-default; }
 
 .studio-logo {
-    -fx-background-color: linear-gradient(to bottom right, -studio-grad-start, -studio-grad-end);
+    -fx-background-color: -color-accent-subtle;
     -fx-background-radius: 9;
     -fx-min-width: 30; -fx-pref-width: 30; -fx-max-width: 30;
     -fx-min-height: 30; -fx-pref-height: 30; -fx-max-height: 30;
     -fx-alignment: center;
-    -fx-effect: dropshadow(gaussian, rgba(80, 90, 255, 0.35), 10, 0, 0, 2);
 }
-.studio-logo .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: white; }
+.studio-logo .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: -color-accent-fg; }
 
 .studio-title {
     -fx-font-size: 14px;
@@ -77,23 +76,20 @@
 .studio-seg-button .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: -color-fg-default; }
 
 .export-button {
-    -fx-background-color: linear-gradient(to right, -studio-grad-start, -studio-grad-end);
-    -fx-background-radius: 10;
+    -fx-background-color: -color-accent-emphasis;
+    -fx-background-radius: 12;
     -fx-border-color: transparent;
-    -fx-border-radius: 10;
+    -fx-border-radius: 12;
     -fx-text-fill: white;
     -fx-font-size: 13px;
     -fx-font-weight: bold;
-    -fx-padding: 7 18 7 14;
+    -fx-padding: 8 18 8 14;
     -fx-graphic-text-gap: 7;
     -fx-cursor: hand;
-    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.40), 14, 0, 0, 3);
+    -fx-effect: dropshadow(gaussian, -studio-shadow-strong, 8, 0, 0, 2);
 }
-.export-button:hover {
-    -fx-background-color: linear-gradient(to right, derive(-studio-grad-start, 12%), derive(-studio-grad-end, 12%));
-    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.55), 18, 0, 0, 4);
-}
-.export-button:pressed { -fx-background-color: linear-gradient(to right, derive(-studio-grad-start, -10%), derive(-studio-grad-end, -10%)); }
+.export-button:hover { -fx-background-color: derive(-color-accent-emphasis, 10%); }
+.export-button:pressed { -fx-background-color: derive(-color-accent-emphasis, -10%); -fx-effect: null; }
 .export-button .ikonli-font-icon { -fx-icon-color: white; -fx-icon-size: 16px; }
 
 .account-chip {
@@ -106,13 +102,15 @@
 /* ---------------------------------------------------------------------------------------------------------------------
    Cards: every docked panel
    --------------------------------------------------------------------------------------------------------------------- */
+/* Light: white cards with no visible edge, lifted by a soft shadow (the border is the app's own grey, so it disappears).
+   Dark: the same border reads as a fine edge, which is how dark surfaces show their shape. */
 .editor-left-panel, .editor-preview-panel, .editor-right-panel, .editor-timeline {
     -fx-background-color: -color-bg-default;
-    -fx-background-radius: 14;
-    -fx-border-color: -color-border-subtle;
-    -fx-border-radius: 14;
+    -fx-background-radius: 16;
+    -fx-border-color: -color-bg-subtle;
+    -fx-border-radius: 16;
     -fx-border-width: 1;
-    -fx-effect: dropshadow(gaussian, -studio-card-shadow, 12, 0, 0, 2);
+    -fx-effect: dropshadow(gaussian, -studio-shadow, 18, 0, 0, 3);
 }
 
 /* The bar above each panel that moves it: a small grabber instead of three dots */
@@ -265,7 +263,6 @@
     -fx-font-size: 9px;
     -fx-font-weight: bold;
     -fx-padding: 1 5;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 4, 0, 0, 1);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -313,17 +310,17 @@
 .transport-button .ikonli-font-icon { -fx-icon-size: 20px; -fx-icon-color: -color-fg-default; }
 
 .play-button-main {
-    -fx-background-color: linear-gradient(to bottom right, -studio-grad-start, -studio-grad-end);
+    -fx-background-color: -color-accent-emphasis;
     -fx-background-radius: 24;
     -fx-border-color: transparent;
     -fx-min-width: 44; -fx-pref-width: 44; -fx-max-width: 44;
     -fx-min-height: 44; -fx-pref-height: 44; -fx-max-height: 44;
     -fx-padding: 0;
     -fx-cursor: hand;
-    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.45), 14, 0, 0, 3);
+    -fx-effect: dropshadow(gaussian, -studio-shadow-strong, 8, 0, 0, 2);
 }
-.play-button-main:hover { -fx-background-color: linear-gradient(to bottom right, derive(-studio-grad-start, 12%), derive(-studio-grad-end, 12%)); }
-.play-button-main:pressed { -fx-scale-x: 0.96; -fx-scale-y: 0.96; }
+.play-button-main:hover { -fx-background-color: derive(-color-accent-emphasis, 10%); }
+.play-button-main:pressed { -fx-background-color: derive(-color-accent-emphasis, -10%); -fx-effect: null; }
 .play-button-main .ikonli-font-icon { -fx-icon-color: white; -fx-icon-size: 24px; }
 
 .spec-chips {
@@ -396,7 +393,7 @@
 
 .inspector-empty { -fx-alignment: center; -fx-spacing: 10; -fx-padding: 48 18 18 18; }
 .inspector-empty-art {
-    -fx-background-color: -color-bg-subtle;
+    -fx-background-color: -color-accent-subtle;
     -fx-background-radius: 40;
     -fx-min-width: 72; -fx-pref-width: 72; -fx-max-width: 72;
     -fx-min-height: 72; -fx-pref-height: 72; -fx-max-height: 72;
@@ -494,13 +491,17 @@
     -fx-background-color: -color-bg-subtle;
 }
 .track-type-chip .ikonli-font-icon { -fx-icon-size: 14px; -fx-icon-color: -color-fg-muted; }
-.track-type-video { -fx-background-color: linear-gradient(to bottom right, #4f7cff, #3a5bd9); }
-.track-type-text  { -fx-background-color: linear-gradient(to bottom right, #a26bff, #7c3aed); }
-.track-type-audio { -fx-background-color: linear-gradient(to bottom right, #2fd39a, #0f9f6e); }
-.track-type-image { -fx-background-color: linear-gradient(to bottom right, #38bdf8, #0284c7); }
-.track-type-effect{ -fx-background-color: linear-gradient(to bottom right, #fbbf24, #d97706); }
-.track-type-video .ikonli-font-icon, .track-type-text .ikonli-font-icon, .track-type-audio .ikonli-font-icon,
-.track-type-image .ikonli-font-icon, .track-type-effect .ikonli-font-icon { -fx-icon-color: white; }
+/* Tonal chips: a light wash of the kind's colour, the icon in the full colour */
+.track-type-video  { -fx-background-color: rgba(74, 122, 255, 0.16); }
+.track-type-text   { -fx-background-color: rgba(124, 92, 224, 0.17); }
+.track-type-audio  { -fx-background-color: rgba(34, 160, 107, 0.17); }
+.track-type-image  { -fx-background-color: rgba(47, 134, 214, 0.17); }
+.track-type-effect { -fx-background-color: rgba(217, 146, 31, 0.18); }
+.track-type-video .ikonli-font-icon  { -fx-icon-color: #4a7aff; }
+.track-type-text .ikonli-font-icon   { -fx-icon-color: #7c5ce0; }
+.track-type-audio .ikonli-font-icon  { -fx-icon-color: #22a06b; }
+.track-type-image .ikonli-font-icon  { -fx-icon-color: #2f86d6; }
+.track-type-effect .ikonli-font-icon { -fx-icon-color: #d9921f; }
 .track-header .button-transparent { -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 7; -fx-padding: 4; }
 .track-header .button-transparent .ikonli-font-icon { -fx-icon-color: -color-fg-muted; -fx-icon-size: 15px; }
 .track-header .button-transparent:hover { -fx-background-color: -color-bg-default; }
@@ -541,20 +542,20 @@
 .playhead-ghost { -fx-stroke: -studio-playhead; -fx-stroke-width: 1.5; -fx-opacity: 0.55; }
 .playhead-cap {
     -fx-fill: -studio-playhead;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 4, 0, 0, 1);
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.18), 3, 0, 0, 1);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------------
    Clips: a colour for each kind
    --------------------------------------------------------------------------------------------------------------------- */
-.clip-bg { -fx-fill: linear-gradient(to bottom, #3a3d4c, #262833); -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.28), 5, 0, 0, 1); }
-.clip-video .clip-bg { -fx-fill: linear-gradient(to bottom, #3a3d4c, #22242e); }
-.clip-text  .clip-bg { -fx-fill: linear-gradient(to bottom, #9b6bff, #6d3fe0); }
-.clip-audio .clip-bg { -fx-fill: linear-gradient(to bottom, #27c48d, #0d8a5e); }
-.clip-image .clip-bg { -fx-fill: linear-gradient(to bottom, #3fb2f3, #0f76b8); }
-.clip-effect .clip-bg { -fx-fill: linear-gradient(to bottom, #f9b233, #d1760c); }
-.clip-scene .clip-bg { -fx-fill: linear-gradient(to bottom, #f472b6, #c2307e); }
-.clip-transition .clip-bg { -fx-fill: linear-gradient(to bottom, #8b8f9c, #5e6270); }
+.clip-bg { -fx-fill: #2b2d36; }
+.clip-video .clip-bg { -fx-fill: #2b2d36; }
+.clip-text  .clip-bg { -fx-fill: #7c5ce0; }
+.clip-audio .clip-bg { -fx-fill: #22a06b; }
+.clip-image .clip-bg { -fx-fill: #2f86d6; }
+.clip-effect .clip-bg { -fx-fill: #d9921f; }
+.clip-scene .clip-bg { -fx-fill: #cf4a8c; }
+.clip-transition .clip-bg { -fx-fill: #6e7280; }
 
 .clip-thumb-tile { -fx-background-color: #23252f; -fx-border-color: rgba(255, 255, 255, 0.05); }
 .clip-text .clip-thumb-tile, .clip-audio .clip-thumb-tile, .clip-effect .clip-thumb-tile, .clip-scene .clip-thumb-tile {
@@ -565,8 +566,9 @@
     -fx-background-color: linear-gradient(to bottom, rgba(0, 0, 0, 0.50) 0%, rgba(0, 0, 0, 0.12) 38%, transparent 60%);
     -fx-background-radius: 8;
 }
+/* Flat clips need no scrim: their labels sit on a solid colour */
 .clip-text .clip-label-scrim, .clip-audio .clip-label-scrim, .clip-effect .clip-label-scrim, .clip-scene .clip-label-scrim {
-    -fx-background-color: linear-gradient(to bottom, rgba(255, 255, 255, 0.10) 0%, transparent 45%);
+    -fx-background-color: transparent;
 }
 .clip-name-label { -fx-text-fill: white; -fx-font-size: 11px; -fx-font-weight: bold; }
 .clip-timecode-label { -fx-text-fill: rgba(255, 255, 255, 0.72); -fx-font-size: 9px; }
@@ -575,7 +577,7 @@
 .clip-node:selected .clip-sel-border {
     -fx-stroke: white;
     -fx-stroke-width: 2;
-    -fx-effect: dropshadow(gaussian, rgba(110, 140, 255, 0.85), 8, 0.2, 0, 0);
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.30), 4, 0, 0, 1);
 }
 .clip-trim-handle { -fx-fill: white; -fx-arc-width: 6; -fx-arc-height: 6; }
 .clip-trim-grip { -fx-fill: rgba(0, 0, 0, 0.45); }
@@ -609,7 +611,7 @@
     -fx-background-color: -color-accent-emphasis, white;
     -fx-background-insets: 0, 3;
     -fx-background-radius: 8, 5;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.3), 3, 0, 0, 1);
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.2), 2, 0, 0, 1);
 }
 
 /* The "Import" tile at the end of the Media tab */
