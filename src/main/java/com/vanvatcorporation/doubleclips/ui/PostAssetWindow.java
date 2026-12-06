@@ -28,6 +28,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
@@ -63,6 +64,7 @@ public final class PostAssetWindow {
 
     private DriveNode node;          // a file already in OpenEditz
     private File local;              // a file from this computer (uploaded when posting)
+    private File localFolder;        // a folder from this computer (its video / image / audio files are uploaded when posting)
     private byte[] preview;
     private boolean customPicture;   // the user picked the picture: a change of kind keeps it
 
@@ -94,6 +96,7 @@ public final class PostAssetWindow {
         fromDrive.setOnAction(e -> OpenEditzPickerWindow.pick(stage, picked -> {
             node = picked;
             local = null;
+            localFolder = null;
             adopt(picked.name, null);
         }));
         Button fromComputer = new Button(I18n.t("Choose from this computer\u2026"), new FontIcon(MaterialDesignF.FILE_OUTLINE));
@@ -104,12 +107,25 @@ public final class PostAssetWindow {
             File picked = chooser.showOpenDialog(stage);
             if (picked == null) return;
             local = picked;
+            localFolder = null;
             node = null;
             adopt(picked.getName(), picked);
         });
+        Button folderFromComputer = new Button(I18n.t("Choose a folder from this computer\u2026"), new FontIcon(MaterialDesignF.FOLDER_UPLOAD_OUTLINE));
+        folderFromComputer.getStyleClass().add("app-button");
+        folderFromComputer.setOnAction(e -> {
+            DirectoryChooser chooser = new DirectoryChooser();
+            chooser.setTitle(I18n.t("Choose the folder to post"));
+            File picked = chooser.showDialog(stage);
+            if (picked == null) return;
+            localFolder = picked;
+            local = null;
+            node = null;
+            adopt(picked.getName(), null);
+        });
         fileLabel.setStyle("-fx-font-weight: bold;");
         fileLabel.setWrapText(true);
-        VBox fileBox = new VBox(8, sectionTitle(I18n.t("File")), fileLabel, new HBox(8, fromDrive, fromComputer));
+        VBox fileBox = new VBox(8, sectionTitle(I18n.t("File")), fileLabel, new HBox(8, fromDrive, fromComputer), new HBox(8, folderFromComputer));
 
         // ---- details
         kindBox.getItems().addAll(AssetKind.values());
@@ -206,7 +222,7 @@ public final class PostAssetWindow {
 
     // ---- state -------------------------------------------------------------------------------------------
 
-    private String fileName() { return node != null ? node.name : local != null ? local.getName() : null; }
+    private String fileName() { return node != null ? node.name : local != null ? local.getName() : localFolder != null ? localFolder.getName() : null; }
 
     private boolean canPost() {
         return fileName() != null && rights.isSelected() && titleField.getText().trim().length() >= 2 && !working;
@@ -235,10 +251,11 @@ public final class PostAssetWindow {
     private void adopt(String name, File file) {
         showError(null);
         fileLabel.setText(name);
-        AssetKind detected = node != null && node.isFolder ? AssetKind.FOLDER : AssetKind.detect(name);
+        boolean folder = (node != null && node.isFolder) || localFolder != null;
+        AssetKind detected = folder ? AssetKind.FOLDER : AssetKind.detect(name);
         if (detected == null && kindBox.getValue() == AssetKind.FOLDER) detected = AssetKind.PACK;
         if (detected != null) kindBox.getSelectionModel().select(detected);
-        kindBox.setDisable(node != null && node.isFolder);   // a folder is posted as a folder
+        kindBox.setDisable(folder);   // a folder is posted as a folder
         if (titleField.getText().trim().isEmpty()) {
             int dot = name.lastIndexOf('.');
             titleField.setText(dot > 0 ? name.substring(0, dot) : name);
@@ -246,6 +263,7 @@ public final class PostAssetWindow {
         customPicture = false;
         setPreview(null);
         if (file != null) makePreviewFromFile();
+        if (localFolder != null) makePreviewFromFolder(localFolder);
         refresh();
     }
 
@@ -262,6 +280,81 @@ public final class PostAssetWindow {
         }, "asset-preview");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** A folder from this computer: its picture is made from the first image or video found inside it. */
+    private void makePreviewFromFolder(final File folder) {
+        Thread t = new Thread(() -> {
+            File sample = firstPictureSource(folder, 0);
+            byte[] jpeg = sample == null ? null : AssetPreviewMaker.jpegFor(sample, AssetKind.detect(sample.getName()));
+            Platform.runLater(() -> {
+                if (folder.equals(localFolder) && !customPicture) setPreview(jpeg);
+            });
+        }, "asset-folder-preview");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static File firstPictureSource(File folder, int depth) {
+        File[] children = folder.listFiles();
+        if (children == null || depth > 4) return null;
+        java.util.Arrays.sort(children);
+        for (File f : children) {
+            if (f.isFile()) {
+                AssetKind k = AssetKind.detect(f.getName());
+                if (k == AssetKind.IMAGE || k == AssetKind.VIDEO) return f;
+            }
+        }
+        for (File f : children) {
+            if (f.isDirectory()) {
+                File found = firstPictureSource(f, depth + 1);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** Is this a file a folder asset hands out (video, image, audio)? Anything else in the folder is not uploaded. */
+    private static boolean belongsInFolderAsset(File f) {
+        AssetKind k = AssetKind.detect(f.getName());
+        return k == AssetKind.IMAGE || k == AssetKind.VIDEO || k == AssetKind.AUDIO;
+    }
+
+    private int uploadInto(File source, DriveNode target, int[] done, int total) throws IOException {
+        File[] children = source.listFiles();
+        if (children == null) return 0;
+        java.util.Arrays.sort(children);
+        int count = 0;
+        for (File f : children) {
+            if (f.isDirectory()) {
+                if (!hasUploadable(f, 0)) continue;     // no empty folders on the server
+                DriveNode sub = DoubleClipsDrive.openEditz.createFolder(f.getName(), target);
+                count += uploadInto(f, sub, done, total);
+            } else if (belongsInFolderAsset(f)) {
+                done[0]++;
+                status(I18n.f("Uploading to OpenEditz\u2026 %d / %d", done[0], total));
+                DoubleClipsDrive.openEditz.upload(f, target, f.getName(), got -> { }, new AtomicBoolean());
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasUploadable(File folder, int depth) {
+        File[] children = folder.listFiles();
+        if (children == null || depth > 8) return false;
+        for (File f : children) {
+            if (f.isFile() ? belongsInFolderAsset(f) : f.isDirectory() && hasUploadable(f, depth + 1)) return true;
+        }
+        return false;
+    }
+
+    private static int countUploadable(File folder, int depth) {
+        File[] children = folder.listFiles();
+        if (children == null || depth > 8) return 0;
+        int n = 0;
+        for (File f : children) n += f.isFile() ? (belongsInFolderAsset(f) ? 1 : 0) : f.isDirectory() ? countUploadable(f, depth + 1) : 0;
+        return n;
     }
 
     private void choosePicture() {
@@ -304,6 +397,7 @@ public final class PostAssetWindow {
         showError(null);
         final DriveNode pickedNode = node;
         final File pickedLocal = local;
+        final File pickedFolder = localFolder;
         final String title = titleField.getText().trim();
         final String description = descriptionField.getText().trim();
         final List<String> tags = AssetsClient.splitTags(tagsField.getText());
@@ -332,6 +426,21 @@ public final class PostAssetWindow {
                         local = null;
                     });
                 }
+                if (target == null && pickedFolder != null) {
+                    int total = countUploadable(pickedFolder, 0);
+                    if (total == 0) throw new IOException(I18n.t("That folder has no video, image or audio files."));
+                    status(I18n.t("Uploading to OpenEditz\u2026"));
+                    DriveNode parentFolder = DoubleClipsDrive.openEditz.ensureFolder("Assets");
+                    String folderName = uniqueName(parentFolder, pickedFolder.getName());
+                    target = DoubleClipsDrive.openEditz.createFolder(folderName, parentFolder);
+                    final DriveNode created = target;
+                    // created: if something fails now, the next try posts what is already there instead of making a second copy
+                    Platform.runLater(() -> {
+                        node = created;
+                        localFolder = null;
+                    });
+                    uploadInto(pickedFolder, target, new int[] { 0 }, total);
+                }
                 if (target == null) return;
                 status(I18n.t("Posting\u2026"));
                 MyAsset asset = DoubleClipsDrive.assets.publish(target, kind, title, description, tags);
@@ -350,7 +459,11 @@ public final class PostAssetWindow {
             } catch (CancellationException stopped) {
                 Platform.runLater(() -> setWorking(false, null));
             } catch (IOException | RuntimeException e) {
-                String message = DriveError.describe(e);
+                String described = DriveError.describe(e);
+                // The server names no kind it doesn't know: a server older than "folder" answers like this.
+                final String message = kind.isFolder() && "Unknown kind.".equals(described)
+                        ? I18n.t("The server doesn't know folder assets yet. Update the OpenEditz server, then try again.")
+                        : described;
                 Platform.runLater(() -> {
                     setWorking(false, null);
                     showError(message);

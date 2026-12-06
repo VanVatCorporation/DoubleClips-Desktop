@@ -537,6 +537,12 @@
 "Nothing here" = "Không có gì ở đây";
 "Choose from OpenEditz" = "Chọn từ OpenEditz";
 "Choose from OpenEditz\u2026" = "Chọn từ OpenEditz\u2026";
+"Choose a folder from this computer\u2026" = "Chọn thư mục từ máy tính này\u2026";
+"Choose the folder to post" = "Chọn thư mục cần đăng";
+"That folder has no video, image or audio files." = "Thư mục này không có video, ảnh hay âm thanh nào.";
+"The server doesn't know folder assets yet. Update the OpenEditz server, then try again." = "Máy chủ chưa hỗ trợ tài nguyên dạng thư mục. Hãy cập nhật máy chủ OpenEditz rồi thử lại.";
+"Uploading to OpenEditz\u2026 %d / %d" = "Đang tải lên OpenEditz\u2026 %d / %d";
+"Press Esc or double-click to leave full screen" = "Nhấn Esc hoặc nhấp đúp để thoát toàn màn hình";
 "Choose from this computer\u2026" = "Chọn từ máy tính này\u2026";
 "Choose the file to post" = "Chọn tệp để đăng";
 "No file chosen" = "Chưa chọn tệp";
