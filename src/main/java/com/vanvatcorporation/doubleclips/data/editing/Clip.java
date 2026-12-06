@@ -346,7 +346,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
     public void snapEndToFrame(int frameRate) {
         boolean trims = (type == ClipType.VIDEO || type == ClipType.AUDIO) && originalDuration > 0;
         // The trim at the clip's right edge: the end trim, or for a reversed video (which plays backwards) the start trim.
-        boolean reversedVideo = type == ClipType.VIDEO && isReverse;
+        boolean reversedVideo = playsBackwards();
         ClipEndSnap.Result r = ClipEndSnap.snap(startTime, duration, reversedVideo ? startClipTrim : endClipTrim, frameRate, trims ? timeMapSnapshot() : null, trims);
         if (!r.changed) return;
         duration = r.duration;
@@ -560,6 +560,14 @@ public class Clip implements Serializable, UnknownKeysHolder {
 
     public boolean isReverse() {
         return isReverse;
+    }
+
+    /**
+     * The clip plays its used range backwards: a reversed video, or a reversed audio clip (for example the sound detached from a
+     * reversed video). Its left edge is the source's end, so the trims, the split and the waveform are mirrored.
+     */
+    public boolean playsBackwards() {
+        return isReverse && (type == ClipType.VIDEO || type == ClipType.AUDIO);
     }
 
     /** True when some property changes over time, i.e. is held by two or more keyframes (see {@link KeyframeChannels}). */

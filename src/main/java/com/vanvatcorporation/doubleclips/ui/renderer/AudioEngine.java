@@ -400,7 +400,7 @@ public final class AudioEngine {
             double s0 = speedMap.sourceOffset(l0), s1 = speedMap.sourceOffset(l1);
             // A reversed clip plays the used range of the original backwards: it starts at the range's end (the file's length minus the
             // end trim, as the export's atrim + areverse does) and the source position falls as the clip plays.
-            boolean reverse = clip.type == ClipType.VIDEO && clip.isReverse();
+            boolean reverse = clip.playsBackwards();
             double srcSeconds = reverse ? (clip.originalDuration - clip.endClipTrim) - s0 : s0 + clip.startClipTrim;
             double step = (reverse ? -(s1 - s0) : (s1 - s0)) / (i1 - i0) * src.sampleRate; // negative when reversed
             double pos0 = srcSeconds * src.sampleRate;
@@ -430,7 +430,7 @@ public final class AudioEngine {
                             int i0, int i1, float g0, float gStep, float fxL, float fxR, float fxLStep, float fxRStep, float semitones, boolean fades, float[] acc) {
         final int count = i1 - i0;
         if (pitchOut.length < count * 2) pitchOut = new float[count * 2];
-        final boolean reverse = clip.type == ClipType.VIDEO && clip.isReverse();
+        final boolean reverse = clip.playsBackwards();
         final double reverseStart = reverse ? (clip.originalDuration - clip.endClipTrim) : Double.NaN;
         final long n0 = Math.round((t0 + i0 / (double) RATE - c0) * RATE);
         final int ch = src.channels;

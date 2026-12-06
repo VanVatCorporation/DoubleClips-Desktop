@@ -103,7 +103,7 @@ public final class ClipCombiner {
     }
 
     private static boolean backwards(Clip c) {
-        return c.type == ClipType.VIDEO && c.isReverse;
+        return c.playsBackwards();
     }
 
     private static boolean joinable(ClipType t) {

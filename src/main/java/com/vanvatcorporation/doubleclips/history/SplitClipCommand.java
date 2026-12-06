@@ -63,7 +63,7 @@ public class SplitClipCommand implements Command {
         secondPart.startTime = splitTime;
         // The split point in SOURCE seconds: the speed (a number or a curve) decides how much source the first part uses.
         double consumed = originalClip.timeMap().sourceOffset(localSplitTime);
-        boolean reversedVideo = originalClip.type == ClipType.VIDEO && originalClip.isReverse;
+        boolean reversedVideo = originalClip.playsBackwards();
         if (reversedVideo) {
             // A reversed video plays its used range backwards, so the part on the LEFT of the cut is the source's LATER half:
             // it keeps the end trim and starts (in source terms) at the split point; the right part plays what is before it.

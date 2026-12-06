@@ -228,7 +228,7 @@ public class PropertyPanel extends VBox {
 
         // A reversed video plays backwards, so the clip's LEFT edge is the source's end: the first field ("Start Trim", the left
         // edge, like the left timeline handle) edits endClipTrim and the second ("End Trim", the right edge) edits startClipTrim.
-        final boolean reversedVideo = selectedClip.type == ClipType.VIDEO && selectedClip.isReverse;
+        final boolean reversedVideo = selectedClip.playsBackwards();
         fields.getChildren().add(buildTrimField(selectedClip, I18n.t("Start Trim"), reversedVideo));
         fields.getChildren().add(buildTrimField(selectedClip, I18n.t("End Trim"), !reversedVideo));
         if(selectedClip.type == ClipType.AUDIO || selectedClip.type == ClipType.VIDEO) {
