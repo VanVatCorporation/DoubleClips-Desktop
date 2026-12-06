@@ -79,7 +79,7 @@ public final class SttClient {
 
     public static final class Language {
         public final String code, name;
-        Language(String code, String name) { this.code = code; this.name = name; }
+        public Language(String code, String name) { this.code = code; this.name = name; }
         @Override public String toString() { return name; }
     }
 
