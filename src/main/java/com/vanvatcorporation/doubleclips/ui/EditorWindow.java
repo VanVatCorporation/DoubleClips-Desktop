@@ -1940,7 +1940,13 @@ public class EditorWindow extends Stage implements PropertyContext {
      * {@code grabOffset}: the ghost keeps the grab point inside the node (a tile) instead of starting at the pointer.
      */
     private void attachNewClipDrag(javafx.scene.Node node, java.util.function.Supplier<Clip> source, boolean grabOffset, Runnable onClick) {
+        // A press only becomes a drag once the pointer has moved this far: a click with a shaky hand is still a click
+        // (before, any movement started a drag, and releasing outside the timeline cancelled everything, even the click).
+
+        final double[] pressAt = new double[2];
         node.setOnMousePressed(e -> {
+            pressAt[0] = e.getSceneX();
+            pressAt[1] = e.getSceneY();
             Clip copyClip = source.get();
             if (copyClip == null) return;
             copyClip.trackIndex = 0;
@@ -1959,6 +1965,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                 return;
 
             if (!activeDrag.dragging) {
+                if (Math.hypot(e.getSceneX() - pressAt[0], e.getSceneY() - pressAt[1]) < Constants.CLIP_DRAG_SLOP_THRESHOLD_PIXEL) { e.consume(); return; }
                 activeDrag.dragging = true;
                 ClipNode ghost = new ClipNode(activeDrag.clip, this);
                 ghost.getStyleClass().add("clip-node-ghost");
