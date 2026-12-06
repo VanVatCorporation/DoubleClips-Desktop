@@ -161,6 +161,7 @@ public class SourcePreview {
         sep.setStyle("-fx-text-fill: -color-fg-muted;");
         playBtn.setGraphic(new FontIcon(MaterialDesignP.PLAY));
         playBtn.getStyleClass().add("play-button-main");
+        playBtn.setPickOnBounds(false);   // its shadow (editor-studio.css) must not take clicks from its neighbours
         playBtn.setOnAction(e -> togglePlay());
         Region left = new Region();
         Region right = new Region();

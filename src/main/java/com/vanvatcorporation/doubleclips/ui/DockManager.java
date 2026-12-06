@@ -147,6 +147,9 @@ public final class DockManager {
             grip.setMaxHeight(14);
             grip.setCursor(Cursor.MOVE);
             getStyleClass().add(bottom ? "dock-panel-bottom" : "dock-panel");
+            // The card inside casts a shadow, and a Region's bounds include its children's shadows: picked by bounds, this panel
+            // would take the mouse from the resize strips beside it. It has no background of its own, so only its grip and card count.
+            setPickOnBounds(false);
             Tooltip.install(grip, new Tooltip(I18n.t("Drag to move or pop out \u2022 double-click to float / dock")));
 
             getChildren().addAll(grip, content);

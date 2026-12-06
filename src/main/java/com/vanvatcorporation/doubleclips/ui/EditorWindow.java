@@ -349,6 +349,11 @@ public class EditorWindow extends Stage implements PropertyContext {
         // === Bottom Timeline ===
         VBox timelineArea = buildTimelineArea();
 
+        // The cards cast a soft shadow (editor-studio.css). A Region is picked by its bounds, and the bounds include the shadow, so
+        // the shadow would take the mouse from the dock grips above the cards and the resize strips between them. Picked by their
+        // shape instead: the rounded card itself, never its shadow.
+        for (Region card : new Region[]{leftPanel, previewPanel, rightPanel, timelineArea}) card.setPickOnBounds(false);
+
         StackPane root = new StackPane(mainContent);
 
         MenuBar menuBar = new MenuBar();
@@ -1213,6 +1218,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         Button exportBtn = new Button(I18n.t("Export"));
         exportBtn.getStyleClass().add("export-button");
+        exportBtn.setPickOnBounds(false);   // its shadow must not take clicks meant for the account chip
         exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD));
         exportBtn.setOnAction(e -> ExportWindow.show(this, project, timeline, videoSettings));
 
@@ -2336,6 +2342,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         playBtn.setGraphic(playIcon);
         playBtn.getStyleClass().add("play-button-main");
+        playBtn.setPickOnBounds(false);   // its shadow must not take clicks meant for the frame buttons beside it
         playBtn.setTooltip(new Tooltip(I18n.t("Play / Pause (Space)")));
         playBtn.setOnAction(e -> {
             triggerPlayAction();
