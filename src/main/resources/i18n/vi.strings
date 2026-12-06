@@ -817,3 +817,30 @@
 "Noise reduction" = "Giảm tiếng ồn";
 "Reduction (dB)" = "Mức giảm (dB)";
 "The preview plays a cleaned copy, made in the background; the export applies the same filter." = "Bản xem trước phát bản đã lọc, được tạo ngầm; khi xuất sẽ áp dụng cùng bộ lọc.";
+
+/* Editor: Studio redesign */
+"Back to projects" = "Về danh sách dự án";
+"Play / Pause (Space)" = "Phát / Tạm dừng (Space)";
+"Go to start" = "Về đầu";
+"Previous frame" = "Khung hình trước";
+"Next frame" = "Khung hình sau";
+"Go to end" = "Đến cuối";
+"Full screen" = "Toàn màn hình";
+"Select" = "Chọn";
+"Trim start" = "Cắt đầu";
+"Trim end" = "Cắt cuối";
+"Zoom out" = "Thu nhỏ";
+"Zoom in" = "Phóng to";
+"Add track" = "Thêm track";
+"Empty" = "Trống";
+"%d clip" = "%d clip";
+"%d clips" = "%d clip";
+"Mute track" = "Tắt tiếng track";
+"Unmute track" = "Bật tiếng track";
+"Nothing selected" = "Chưa chọn gì";
+"Ctrl / Cmd + click, or drag a box on the timeline, to pick several clips" = "Ctrl / Cmd + bấm, hoặc kéo khung trên timeline, để chọn nhiều clip";
+"Media" = "Media";
+"Stickers" = "Nhãn dán";
+"Transitions" = "Chuyển cảnh";
+"Captions" = "Phụ đề";
+"or drop files here" = "hoặc thả tệp vào đây";

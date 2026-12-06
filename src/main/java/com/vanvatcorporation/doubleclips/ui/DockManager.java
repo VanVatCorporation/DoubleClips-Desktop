@@ -135,18 +135,18 @@ public final class DockManager {
             }
             VBox.setVgrow(content, Priority.ALWAYS);
 
-            Label dots = new Label("\u2022\u2022\u2022");
-            dots.setStyle("-fx-font-size: 10px; -fx-opacity: 0.45;");
-            dots.setMouseTransparent(true);
-            grip.getChildren().add(dots);
+            // A small grabber bar (editor-studio.css: it lights up and widens under the mouse)
+            Region grabber = new Region();
+            grabber.getStyleClass().add("dock-grabber");
+            grabber.setMouseTransparent(true);
+            grip.getChildren().add(grabber);
+            grip.getStyleClass().add("dock-grip");
             grip.setAlignment(Pos.CENTER);
             grip.setMinHeight(14);
             grip.setPrefHeight(14);
             grip.setMaxHeight(14);
             grip.setCursor(Cursor.MOVE);
-            grip.setStyle("-fx-background-color: transparent;");
-            grip.setOnMouseEntered(e -> grip.setStyle("-fx-background-color: rgba(128,128,128,0.18);"));
-            grip.setOnMouseExited(e -> grip.setStyle("-fx-background-color: transparent;"));
+            getStyleClass().add(bottom ? "dock-panel-bottom" : "dock-panel");
             Tooltip.install(grip, new Tooltip(I18n.t("Drag to move or pop out \u2022 double-click to float / dock")));
 
             getChildren().addAll(grip, content);

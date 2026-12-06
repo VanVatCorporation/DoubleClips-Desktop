@@ -1,0 +1,626 @@
+/* =====================================================================================================================
+   EDITOR — "Studio" design
+   Loaded by EditorWindow after style.css (floating panels copy the editor's stylesheets), so these rules win over the
+   older editor rules there. Every colour comes from the AtlantaFX theme variables, so light and dark follow the
+   Cupertino theme on their own:
+     -color-bg-inset    the app behind the cards (light #f2f2f7, dark #0b0b0c)
+     -color-bg-default  the cards                 (light #ffffff, dark #1c1c1e)
+     -color-bg-subtle   raised controls in a card (light #f2f2f7, dark #2c2c2e)
+   The clip colours are the same in both themes (they sit on the timeline like media, not like chrome).
+   ===================================================================================================================== */
+
+.editor-root {
+    -fx-background-color: -color-bg-inset;
+    -studio-grad-start: #2f7bff;
+    -studio-grad-end: #9457ff;
+    -studio-playhead: #ff375f;
+    -studio-card-shadow: rgba(0, 0, 0, 0.10);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Top bar: part of the window's chrome, not a card
+   --------------------------------------------------------------------------------------------------------------------- */
+.editor-topbar {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 8 14 4 10;
+}
+
+.studio-back {
+    -fx-background-color: transparent;
+    -fx-background-radius: 10;
+    -fx-border-color: transparent;
+    -fx-padding: 6 8;
+    -fx-cursor: hand;
+}
+.studio-back:hover { -fx-background-color: -color-bg-default; }
+.studio-back .ikonli-font-icon { -fx-icon-size: 18px; -fx-icon-color: -color-fg-default; }
+
+.studio-logo {
+    -fx-background-color: linear-gradient(to bottom right, -studio-grad-start, -studio-grad-end);
+    -fx-background-radius: 9;
+    -fx-min-width: 30; -fx-pref-width: 30; -fx-max-width: 30;
+    -fx-min-height: 30; -fx-pref-height: 30; -fx-max-height: 30;
+    -fx-alignment: center;
+    -fx-effect: dropshadow(gaussian, rgba(80, 90, 255, 0.35), 10, 0, 0, 2);
+}
+.studio-logo .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: white; }
+
+.studio-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+}
+.studio-subtitle {
+    -fx-font-size: 11px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+/* A row of buttons in one pill (undo / redo) */
+.studio-segment {
+    -fx-background-color: -color-bg-default;
+    -fx-background-radius: 10;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 10;
+    -fx-padding: 2;
+    -fx-spacing: 2;
+}
+.studio-seg-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-padding: 5 10;
+    -fx-cursor: hand;
+}
+.studio-seg-button:hover { -fx-background-color: -color-bg-subtle; }
+.studio-seg-button:disabled { -fx-opacity: 0.35; }
+.studio-seg-button .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: -color-fg-default; }
+
+.export-button {
+    -fx-background-color: linear-gradient(to right, -studio-grad-start, -studio-grad-end);
+    -fx-background-radius: 10;
+    -fx-border-color: transparent;
+    -fx-border-radius: 10;
+    -fx-text-fill: white;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-padding: 7 18 7 14;
+    -fx-graphic-text-gap: 7;
+    -fx-cursor: hand;
+    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.40), 14, 0, 0, 3);
+}
+.export-button:hover {
+    -fx-background-color: linear-gradient(to right, derive(-studio-grad-start, 12%), derive(-studio-grad-end, 12%));
+    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.55), 18, 0, 0, 4);
+}
+.export-button:pressed { -fx-background-color: linear-gradient(to right, derive(-studio-grad-start, -10%), derive(-studio-grad-end, -10%)); }
+.export-button .ikonli-font-icon { -fx-icon-color: white; -fx-icon-size: 16px; }
+
+.account-chip {
+    -fx-background-color: -color-bg-default;
+    -fx-background-radius: 10;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 10;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Cards: every docked panel
+   --------------------------------------------------------------------------------------------------------------------- */
+.editor-left-panel, .editor-preview-panel, .editor-right-panel, .editor-timeline {
+    -fx-background-color: -color-bg-default;
+    -fx-background-radius: 14;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 14;
+    -fx-border-width: 1;
+    -fx-effect: dropshadow(gaussian, -studio-card-shadow, 12, 0, 0, 2);
+}
+
+/* The bar above each panel that moves it: a small grabber instead of three dots */
+.dock-grip { -fx-background-color: transparent; -fx-background-radius: 6; }
+.dock-grabber {
+    -fx-background-color: -color-fg-muted;
+    -fx-background-radius: 2;
+    -fx-opacity: 0.28;
+    -fx-min-width: 30; -fx-pref-width: 30; -fx-max-width: 30;
+    -fx-min-height: 4; -fx-pref-height: 4; -fx-max-height: 4;
+}
+.dock-grip:hover .dock-grabber { -fx-background-color: -color-accent-emphasis; -fx-opacity: 0.9; -fx-min-width: 44; -fx-pref-width: 44; -fx-max-width: 44; }
+.dock-panel-bottom { -fx-padding: 0 6 6 6; }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Left panel: an icon rail and the tab's content
+   --------------------------------------------------------------------------------------------------------------------- */
+.studio-rail {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent -color-border-subtle transparent transparent;
+    -fx-border-width: 0 1 0 0;
+    -fx-padding: 8 6 8 6;
+    -fx-spacing: 2;
+    -fx-alignment: top-center;
+}
+.rail-tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 10;
+    -fx-border-color: transparent;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 9.5px;
+    -fx-content-display: top;
+    -fx-graphic-text-gap: 3;
+    -fx-padding: 7 0 6 0;
+    -fx-min-width: 62; -fx-pref-width: 62; -fx-max-width: 62;
+    -fx-alignment: center;
+    -fx-text-alignment: center;
+    -fx-cursor: hand;
+}
+.rail-tab .ikonli-font-icon { -fx-icon-size: 19px; -fx-icon-color: -color-fg-muted; }
+.rail-tab:hover { -fx-background-color: -color-bg-subtle; -fx-text-fill: -color-fg-default; }
+.rail-tab:hover .ikonli-font-icon { -fx-icon-color: -color-fg-default; }
+.rail-tab:selected { -fx-background-color: -color-accent-subtle; -fx-text-fill: -color-accent-fg; -fx-font-weight: bold; }
+.rail-tab:selected .ikonli-font-icon { -fx-icon-color: -color-accent-fg; }
+.rail-tab:focused { -fx-background-insets: 0; }
+
+.studio-panel-title {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+}
+
+.editor-import-bar {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+}
+.import-media-button {
+    -fx-background-color: -color-accent-emphasis;
+    -fx-background-radius: 9;
+    -fx-border-color: transparent;
+    -fx-border-radius: 9;
+    -fx-text-fill: white;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 6 12 6 9;
+    -fx-cursor: hand;
+}
+.import-media-button:hover { -fx-background-color: derive(-color-accent-emphasis, 12%); }
+.import-media-button .ikonli-font-icon { -fx-icon-color: white; -fx-icon-size: 15px; }
+
+.studio-soft-button {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 9;
+    -fx-border-color: transparent;
+    -fx-border-radius: 9;
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 12px;
+    -fx-padding: 6 11 6 9;
+    -fx-cursor: hand;
+}
+.studio-soft-button:hover { -fx-background-color: derive(-color-bg-subtle, -4%); }
+.studio-soft-button .ikonli-font-icon { -fx-icon-size: 15px; -fx-icon-color: -color-fg-default; }
+.studio-soft-button.studio-icon-only { -fx-padding: 6 8; }
+.menu-button.studio-soft-button { -fx-pref-height: 28; -fx-min-height: 28; -fx-max-height: 28; -fx-padding: 0 4; }
+.menu-button.studio-soft-button > .label { -fx-padding: 0 4; }
+.studio-soft-button > .arrow-button { -fx-padding: 0; }
+.studio-soft-button > .arrow-button > .arrow { -fx-padding: 0; -fx-shape: null; -fx-background-color: transparent; }
+
+.studio-chip-combo {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-border-radius: 8;
+    -fx-font-size: 12px;
+    -fx-pref-height: 28;
+}
+.studio-chip-combo:hover { -fx-background-color: derive(-color-bg-subtle, -4%); }
+.studio-chip-combo > .list-cell { -fx-background-color: transparent; -fx-padding: 0 2 0 9; -fx-text-fill: -color-fg-default; }
+.studio-chip-combo > .arrow-button { -fx-background-color: transparent; -fx-padding: 0 8 0 4; }
+.studio-chip-combo > .arrow-button > .arrow { -fx-background-color: -color-fg-muted; -fx-padding: 2 4; -fx-shape: "M0 0 L8 0 L4 5 Z"; }
+
+.media-grid { -fx-background-color: transparent; -fx-background-radius: 0; }
+
+/* A file / folder in the Media tab */
+.media-tile {
+    -fx-background-color: transparent;
+    -fx-background-radius: 12;
+    -fx-border-color: transparent;
+    -fx-border-radius: 12;
+    -fx-border-width: 1.5;
+    -fx-padding: 5;
+    -fx-spacing: 5;
+    -fx-cursor: hand;
+}
+.media-tile:hover { -fx-background-color: -color-bg-subtle; }
+.media-tile-selected, .media-tile-selected:hover {
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: -color-accent-emphasis;
+}
+.media-tile-trimmed { -fx-border-color: #ffb020; }
+.media-tile-thumb {
+    -fx-background-color: #15161b;
+    -fx-background-radius: 9;
+    -fx-border-color: rgba(255, 255, 255, 0.06);
+    -fx-border-radius: 9;
+}
+.media-tile-thumb .ikonli-font-icon { -fx-icon-color: rgba(255, 255, 255, 0.85); -fx-icon-size: 26px; }
+.media-tile-thumb-folder { -fx-background-color: -color-bg-subtle; -fx-border-color: transparent; }
+.media-tile-name {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+.media-tile-meta {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 10px;
+}
+.media-kind-chip {
+    -fx-background-color: rgba(0, 0, 0, 0.62);
+    -fx-background-radius: 6;
+    -fx-text-fill: white;
+    -fx-font-size: 9px;
+    -fx-font-weight: bold;
+    -fx-padding: 1 5;
+}
+.media-usage-badge {
+    -fx-background-color: -color-accent-emphasis;
+    -fx-background-radius: 7;
+    -fx-text-fill: white;
+    -fx-font-size: 9px;
+    -fx-font-weight: bold;
+    -fx-padding: 1 5;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 4, 0, 0, 1);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Preview: a stage inside the card, and a transport bar under it
+   --------------------------------------------------------------------------------------------------------------------- */
+.editor-preview-panel { -fx-padding: 8 8 4 8; }
+.canvas-wrapper {
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 10;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 10;
+}
+.source-overlay { -fx-background-color: -color-bg-inset; }
+
+.playback-controls {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 8 6 4 6;
+}
+.timecode-pill {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 9;
+    -fx-padding: 5 10;
+    -fx-spacing: 6;
+    -fx-alignment: center-left;
+}
+.timecode-label {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-font-family: "Menlo", "SF Mono", "Consolas", "DejaVu Sans Mono", monospace;
+}
+.timecode-duration { -fx-text-fill: -color-fg-muted; -fx-font-weight: normal; }
+.timecode-separator { -fx-text-fill: -color-fg-subtle; }
+
+.transport-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 20;
+    -fx-border-color: transparent;
+    -fx-padding: 6;
+    -fx-cursor: hand;
+}
+.transport-button:focused { -fx-background-color: transparent; }
+.transport-button:hover { -fx-background-color: -color-bg-subtle; }
+.transport-button .ikonli-font-icon { -fx-icon-size: 20px; -fx-icon-color: -color-fg-default; }
+
+.play-button-main {
+    -fx-background-color: linear-gradient(to bottom right, -studio-grad-start, -studio-grad-end);
+    -fx-background-radius: 24;
+    -fx-border-color: transparent;
+    -fx-min-width: 44; -fx-pref-width: 44; -fx-max-width: 44;
+    -fx-min-height: 44; -fx-pref-height: 44; -fx-max-height: 44;
+    -fx-padding: 0;
+    -fx-cursor: hand;
+    -fx-effect: dropshadow(gaussian, rgba(90, 100, 255, 0.45), 14, 0, 0, 3);
+}
+.play-button-main:hover { -fx-background-color: linear-gradient(to bottom right, derive(-studio-grad-start, 12%), derive(-studio-grad-end, 12%)); }
+.play-button-main:pressed { -fx-scale-x: 0.96; -fx-scale-y: 0.96; }
+.play-button-main .ikonli-font-icon { -fx-icon-color: white; -fx-icon-size: 24px; }
+
+.spec-chips {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 9;
+    -fx-padding: 2;
+    -fx-spacing: 0;
+    -fx-alignment: center;
+}
+.stat-badge {
+    -fx-background-color: transparent;
+    -fx-background-radius: 7;
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 4 8;
+}
+.stat-badge:hover { -fx-background-color: -color-bg-default; }
+
+/* Source | Project: a segmented control */
+.source-project-tabs { -fx-padding: 4 6 4 6; }
+.source-project-tabs > .toggle-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 12px;
+    -fx-padding: 4 14;
+    -fx-cursor: hand;
+}
+.source-project-tabs > .toggle-button:hover { -fx-text-fill: -color-fg-default; }
+.source-project-tabs > .toggle-button:selected {
+    -fx-background-color: -color-bg-subtle;
+    -fx-text-fill: -color-fg-default;
+    -fx-font-weight: bold;
+}
+.source-project-tabs > .toggle-button:disabled { -fx-opacity: 0.4; }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Inspector (right panel)
+   --------------------------------------------------------------------------------------------------------------------- */
+.editor-right-panel .scroll-pane, .editor-right-panel .scroll-pane > .viewport {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+}
+.editor-right-panel .editor-tab-strip, .inspector-tabs {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -color-border-subtle transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 8 8 8 8;
+    -fx-spacing: 2;
+}
+.inspector-tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 11px;
+    -fx-padding: 6 6;
+    -fx-graphic-text-gap: 6;
+    -fx-cursor: hand;
+}
+.inspector-tab .ikonli-font-icon { -fx-icon-size: 16px; -fx-icon-color: -color-fg-muted; }
+.inspector-tab:hover { -fx-background-color: -color-bg-subtle; }
+.inspector-tab:hover .ikonli-font-icon { -fx-icon-color: -color-fg-default; }
+.inspector-tab:selected { -fx-background-color: -color-accent-subtle; }
+.inspector-title { -fx-font-size: 17px; -fx-font-weight: bold; -fx-text-fill: -color-fg-default; }
+.inspector-tab:selected .ikonli-font-icon { -fx-icon-color: -color-accent-fg; }
+
+.inspector-empty { -fx-alignment: center; -fx-spacing: 10; -fx-padding: 48 18 18 18; }
+.inspector-empty-art {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 40;
+    -fx-min-width: 72; -fx-pref-width: 72; -fx-max-width: 72;
+    -fx-min-height: 72; -fx-pref-height: 72; -fx-max-height: 72;
+    -fx-alignment: center;
+}
+.inspector-empty-art .ikonli-font-icon { -fx-icon-size: 30px; -fx-icon-color: -color-accent-fg; }
+.inspector-empty-title { -fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: -color-fg-default; }
+.inspector-empty-hint { -fx-font-size: 12px; -fx-text-fill: -color-fg-muted; -fx-text-alignment: center; }
+.inspector-empty-keys {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 6;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 10px;
+    -fx-padding: 3 7;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Timeline
+   --------------------------------------------------------------------------------------------------------------------- */
+.editor-timeline { -fx-padding: 0; }
+
+.timeline-toolbar {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -color-border-subtle transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 6 10;
+    -fx-spacing: 2;
+}
+.timeline-toolbar .tool-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 8;
+    -fx-border-color: transparent;
+    -fx-padding: 6 7;
+    -fx-cursor: hand;
+}
+.timeline-toolbar .tool-button:focused { -fx-background-color: transparent; }
+.timeline-toolbar .tool-button:hover { -fx-background-color: -color-bg-subtle; }
+.timeline-toolbar .tool-button:pressed { -fx-background-color: -color-accent-subtle; }
+.timeline-toolbar .tool-button:disabled { -fx-opacity: 0.32; }
+.timeline-toolbar .tool-button .ikonli-font-icon { -fx-icon-size: 17px; -fx-icon-color: -color-fg-default; }
+.tool-divider {
+    -fx-background-color: -color-border-subtle;
+    -fx-min-width: 1; -fx-pref-width: 1; -fx-max-width: 1;
+    -fx-min-height: 18; -fx-pref-height: 18; -fx-max-height: 18;
+}
+.tool-label { -fx-text-fill: -color-fg-muted; -fx-font-size: 11px; }
+
+.timeline-zoom-slider .track {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 3;
+    -fx-padding: 2;
+    -fx-background-insets: 0;
+}
+.timeline-zoom-slider .thumb {
+    -fx-background-color: -color-accent-emphasis, white;
+    -fx-background-insets: 0, 3;
+    -fx-background-radius: 8, 5;
+    -fx-padding: 7;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 4, 0, 0, 1);
+}
+
+.track-sidebar {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent -color-border-subtle transparent transparent;
+    -fx-border-width: 0 1 0 0;
+}
+.sidebar-top-row {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent transparent -color-border-subtle transparent;
+    -fx-border-width: 0 0 1 0;
+}
+.sidebar-top-row .button-transparent { -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 7; }
+.sidebar-top-row .button-transparent:hover { -fx-background-color: -color-bg-subtle; }
+.sidebar-top-row .button-transparent .ikonli-font-icon { -fx-icon-color: -color-fg-muted; -fx-icon-size: 15px; }
+
+.track-header {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-padding: 0 6 0 8;
+}
+.track-header:hover { -fx-background-color: -color-bg-subtle; }
+.track-header-selected, .track-header-selected:hover {
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: transparent transparent transparent -color-accent-emphasis;
+    -fx-border-width: 0 0 0 3;
+}
+.track-name { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -color-fg-default; }
+.track-meta { -fx-font-size: 10px; -fx-text-fill: -color-fg-muted; }
+.track-header-selected .track-name { -fx-text-fill: -color-accent-fg; }
+.track-type-chip {
+    -fx-background-radius: 7;
+    -fx-min-width: 24; -fx-pref-width: 24; -fx-max-width: 24;
+    -fx-min-height: 24; -fx-pref-height: 24; -fx-max-height: 24;
+    -fx-alignment: center;
+    -fx-background-color: -color-bg-subtle;
+}
+.track-type-chip .ikonli-font-icon { -fx-icon-size: 14px; -fx-icon-color: -color-fg-muted; }
+.track-type-video { -fx-background-color: linear-gradient(to bottom right, #4f7cff, #3a5bd9); }
+.track-type-text  { -fx-background-color: linear-gradient(to bottom right, #a26bff, #7c3aed); }
+.track-type-audio { -fx-background-color: linear-gradient(to bottom right, #2fd39a, #0f9f6e); }
+.track-type-image { -fx-background-color: linear-gradient(to bottom right, #38bdf8, #0284c7); }
+.track-type-effect{ -fx-background-color: linear-gradient(to bottom right, #fbbf24, #d97706); }
+.track-type-video .ikonli-font-icon, .track-type-text .ikonli-font-icon, .track-type-audio .ikonli-font-icon,
+.track-type-image .ikonli-font-icon, .track-type-effect .ikonli-font-icon { -fx-icon-color: white; }
+.track-header .button-transparent { -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 7; -fx-padding: 4; }
+.track-header .button-transparent .ikonli-font-icon { -fx-icon-color: -color-fg-muted; -fx-icon-size: 15px; }
+.track-header .button-transparent:hover { -fx-background-color: -color-bg-default; }
+.track-muted .ikonli-font-icon { -fx-icon-color: -color-danger-fg; }
+
+.ruler-scroll, .ruler-scroll > .viewport, .timeline-ruler-pane {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+.ruler-tick-major { -fx-stroke: -color-fg-muted; -fx-opacity: 0.55; }
+.ruler-tick-minor { -fx-stroke: -color-fg-muted; -fx-opacity: 0.28; }
+.ruler-text { -fx-fill: -color-fg-muted; -fx-font-size: 10px; }
+
+.tracks-scroll, .tracks-scroll > .viewport, .timeline-tracks-pane {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+.track-band-even { -fx-fill: -color-bg-subtle; -fx-opacity: 0.55; }
+.track-band-odd  { -fx-fill: -color-bg-subtle; -fx-opacity: 0.22; }
+.track-band-selected { -fx-fill: -color-accent-subtle; -fx-opacity: 0.8; }
+
+/* Thin scroll bars in the timeline */
+.tracks-scroll .scroll-bar { -fx-background-color: transparent; -fx-padding: 2; }
+.tracks-scroll .scroll-bar .thumb {
+    -fx-background-color: -color-fg-muted;
+    -fx-opacity: 0.35;
+    -fx-background-radius: 4;
+}
+.tracks-scroll .scroll-bar .thumb:hover { -fx-opacity: 0.6; }
+.tracks-scroll .scroll-bar .increment-button, .tracks-scroll .scroll-bar .decrement-button { -fx-padding: 0; -fx-pref-width: 0; -fx-pref-height: 0; }
+.tracks-scroll .scroll-bar .increment-arrow, .tracks-scroll .scroll-bar .decrement-arrow { -fx-padding: 0; -fx-shape: null; }
+.tracks-scroll .scroll-bar:horizontal { -fx-pref-height: 10; }
+.tracks-scroll .scroll-bar:vertical { -fx-pref-width: 10; }
+.tracks-scroll > .corner { -fx-background-color: transparent; }
+
+/* Playhead: a line with a cap on the ruler */
+.playhead-line { -fx-stroke: -studio-playhead; -fx-stroke-width: 2; }
+.playhead-ghost { -fx-stroke: -studio-playhead; -fx-stroke-width: 1.5; -fx-opacity: 0.55; }
+.playhead-cap {
+    -fx-fill: -studio-playhead;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 4, 0, 0, 1);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Clips: a colour for each kind
+   --------------------------------------------------------------------------------------------------------------------- */
+.clip-bg { -fx-fill: linear-gradient(to bottom, #3a3d4c, #262833); -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.28), 5, 0, 0, 1); }
+.clip-video .clip-bg { -fx-fill: linear-gradient(to bottom, #3a3d4c, #22242e); }
+.clip-text  .clip-bg { -fx-fill: linear-gradient(to bottom, #9b6bff, #6d3fe0); }
+.clip-audio .clip-bg { -fx-fill: linear-gradient(to bottom, #27c48d, #0d8a5e); }
+.clip-image .clip-bg { -fx-fill: linear-gradient(to bottom, #3fb2f3, #0f76b8); }
+.clip-effect .clip-bg { -fx-fill: linear-gradient(to bottom, #f9b233, #d1760c); }
+.clip-scene .clip-bg { -fx-fill: linear-gradient(to bottom, #f472b6, #c2307e); }
+.clip-transition .clip-bg { -fx-fill: linear-gradient(to bottom, #8b8f9c, #5e6270); }
+
+.clip-thumb-tile { -fx-background-color: #23252f; -fx-border-color: rgba(255, 255, 255, 0.05); }
+.clip-text .clip-thumb-tile, .clip-audio .clip-thumb-tile, .clip-effect .clip-thumb-tile, .clip-scene .clip-thumb-tile {
+    -fx-background-color: transparent;
+    -fx-border-color: rgba(255, 255, 255, 0.06);
+}
+.clip-label-scrim {
+    -fx-background-color: linear-gradient(to bottom, rgba(0, 0, 0, 0.50) 0%, rgba(0, 0, 0, 0.12) 38%, transparent 60%);
+    -fx-background-radius: 8;
+}
+.clip-text .clip-label-scrim, .clip-audio .clip-label-scrim, .clip-effect .clip-label-scrim, .clip-scene .clip-label-scrim {
+    -fx-background-color: linear-gradient(to bottom, rgba(255, 255, 255, 0.10) 0%, transparent 45%);
+}
+.clip-name-label { -fx-text-fill: white; -fx-font-size: 11px; -fx-font-weight: bold; }
+.clip-timecode-label { -fx-text-fill: rgba(255, 255, 255, 0.72); -fx-font-size: 9px; }
+
+.clip-sel-border { -fx-stroke: transparent; }
+.clip-node:selected .clip-sel-border {
+    -fx-stroke: white;
+    -fx-stroke-width: 2;
+    -fx-effect: dropshadow(gaussian, rgba(110, 140, 255, 0.85), 8, 0.2, 0, 0);
+}
+.clip-trim-handle { -fx-fill: white; -fx-arc-width: 6; -fx-arc-height: 6; }
+.clip-trim-grip { -fx-fill: rgba(0, 0, 0, 0.45); }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+   Inspector fields: filled inputs, quiet section titles
+   --------------------------------------------------------------------------------------------------------------------- */
+.inspector-section-title {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-muted;
+}
+.inspector-section-line { -fx-background-color: -color-border-subtle; }
+.editor-right-panel .text-field, .editor-right-panel .combo-box, .editor-right-panel .spinner {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 8;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-border-radius: 8;
+    -fx-border-width: 1.5;
+    -fx-effect: null;
+}
+.editor-right-panel .text-field { -fx-padding: 6 10; }
+.editor-right-panel .text-field:focused, .editor-right-panel .combo-box:focused, .editor-right-panel .spinner:focused {
+    -fx-border-color: -color-accent-emphasis;
+    -fx-background-color: -color-bg-default;
+}
+.editor-right-panel .spinner .text-field { -fx-background-color: transparent; -fx-border-color: transparent; }
+.editor-right-panel .slider .track { -fx-background-color: -color-bg-subtle; -fx-background-radius: 3; }
+.editor-right-panel .slider .thumb {
+    -fx-background-color: -color-accent-emphasis, white;
+    -fx-background-insets: 0, 3;
+    -fx-background-radius: 8, 5;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.3), 3, 0, 0, 1);
+}
+
+/* The "Import" tile at the end of the Media tab */
+.media-import-frame {
+    -fx-background-color: transparent;
+    -fx-background-radius: 9;
+    -fx-border-color: -color-border-default;
+    -fx-border-style: segments(5, 4);
+    -fx-border-width: 1.5;
+    -fx-border-radius: 9;
+}
+.media-import-frame .ikonli-font-icon { -fx-icon-size: 22px; -fx-icon-color: -color-fg-muted; }
+.media-import-tile:hover .media-import-frame { -fx-border-color: -color-accent-emphasis; -fx-background-color: -color-accent-subtle; }
+.media-import-tile:hover .media-import-frame .ikonli-font-icon { -fx-icon-color: -color-accent-fg; }

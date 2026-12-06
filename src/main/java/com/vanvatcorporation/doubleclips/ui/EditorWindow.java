@@ -131,6 +131,8 @@ public class EditorWindow extends Stage implements PropertyContext {
     private final java.util.Map<Integer, Rectangle> trackBands = new java.util.HashMap<>();
     private final java.util.Map<Clip, Rectangle> transitionCubes = new java.util.IdentityHashMap<>();
     private final float TRACK_HEIGHT = 70f;
+    /** The track headers' column. */
+    private static final double TRACK_SIDEBAR_WIDTH = 150;
     private final float TRACK_SPACING = 5f;
 
     // Preview Options (synced from Android)
@@ -208,8 +210,8 @@ public class EditorWindow extends Stage implements PropertyContext {
     private VBox mediaDropOverlay;
 
     // Icons for UI
-    FontIcon playIcon = new FontIcon(MaterialDesignP.PLAY_CIRCLE_OUTLINE);
-    FontIcon pauseIcon = new FontIcon(MaterialDesignP.PAUSE_CIRCLE_OUTLINE);
+    FontIcon playIcon = new FontIcon(MaterialDesignP.PLAY);
+    FontIcon pauseIcon = new FontIcon(MaterialDesignP.PAUSE);
 
     // --- Scroll sync & Updaters ---
     private final ScrollPane rulerScrollPane = new ScrollPane();
@@ -369,6 +371,8 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         Scene scene = new Scene(root);
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
+        // The editor's own look (editor-studio.css): after style.css, so its rules win. Floating panels copy both.
+        scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/editor-studio.css").toExternalForm());
 
         javafx.event.EventHandler<javafx.scene.input.KeyEvent> shortcutFilter = event -> {
             // While the user types into any text control, every key belongs to that control: Delete / Backspace must edit the
@@ -429,9 +433,9 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Media, preview and properties are dockable panels: drag a panel's grip to move it or pop it out into its
         // own window (floating windows get the same shortcuts). Hover a docked panel's edge to resize it.
         dock = new DockManager(this, mainContent, centerRow, root, shortcutFilter);
-        dock.addPanel("Media", leftPanel, 320, 240, 720, false, 240);
+        dock.addPanel("Media", leftPanel, 340, 250, 720, false, 250);
         dock.addPanel("Preview", previewPanel, 640, 360, 4000, true, 360);
-        dock.addPanel("Properties", rightPanel, 280, 220, 720, false, 240);
+        dock.addPanel("Properties", rightPanel, 320, 220, 720, false, 240);
         dock.addBottomPanel("Timeline", timelineArea, 280, 160, 900);
         dock.start(); // applies the layout remembered from last time (floating windows included)
 
@@ -1154,48 +1158,68 @@ public class EditorWindow extends Stage implements PropertyContext {
     // ====================================================================
     // TOP BAR
     // ====================================================================
+    /** "1080p · 30 fps": under the project's name in the top bar (kept current by onVideoSettingsChanged). */
+    private final Label topBarSubtitle = new Label();
+
+    private String topBarSubtitleText() {
+        return resolutionBadgeText() + "  \u00B7  " + videoSettings.frameRate + " fps  \u00B7  "
+                + videoSettings.videoWidth + "\u00D7" + videoSettings.videoHeight;
+    }
+
     private HBox buildTopBar() {
         HBox bar = new HBox(10);
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(8, 16, 8, 16));
         bar.getStyleClass().add("editor-topbar");
 
         Button backBtn = new Button();
-        backBtn.setGraphic(new FontIcon(MaterialDesignK.KEYBOARD_RETURN));
-        backBtn.getStyleClass().add("button-transparent");
+        backBtn.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ARROW_LEFT));
+        backBtn.getStyleClass().add("studio-back");
+        backBtn.setTooltip(new Tooltip(I18n.t("Back to projects")));
         backBtn.setOnAction(e -> closeWindow());
 
+        // The app's mark and the project: name over its canvas size and frame rate
+        StackPane logo = new StackPane(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOVIE_OPEN_OUTLINE));
+        logo.getStyleClass().add("studio-logo");
         Label title = new Label(project.getProjectTitle());
-        title.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
+        title.getStyleClass().add("studio-title");
+        topBarSubtitle.getStyleClass().add("studio-subtitle");
+        topBarSubtitle.setText(topBarSubtitleText());
+        VBox titleBlock = new VBox(0, title, topBarSubtitle);
+        titleBlock.setAlignment(Pos.CENTER_LEFT);
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        // Undo / Redo at top (like CapCut)
+        // Undo / Redo in one pill
         Button undoBtn = new Button();
         undoBtn.setGraphic(new FontIcon(MaterialDesignU.UNDO));
-        undoBtn.getStyleClass().add("button-transparent");
+        undoBtn.getStyleClass().add("studio-seg-button");
+        undoBtn.setTooltip(new Tooltip(I18n.t("Undo")));
         undoBtn.disableProperty().bind(historyManager.canUndoProperty().not());
         undoBtn.setOnAction(e -> historyManager.undo());
 
         Button redoBtn = new Button();
         redoBtn.setGraphic(new FontIcon(MaterialDesignR.REDO));
-        redoBtn.getStyleClass().add("button-transparent");
+        redoBtn.getStyleClass().add("studio-seg-button");
+        redoBtn.setTooltip(new Tooltip(I18n.t("Redo")));
         redoBtn.disableProperty().bind(historyManager.canRedoProperty().not());
         redoBtn.setOnAction(e -> historyManager.redo());
+        HBox history = new HBox(undoBtn, redoBtn);
+        history.getStyleClass().add("studio-segment");
+        history.setAlignment(Pos.CENTER);
 
         Region spacer2 = new Region();
-        spacer2.setPrefWidth(32);
+        spacer2.setPrefWidth(8);
 
         Button exportBtn = new Button(I18n.t("Export"));
         exportBtn.getStyleClass().add("export-button");
-        exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
+        exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD));
         exportBtn.setOnAction(e -> ExportWindow.show(this, project, timeline, videoSettings));
 
         // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
         AccountChip accountChip = new AccountChip();
 
-        bar.getChildren().addAll(backBtn, title, spacer, undoBtn, redoBtn, spacer2, accountChip, exportBtn);
+        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, history, spacer2, accountChip, exportBtn);
         return bar;
     }
 
@@ -1209,25 +1233,41 @@ public class EditorWindow extends Stage implements PropertyContext {
         panel.setMaxWidth(400);
         panel.getStyleClass().add("editor-left-panel");
 
-        // --- Tool tab strip
+        // --- Tool tabs: a rail of icons down the panel's left side (the names fit, however narrow the panel is)
         String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Captions", "Translate" };
-        HBox tabStrip = new HBox(0);
-        tabStrip.getStyleClass().add("editor-tab-strip");
+        org.kordamp.ikonli.Ikon[] tabIcons = {
+                org.kordamp.ikonli.materialdesign2.MaterialDesignI.IMAGE_MULTIPLE_OUTLINE,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignM.MUSIC_NOTE_OUTLINE,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignF.FORMAT_TEXT,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignS.STICKER_EMOJI,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignC.CREATION,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignT.TRANSITION,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignC.CLOSED_CAPTION_OUTLINE,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignT.TRANSLATE };
+        VBox tabStrip = new VBox();
+        tabStrip.getStyleClass().add("studio-rail");
+        tabStrip.setMinWidth(70);
         ToggleGroup tabGroup = new ToggleGroup();
+        Label panelTitle = new Label(I18n.t("Media"));
+        panelTitle.getStyleClass().add("studio-panel-title");
 
-        for (String tab : tabLabels) {
-            ToggleButton tb = new ToggleButton(tab);
+        for (int t = 0; t < tabLabels.length; t++) {
+            String tab = tabLabels[t];
+            ToggleButton tb = new ToggleButton(I18n.t(tab));
+            tb.setGraphic(new FontIcon(tabIcons[t]));
             tb.setToggleGroup(tabGroup);
             tb.setUserData(tab);
-            tb.getStyleClass().add("editor-tab");
-            HBox.setHgrow(tb, Priority.ALWAYS);
-            tb.setMaxWidth(Double.MAX_VALUE);
+            tb.getStyleClass().add("rail-tab");
+            tb.setTooltip(new Tooltip(I18n.t(tab)));
+            tb.setTextOverrun(javafx.scene.control.OverrunStyle.CLIP);
+            tb.setOnAction(e -> tb.setSelected(true));   // a tab stays on when clicked again
             tabStrip.getChildren().add(tb);
         }
 
         tabGroup.selectedToggleProperty().addListener((obs, oldVal, newVal) -> {
             if (newVal != null) {
                 String tabName = (String) newVal.getUserData();
+                panelTitle.setText(I18n.t(tabName));
                 reloadLeftPanelContent(tabName);
             }
         });
@@ -1235,8 +1275,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         mediaTab.setSelected(true);
 
         // --- Media import bar
-        HBox importBar = new HBox(8);
-        importBar.setPadding(new Insets(10, 10, 10, 10));
+        HBox importBar = new HBox(6);
+        importBar.setPadding(new Insets(4, 10, 8, 10));
         importBar.setAlignment(Pos.CENTER_LEFT);
         importBar.getStyleClass().add("editor-import-bar");
 
@@ -1249,19 +1289,23 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         Button searchBtn = new Button();
         searchBtn.setGraphic(new FontIcon(MaterialDesignM.MAGNIFY));
-        searchBtn.getStyleClass().add("button-transparent");
+        searchBtn.getStyleClass().addAll("studio-soft-button", "studio-icon-only");
+        searchBtn.setTooltip(new Tooltip(I18n.t("Search")));
 
         // Community assets (iOS: the Assets button next to Files): opens the live list beside the editor; what you get goes into this project.
         Button assetsBtn = new Button(I18n.t("Assets"));
         assetsBtn.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PALETTE));
-        assetsBtn.getStyleClass().add("button-transparent");
+        assetsBtn.getStyleClass().add("studio-soft-button");
         assetsBtn.setOnAction(e -> openAssets());
 
+        importBtn.setMinWidth(Region.USE_PREF_SIZE);
+        searchBtn.setMinWidth(Region.USE_PREF_SIZE);
+        assetsBtn.setMinWidth(30);   // narrow panel: Assets gives way first (its icon stays)
         importBar.getChildren().addAll(importBtn, assetsBtn, ibSpacer, searchBtn);
 
         // --- Media grid (placeholder)
-        mediaGrid = new FlowPane(8, 8);
-        mediaGrid.setPadding(new Insets(8));
+        mediaGrid = new FlowPane(4, 6);
+        mediaGrid.setPadding(new Insets(2, 8, 10, 8));
         VBox.setVgrow(mediaGrid, Priority.ALWAYS);
         mediaGrid.getStyleClass().add("media-grid");
 
@@ -1303,11 +1347,13 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         // Filter / sort / more, for the Media tab only
         mediaToolbar = new HBox(6);
-        mediaToolbar.setPadding(new Insets(0, 10, 6, 10));
+        mediaToolbar.setPadding(new Insets(0, 10, 8, 10));
         mediaToolbar.setAlignment(Pos.CENTER_LEFT);
         ComboBox<String> filterBox = new ComboBox<>();
         filterBox.getItems().addAll("All", "Video", "Image", "Audio", "Unused");
         filterBox.getSelectionModel().select(0);
+        filterBox.getStyleClass().add("studio-chip-combo");
+        filterBox.setMinWidth(64);
         filterBox.setOnAction(e -> {
             mediaFilter = com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.values()[Math.max(0, filterBox.getSelectionModel().getSelectedIndex())];
             renderMediaGrid();
@@ -1315,6 +1361,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         ComboBox<String> sortBox = new ComboBox<>();
         sortBox.getItems().addAll("Newest", "Name", "Size");
         sortBox.getSelectionModel().select(0);
+        sortBox.getStyleClass().add("studio-chip-combo");
+        sortBox.setMinWidth(64);
         sortBox.setOnAction(e -> {
             mediaSort = com.vanvatcorporation.doubleclips.ProjectLibrary.Sort.values()[Math.max(0, sortBox.getSelectionModel().getSelectedIndex())];
             renderMediaGrid();
@@ -1323,7 +1371,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
         MenuButton moreBtn = new MenuButton();
         moreBtn.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignD.DOTS_HORIZONTAL));
-        moreBtn.getStyleClass().add("button-transparent");
+        moreBtn.getStyleClass().addAll("studio-soft-button", "studio-icon-only");
         MenuItem solidItem = new MenuItem(I18n.t("Solid colour..."));
         solidItem.setOnAction(e -> mediaActions.solidColor());
         MenuItem unusedItem = new MenuItem(I18n.t("Delete unused files..."));
@@ -1332,6 +1380,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         MenuItem newFolderItem = new MenuItem(I18n.t("New folder..."));
         newFolderItem.setOnAction(e -> mediaActions.newFolder(mediaFolder));
         moreBtn.getItems().addAll(newFolderItem, solidItem, unusedItem);
+        moreBtn.setMinWidth(Region.USE_PREF_SIZE);
         mediaToolbar.getChildren().addAll(filterBox, sortBox, toolbarSpacer, moreBtn);
 
         toastLabel.setStyle("-fx-background-color: rgba(0,0,0,0.82); -fx-text-fill: white; -fx-padding: 6 12 6 12; -fx-background-radius: 14; -fx-font-size: 11px;");
@@ -1347,7 +1396,16 @@ public class EditorWindow extends Stage implements PropertyContext {
         mediaCrumbs.setVisible(false);
         mediaCrumbs.setManaged(false);
 
-        panel.getChildren().addAll(tabStrip, importBar, mediaToolbar, mediaCrumbs, leftStack);
+        // The tab's name over its tools and content, right of the rail
+        HBox titleRow = new HBox(panelTitle);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        titleRow.setPadding(new Insets(12, 12, 6, 12));
+        VBox contentColumn = new VBox(titleRow, importBar, mediaToolbar, mediaCrumbs, leftStack);
+        HBox.setHgrow(contentColumn, Priority.ALWAYS);
+        contentColumn.setMinWidth(0);
+        HBox railAndContent = new HBox(tabStrip, contentColumn);
+        VBox.setVgrow(railAndContent, Priority.ALWAYS);
+        panel.getChildren().add(railAndContent);
 
         leftStack.setOnDragEntered(event -> {
             if (event.getDragboard().hasFiles() && mediaTab.isSelected()) {
@@ -1458,6 +1516,31 @@ public class EditorWindow extends Stage implements PropertyContext {
             Clip clip = new Clip(item.name, 0, info.duration, 0, item.kind.clipType(), info.hasAudio, info.width, info.height);
             addClipToMediaGrid(mediaGrid, clip, item, usage.getOrDefault(item.name, 0));
         }
+        if (!inUnused) mediaGrid.getChildren().add(importTile());
+    }
+
+    /** The last tile of the Media tab: a dashed frame that imports files (they can also be dropped anywhere on the panel). */
+    private VBox importTile() {
+        FontIcon plus = new FontIcon(MaterialDesignP.PLUS);
+        StackPane frame = new StackPane(plus);
+        frame.getStyleClass().add("media-import-frame");
+        frame.setMinSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        frame.setPrefSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        frame.setMaxSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        Label name = new Label(I18n.t("Import"));
+        name.getStyleClass().add("media-tile-name");
+        Label hint = new Label(I18n.t("or drop files here"));
+        hint.getStyleClass().add("media-tile-meta");
+        VBox.setMargin(name, new Insets(5, 2, 0, 2));
+        VBox.setMargin(hint, new Insets(-1, 2, 1, 2));
+        VBox box = new VBox(frame, name, hint);
+        box.setPrefWidth(MEDIA_TILE_WIDTH);
+        box.setMaxWidth(MEDIA_TILE_WIDTH);
+        box.getStyleClass().addAll("media-tile", "media-import-tile");
+        box.setOnMouseClicked(e -> {
+            if (e.getButton() == javafx.scene.input.MouseButton.PRIMARY) handleImportMedia(mediaGrid);
+        });
+        return box;
     }
 
     /** The breadcrumb under the filter row: Media > a > b. Hidden at the top level and in the Unused list (which ignores folders). */
@@ -1491,37 +1574,39 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** A folder in the Media tab; {@code folder} null = the ".." tile that goes up one level. A click opens it, right-click deletes it. */
     private VBox folderTile(String folder, int files) {
-        VBox box = new VBox(4);
-        box.setAlignment(Pos.CENTER);
-        box.setPrefWidth(80);
-        box.setPrefHeight(96);
-        box.getStyleClass().add("media-grid-item");
-        box.setStyle(String.format(MEDIA_TILE_STYLE, "#555"));       // the same dark rounded tile as a file: it was white text on white
+        VBox box = new VBox();
+        box.setAlignment(Pos.TOP_LEFT);
+        box.setPrefWidth(MEDIA_TILE_WIDTH);
+        box.setMaxWidth(MEDIA_TILE_WIDTH);
+        box.getStyleClass().addAll("media-grid-item", "media-tile");
         // Drawn as a shape: the icon font showed this glyph as a stack of bars on some machines
         javafx.scene.shape.SVGPath icon = new javafx.scene.shape.SVGPath();
         icon.setContent("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z");
-        icon.setFill(Color.web("#6EA8FF"));
-        icon.setScaleX(2.0);
-        icon.setScaleY(2.0);
+        icon.setFill(new javafx.scene.paint.LinearGradient(0, 0, 1, 1, true, javafx.scene.paint.CycleMethod.NO_CYCLE,
+                new javafx.scene.paint.Stop(0, Color.web("#6ea8ff")), new javafx.scene.paint.Stop(1, Color.web("#3d6fe6"))));
+        icon.setScaleX(1.7);
+        icon.setScaleY(1.7);
         StackPane iconBox = new StackPane(icon);
-        iconBox.setMinSize(44, 40);
-        iconBox.setPrefSize(44, 40);
-        iconBox.setMaxSize(44, 40);
+        iconBox.getStyleClass().addAll("media-tile-thumb", "media-tile-thumb-folder");
+        iconBox.setMinSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        iconBox.setPrefSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        iconBox.setMaxSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
         if (folder == null) {
             Label up = new Label("\u2191");   // ".." goes up: an arrow on the folder
-            up.setStyle("-fx-text-fill: #1b2a44; -fx-font-size: 16px; -fx-font-weight: bold;");
+            up.setStyle("-fx-text-fill: white; -fx-font-size: 15px; -fx-font-weight: bold;");
             up.setTranslateY(3);
             iconBox.getChildren().add(up);
         }
         Label name = new Label(folder == null ? ".." : com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(folder));
-        name.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
-        name.setMaxWidth(70);
+        name.getStyleClass().add("media-tile-name");
+        name.setMaxWidth(MEDIA_THUMB_W);
         name.setTextOverrun(javafx.scene.control.OverrunStyle.CENTER_ELLIPSIS);
-        name.setAlignment(Pos.CENTER);
+        VBox.setMargin(name, new Insets(5, 2, 0, 2));
         box.getChildren().addAll(iconBox, name);
         if (folder != null) {
             Label count = new Label(I18n.f(files == 1 ? "%d file" : "%d files", files));
-            count.setStyle("-fx-text-fill: #999; -fx-font-size: 9px;");
+            count.getStyleClass().add("media-tile-meta");
+            VBox.setMargin(count, new Insets(-1, 2, 1, 2));
             box.getChildren().add(count);
             ContextMenu menu = new ContextMenu();
             MenuItem delete = new MenuItem(I18n.t("Delete folder..."));
@@ -1540,7 +1625,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     private static void setUsageBadge(Label badge, int used) {
         badge.setText(used > 0 ? "\u00D7" + used : "");
         badge.setVisible(used > 0);
-        badge.setStyle("-fx-background-color: #2E6BD8; -fx-text-fill: white; -fx-font-size: 9px; -fx-background-radius: 8; -fx-padding: 0 4 0 4;");
+        if (!badge.getStyleClass().contains("media-usage-badge")) badge.getStyleClass().add("media-usage-badge");
     }
 
     /** Keeps the \u00D7N badges right as clips come and go. Cheap, and run once however many refreshes pile up. */
@@ -1846,80 +1931,91 @@ public class EditorWindow extends Stage implements PropertyContext {
             mediaGrid.getChildren().clear();
         }
 
-        VBox box = new VBox(4);
-        box.setAlignment(Pos.CENTER);
-        box.setPrefWidth(80);
-        box.setPrefHeight(80);
-        box.getStyleClass().add("media-grid-item");
+        VBox box = new VBox();
+        box.setAlignment(Pos.TOP_LEFT);
+        box.setPrefWidth(MEDIA_TILE_WIDTH);
+        box.setMaxWidth(MEDIA_TILE_WIDTH);
+        box.getStyleClass().addAll("media-grid-item", "media-tile");
         box.getProperties().put("mediaClipName", clip.getClipName());
         markMediaTile(box, mediaRanges.containsKey(clip.getClipName()));   // an amber border when the file has a pre-trim range
 
-        javafx.scene.Node graphicNode;
+        // The picture: a 16:9 frame with rounded corners; files without one show their kind's icon on it
+        StackPane thumb = new StackPane();
+        thumb.getStyleClass().add("media-tile-thumb");
+        thumb.setMinSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        thumb.setPrefSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        thumb.setMaxSize(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        javafx.scene.shape.Rectangle thumbClip = new javafx.scene.shape.Rectangle(MEDIA_THUMB_W, MEDIA_THUMB_H);
+        thumbClip.setArcWidth(18);
+        thumbClip.setArcHeight(18);
+        thumb.setClip(thumbClip);
 
+        javafx.scene.Node graphicNode = null;
         if (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE) {
-            String imagePath;
-            if (clip.type == ClipType.VIDEO) {
-                imagePath = com.vanvatcorporation.doubleclips.PreviewMedia.thumbnailFile(project.getProjectPath(), clip.getClipName()).getPath();
-            } else {
-                imagePath = clip.getAbsolutePath(project);
-            }
-
+            String imagePath = clip.type == ClipType.VIDEO
+                    ? com.vanvatcorporation.doubleclips.PreviewMedia.thumbnailFile(project.getProjectPath(), clip.getClipName()).getPath()
+                    : clip.getAbsolutePath(project);
             File imgFile = new File(imagePath);
             if (imgFile.exists()) {
-                Image img = new Image("file:" + imgFile.getAbsolutePath(), 60, 60, true, true);
+                // Fills the frame (cropped to it), like a film strip
+                Image img = new Image("file:" + imgFile.getAbsolutePath(), MEDIA_THUMB_W * 2, 0, true, true);
                 ImageView imageView = new ImageView(img);
-                imageView.setFitWidth(60);
-                imageView.setFitHeight(40);
-                imageView.setPreserveRatio(true);
+                double iw = img.getWidth(), ih = img.getHeight();
+                if (iw > 0 && ih > 0) {
+                    double want = MEDIA_THUMB_W / MEDIA_THUMB_H;
+                    double cw = iw, ch = ih;
+                    if (iw / ih > want) cw = ih * want; else ch = iw / want;
+                    imageView.setViewport(new javafx.geometry.Rectangle2D((iw - cw) / 2, (ih - ch) / 2, cw, ch));
+                }
+                imageView.setFitWidth(MEDIA_THUMB_W);
+                imageView.setFitHeight(MEDIA_THUMB_H);
+                imageView.setSmooth(true);
                 graphicNode = imageView;
-            } else {
-                FontIcon icon = new FontIcon(
-                        clip.type == ClipType.VIDEO ? MaterialDesignM.MOVIE : MaterialDesignI.IMAGE);
-                icon.setIconSize(32);
-                icon.setIconColor(Color.WHITE);
-                graphicNode = icon;
             }
-        } else if (clip.type == ClipType.AUDIO) {
-            FontIcon icon = new FontIcon(MaterialDesignM.MUSIC_NOTE);
-            icon.setIconSize(32);
-            icon.setIconColor(Color.WHITE);
+        }
+        if (graphicNode == null) {
+            FontIcon icon = new FontIcon(
+                    clip.type == ClipType.VIDEO ? MaterialDesignM.MOVIE_OPEN_OUTLINE
+                    : clip.type == ClipType.IMAGE ? MaterialDesignI.IMAGE_OUTLINE
+                    : clip.type == ClipType.AUDIO ? MaterialDesignW.WAVEFORM
+                    : clip.type == ClipType.TEXT ? MaterialDesignF.FORMAT_TEXT
+                    : clip.type == ClipType.EFFECT ? MaterialDesignC.CREATION
+                    : MaterialDesignF.FILE_QUESTION);
             graphicNode = icon;
-        } else if (clip.type == ClipType.TEXT) {
-            FontIcon icon = new FontIcon(MaterialDesignF.FORMAT_TEXT);
-            icon.setIconSize(32);
-            icon.setIconColor(Color.WHITE);
-            graphicNode = icon;
-        } else if (clip.type == ClipType.EFFECT) {
-            FontIcon icon = new FontIcon(MaterialDesignS.STAR);
-            icon.setIconSize(32);
-            icon.setIconColor(Color.WHITE);
-            graphicNode = icon;
-        } else {
-            FontIcon icon = new FontIcon(MaterialDesignF.FILE_QUESTION);
-            icon.setIconSize(32);
-            icon.setIconColor(Color.WHITE);
-            graphicNode = icon;
+            if (clip.type == ClipType.AUDIO) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #27c48d, #0d8a5e);");
+            else if (clip.type == ClipType.TEXT) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #9b6bff, #6d3fe0);");
+            else if (clip.type == ClipType.EFFECT) thumb.setStyle("-fx-background-color: linear-gradient(to bottom right, #f9b233, #d1760c);");
+        }
+        thumb.getChildren().add(graphicNode);
+        // What kind of file, bottom left of the picture
+        String kind = clip.type == ClipType.VIDEO ? "Video" : clip.type == ClipType.IMAGE ? "Image" : clip.type == ClipType.AUDIO ? "Audio" : null;
+        if (kind != null) {
+            Label kindChip = new Label(I18n.t(kind).toUpperCase());
+            kindChip.getStyleClass().add("media-kind-chip");
+            StackPane.setAlignment(kindChip, Pos.BOTTOM_LEFT);
+            StackPane.setMargin(kindChip, new Insets(0, 0, 5, 5));
+            thumb.getChildren().add(kindChip);
         }
 
         Label nameLbl = new Label(com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(clip.getClipName()));
-        nameLbl.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
-        nameLbl.setWrapText(true);
-        nameLbl.setMaxWidth(70);
-        nameLbl.setMaxHeight(20);
-        nameLbl.setAlignment(Pos.CENTER);
+        nameLbl.getStyleClass().add("media-tile-name");
+        nameLbl.setMaxWidth(MEDIA_THUMB_W);
+        nameLbl.setTextOverrun(javafx.scene.control.OverrunStyle.CENTER_ELLIPSIS);
+        VBox.setMargin(nameLbl, new Insets(1, 2, 0, 2));
 
         if (item == null) {
-            box.getChildren().addAll(graphicNode, nameLbl);
+            box.getChildren().addAll(thumb, nameLbl);
         } else {
-            StackPane thumb = new StackPane(graphicNode);
             Label badge = new Label();
             setUsageBadge(badge, usedBy);
             StackPane.setAlignment(badge, Pos.TOP_RIGHT);
+            StackPane.setMargin(badge, new Insets(5, 5, 0, 0));
             thumb.getChildren().add(badge);
             usageBadges.put(item.name, badge);
             Label details = new Label(mediaCaption(item));
-            details.setStyle("-fx-text-fill: #999; -fx-font-size: 9px;");
-            box.setPrefHeight(96);
+            details.getStyleClass().add("media-tile-meta");
+            details.setMaxWidth(MEDIA_THUMB_W);
+            VBox.setMargin(details, new Insets(-3, 2, 1, 2));
             box.getChildren().addAll(thumb, nameLbl, details);
             attachMediaMenu(box, item);
         }
@@ -2031,7 +2127,8 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** The in / out range ({in, out} seconds of the file) chosen in the Source view for a Media tab file; kept while the editor is open. */
     private final java.util.Map<String, float[]> mediaRanges = new java.util.HashMap<>();
-    private static final String MEDIA_TILE_STYLE = "-fx-border-color: %s; -fx-border-radius: 8px; -fx-background-radius: 8px; -fx-background-color: #222; -fx-padding: 4px;";
+    /** A Media tab tile: its width, and the 16:9 picture inside it (editor-studio.css draws the rest). */
+    private static final double MEDIA_TILE_WIDTH = 112, MEDIA_THUMB_W = 100, MEDIA_THUMB_H = 58;
 
     /** The file shown in the Source view: its tile is highlighted. */
     private String selectedMediaName;
@@ -2039,9 +2136,9 @@ public class EditorWindow extends Stage implements PropertyContext {
     private void markMediaTile(javafx.scene.Node tile, boolean trimmed) {
         Object name = tile.getProperties().get("mediaClipName");
         boolean selected = name != null && name.equals(selectedMediaName);
-        String style = String.format(MEDIA_TILE_STYLE, trimmed ? "#FFB020" : selected ? "#3D8BFF" : "#555");
-        if (selected) style += " -fx-border-width: 2px; -fx-background-color: #263754;";
-        tile.setStyle(style);
+        tile.getStyleClass().removeAll("media-tile-selected", "media-tile-trimmed");
+        if (selected) tile.getStyleClass().add("media-tile-selected");
+        else if (trimmed) tile.getStyleClass().add("media-tile-trimmed");
     }
 
     private void selectMediaTile(String clipName) {
@@ -2144,6 +2241,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         javafx.scene.shape.Rectangle canvasClip = new javafx.scene.shape.Rectangle();
         canvasClip.widthProperty().bind(canvas.widthProperty());
         canvasClip.heightProperty().bind(canvas.heightProperty());
+        canvasClip.setArcWidth(20);    // the stage's rounded corners (editor-studio.css)
+        canvasClip.setArcHeight(20);
         canvas.setClip(canvasClip);
 
         // Initialize TimelineRenderer
@@ -2218,27 +2317,40 @@ public class EditorWindow extends Stage implements PropertyContext {
         };
         canvas.layoutBoundsProperty().addListener((obs, oldBounds, newBounds) -> relayoutPreview.run());
 
-        // Playback Controls Row
-        HBox controls = new HBox(16);
+        // Playback Controls Row: the time on the left, the transport in the middle, the project's settings on the right
+        HBox controls = new HBox(10);
         controls.setAlignment(Pos.CENTER);
-        controls.setPadding(new Insets(10, 16, 10, 16));
         controls.getStyleClass().add("playback-controls");
 
-        // Time display
+        // Time display: where the playhead is, over how long the project is
         currentTimeLabel.getStyleClass().add("timecode-label");
         Label timeSep = new Label("/");
-        timeSep.setStyle("-fx-text-fill: -color-fg-muted;");
-        durationLabel.getStyleClass().add("timecode-label");
+        timeSep.getStyleClass().add("timecode-separator");
+        durationLabel.getStyleClass().addAll("timecode-label", "timecode-duration");
         durationLabel.setText(formatTimecode(timeline.duration)); // Mock duration
+        HBox timePill = new HBox(currentTimeLabel, timeSep, durationLabel);
+        timePill.getStyleClass().add("timecode-pill");
+        timePill.setMinWidth(Region.USE_PREF_SIZE);
 
         Region pbLeft = new Region();
         HBox.setHgrow(pbLeft, Priority.ALWAYS);
 
         playBtn.setGraphic(playIcon);
-        playBtn.getStyleClass().addAll("button-transparent", "play-button-main");
+        playBtn.getStyleClass().add("play-button-main");
+        playBtn.setTooltip(new Tooltip(I18n.t("Play / Pause (Space)")));
         playBtn.setOnAction(e -> {
             triggerPlayAction();
         });
+        // Start / one frame back / [play] / one frame on / end
+        Button toStartBtn = transportButton(MaterialDesignS.SKIP_PREVIOUS, I18n.t("Go to start"), () -> seekFromTransport(0f));
+        Button frameBackBtn = transportButton(MaterialDesignS.STEP_BACKWARD, I18n.t("Previous frame"),
+                () -> seekFromTransport(snapToFrame(currentTime) - 1f / Math.max(1, videoSettings.frameRate)));
+        Button frameNextBtn = transportButton(MaterialDesignS.STEP_FORWARD, I18n.t("Next frame"),
+                () -> seekFromTransport(snapToFrame(currentTime) + 1f / Math.max(1, videoSettings.frameRate)));
+        Button toEndBtn = transportButton(MaterialDesignS.SKIP_NEXT, I18n.t("Go to end"), () -> seekFromTransport(timeline.duration));
+        HBox transport = new HBox(4, toStartBtn, frameBackBtn, playBtn, frameNextBtn, toEndBtn);
+        transport.setAlignment(Pos.CENTER);
+        transport.setMinWidth(Region.USE_PREF_SIZE);
 
         Region pbRight = new Region();
         HBox.setHgrow(pbRight, Priority.ALWAYS);
@@ -2253,17 +2365,28 @@ public class EditorWindow extends Stage implements PropertyContext {
             badge.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Video settings")));
             badge.setOnMouseClicked(e -> openVideoSettings());
         }
-        Label fpsLabel = fpsBadge;
-        Label resLabel = resBadge;
+        HBox specChips = new HBox(fpsBadge, resBadge, hdrLabel);
+        specChips.getStyleClass().add("spec-chips");
+        specChips.setMinWidth(Region.USE_PREF_SIZE);
 
         Button fullScreenBtn = new Button();
         fullScreenBtn.setGraphic(new FontIcon(MaterialDesignF.FULLSCREEN));
-        fullScreenBtn.getStyleClass().add("button-transparent");
+        fullScreenBtn.getStyleClass().add("transport-button");
+        fullScreenBtn.setTooltip(new Tooltip(I18n.t("Full screen")));
 
+        fullScreenBtn.setMinWidth(Region.USE_PREF_SIZE);
         controls.getChildren().addAll(
-                currentTimeLabel, timeSep, durationLabel,
-                pbLeft, playBtn, pbRight,
-                fpsLabel, resLabel, hdrLabel, fullScreenBtn);
+                timePill,
+                pbLeft, transport, pbRight,
+                specChips, fullScreenBtn);
+        // A narrow preview keeps what matters: first the start / end buttons go, then the settings chips
+        controls.widthProperty().addListener((o, was, now) -> {
+            double w = now.doubleValue();
+            boolean ends = w >= 640, chips = w >= 520;
+            toStartBtn.setVisible(ends); toStartBtn.setManaged(ends);
+            toEndBtn.setVisible(ends); toEndBtn.setManaged(ends);
+            specChips.setVisible(chips); specChips.setManaged(chips);
+        });
 
         // The project's playback row gives way to the source's own while the Source view is up.
         sourceControlsSwap = on -> {
@@ -2309,6 +2432,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         ProjectRepository.getInstance().saveVideoSettings(project, videoSettings);
         fpsBadge.setText(String.valueOf(videoSettings.frameRate));
         resBadge.setText(resolutionBadgeText());
+        topBarSubtitle.setText(topBarSubtitleText());
         if (change.frameRate) {
             for (Clip clip : timeline.getAllClips()) clip.keyframes.reassignKeyframes(videoSettings.frameRate);
         }
@@ -2325,10 +2449,25 @@ public class EditorWindow extends Stage implements PropertyContext {
         saveProject();
     }
 
+    private Button transportButton(org.kordamp.ikonli.Ikon icon, String tip, Runnable action) {
+        Button b = new Button();
+        b.setGraphic(new FontIcon(icon));
+        b.getStyleClass().add("transport-button");
+        b.setTooltip(new Tooltip(tip));
+        b.setOnAction(e -> action.run());
+        return b;
+    }
+
+    /** The transport's start / end / frame buttons: playback stops, and the playhead lands on a whole frame inside the project. */
+    private void seekFromTransport(float time) {
+        if (sourcePreview != null && sourcePreview.isActive()) sourcePreview.showProject();
+        if (isPlaying) triggerPlayAction();
+        updateCurrentTime(snapToFrame(Math.max(0f, Math.min(time, timeline.duration))));
+    }
+
     private Label buildStatBadge(String text) {
         Label lbl = new Label(text);
         lbl.getStyleClass().add("stat-badge");
-        lbl.setPadding(new Insets(2, 6, 2, 6));
         return lbl;
     }
 
@@ -2413,14 +2552,15 @@ public class EditorWindow extends Stage implements PropertyContext {
         timeline.getStyleClass().add("editor-timeline");
 
         // --- Editing toolbar ---
-        HBox toolbar = new HBox(6);
-        toolbar.setPadding(new Insets(6, 12, 6, 12));
+        HBox toolbar = new HBox(2);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.getStyleClass().add("timeline-toolbar");
 
         // Selection / trim tools (left cluster)
         Button selectTool = buildToolBtn(MaterialDesignC.CURSOR_DEFAULT_OUTLINE);
+        selectTool.setTooltip(new Tooltip(I18n.t("Select")));
         Button sliceTool = buildToolBtn(MaterialDesignS.SCISSORS_CUTTING);
+        sliceTool.setTooltip(new Tooltip(I18n.t("Split at playhead")));
         sliceToolButton = sliceTool;
         sliceTool.setOnAction(e -> handleSplitOrJoin());
 
@@ -2431,8 +2571,11 @@ public class EditorWindow extends Stage implements PropertyContext {
         detachTool.setDisable(true);
 
         Button trimLeft = buildToolBtn(MaterialDesignF.FORMAT_INDENT_DECREASE);
+        trimLeft.setTooltip(new Tooltip(I18n.t("Trim start")));
         Button trimRight = buildToolBtn(MaterialDesignF.FORMAT_INDENT_INCREASE);
+        trimRight.setTooltip(new Tooltip(I18n.t("Trim end")));
         Button deleteTool = buildToolBtn(MaterialDesignT.TRASH_CAN_OUTLINE);
+        deleteTool.setTooltip(new Tooltip(I18n.t("Delete")));
         deleteTool.setOnAction(e -> handleDelete());
 
         Button groupTool = buildToolBtn(MaterialDesignL.LINK);
@@ -2446,10 +2589,16 @@ public class EditorWindow extends Stage implements PropertyContext {
         HBox.setHgrow(toolSpacer, Priority.ALWAYS);
 
         // Right cluster (zoom, waveform toggle, snap)
-        Label zoomLabel = new Label(I18n.t("Zoom"));
-        zoomLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 11px;");
         zoomSlider = new Slider(1, 2000, 100); // 1px to 1000px per second
-        zoomSlider.setPrefWidth(100);
+        zoomSlider.setPrefWidth(110);
+        zoomSlider.setTooltip(new Tooltip(I18n.t("Zoom")));
+        // A step of zoom either way, around the playhead like the slider
+        Button zoomOutBtn = buildToolBtn(MaterialDesignM.MAGNIFY_MINUS_OUTLINE);
+        zoomOutBtn.setTooltip(new Tooltip(I18n.t("Zoom out")));
+        zoomOutBtn.setOnAction(e -> requestZoomFactor(1 / 1.4));
+        Button zoomInBtn = buildToolBtn(MaterialDesignM.MAGNIFY_PLUS_OUTLINE);
+        zoomInBtn.setTooltip(new Tooltip(I18n.t("Zoom in")));
+        zoomInBtn.setOnAction(e -> requestZoomFactor(1.4));
         zoomSlider.getStyleClass().add("timeline-zoom-slider");
         zoomSlider.valueProperty().addListener((obs, oldVal, newVal) -> {
             if (suppressZoomSliderListener) return; // our own sync after a cursor zoom
@@ -2473,9 +2622,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         micBtn.setOnAction(e -> openVoiceover());
 
         // Preview options button (left of zoom slider)
-        Button previewOptionsBtn = new Button();
-        previewOptionsBtn.setGraphic(new FontIcon(MaterialDesignT.TUNE));
-        previewOptionsBtn.getStyleClass().add("button-transparent");
+        Button previewOptionsBtn = buildToolBtn(MaterialDesignT.TUNE_VARIANT);
         previewOptionsBtn.setTooltip(new Tooltip(I18n.t("Preview Options")));
         javafx.stage.Popup previewOptionsPopup = buildPreviewOptionsPopup();
         previewOptionsBtn.setOnAction(e -> {
@@ -2487,8 +2634,13 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         });
 
-        toolbar.getChildren().addAll(selectTool, sliceTool, detachTool, trimLeft, trimRight, deleteTool, groupTool, ungroupTool, textTool, keyframeBtn, clearKfBtn,
-                toolSpacer, micBtn, previewOptionsBtn, zoomLabel, zoomSlider);
+        // Grouped: edit | trim and delete | group | add | keyframes ... voiceover, preview options | zoom
+        toolbar.getChildren().addAll(selectTool, sliceTool, detachTool, toolDivider(),
+                trimLeft, trimRight, deleteTool, toolDivider(),
+                groupTool, ungroupTool, toolDivider(),
+                textTool, toolDivider(),
+                keyframeBtn, clearKfBtn,
+                toolSpacer, micBtn, previewOptionsBtn, toolDivider(), zoomOutBtn, zoomSlider, zoomInBtn);
 
         // --- Ruler + Track content ---
         HBox trackLayout = new HBox(0);
@@ -2496,9 +2648,9 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         // Left sidebar (track headers)
         VBox trackSidebar = new VBox(0);
-        trackSidebar.setPrefWidth(110);
-        trackSidebar.setMinWidth(110);
-        trackSidebar.setMaxWidth(110);
+        trackSidebar.setPrefWidth(TRACK_SIDEBAR_WIDTH);
+        trackSidebar.setMinWidth(TRACK_SIDEBAR_WIDTH);
+        trackSidebar.setMaxWidth(TRACK_SIDEBAR_WIDTH);
         trackSidebar.getStyleClass().add("track-sidebar");
 
         // Tiny "Add Track" at top of sidebar
@@ -2517,7 +2669,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         Button addTrackBtn = new Button();
         addTrackBtn.setGraphic(new FontIcon(MaterialDesignP.PLUS));
         addTrackBtn.getStyleClass().add("button-transparent");
-        addTrackBtn.setStyle("-fx-padding: 2px;");
+        addTrackBtn.setStyle("-fx-padding: 3px;");
+        addTrackBtn.setTooltip(new Tooltip(I18n.t("Add track")));
         addTrackBtn.setOnAction(e -> addNewTrack("New Track"));
         sidebarTop.getChildren().addAll(reorderTracksButton, sidebarSpacer, addTrackBtn);
 
@@ -2691,14 +2844,16 @@ public class EditorWindow extends Stage implements PropertyContext {
         tracksWithPlayhead.getChildren().add(tracksScrollPane);
 
         playheadLine = new Line(0, 0, 0, 1000);
-        playheadLine.setStroke(Color.web("#FF3B30"));
+        playheadLine.setStroke(Color.web("#FF375F"));
         playheadLine.setStrokeWidth(2);
+        playheadLine.getStyleClass().add("playhead-line");
         playheadLine.setManaged(false);
 
         ghostPlayheadLine = new Line(0, 0, 0, 1000);
-        ghostPlayheadLine.setStroke(Color.web("#FF3B30"));
+        ghostPlayheadLine.setStroke(Color.web("#FF375F"));
         ghostPlayheadLine.setStrokeWidth(1.5);
         ghostPlayheadLine.setOpacity(0.5);
+        ghostPlayheadLine.getStyleClass().add("playhead-ghost");
         ghostPlayheadLine.getStrokeDashArray().addAll(4d, 4d);
         ghostPlayheadLine.setVisible(false);
         ghostPlayheadLine.setManaged(false);
@@ -2727,7 +2882,26 @@ public class EditorWindow extends Stage implements PropertyContext {
         playheadLine.endYProperty().bind(tracksWithPlayhead.heightProperty());
         ghostPlayheadLine.endYProperty().bind(tracksWithPlayhead.heightProperty());
 
-        rulerAndTracks.getChildren().addAll(rulerScrollPane, tracksWithPlayhead);
+        // The playhead's cap on the ruler: a rounded tab with a point, riding with the line below it
+        javafx.scene.shape.SVGPath playheadCap = new javafx.scene.shape.SVGPath();
+        playheadCap.setContent("M-6 1 Q-6 0 -5 0 L5 0 Q6 0 6 1 L6 9 L0 15 L-6 9 Z");
+        playheadCap.setFill(Color.web("#FF375F"));
+        playheadCap.getStyleClass().add("playhead-cap");
+        playheadCap.setManaged(false);
+        playheadCap.setLayoutY(4);
+        Line playheadStem = new Line(0, 18, 0, 30);
+        playheadStem.getStyleClass().add("playhead-line");
+        playheadStem.setManaged(false);
+        playheadCap.translateXProperty().bind(playheadLine.translateXProperty());
+        playheadStem.translateXProperty().bind(playheadLine.translateXProperty());
+        Pane rulerOverlay = new Pane(playheadStem, playheadCap);
+        rulerOverlay.setMouseTransparent(true);
+        StackPane rulerWithCap = new StackPane(rulerScrollPane, rulerOverlay);
+        javafx.scene.shape.Rectangle rulerClip = new javafx.scene.shape.Rectangle();
+        rulerClip.widthProperty().bind(rulerWithCap.widthProperty());
+        rulerClip.heightProperty().bind(rulerWithCap.heightProperty());
+        rulerWithCap.setClip(rulerClip);
+        rulerAndTracks.getChildren().addAll(rulerWithCap, tracksWithPlayhead);
 
         // Sync Ruler and Tracks scrolling
         rulerScrollPane.hvalueProperty().bindBidirectional(tracksScrollPane.hvalueProperty());
@@ -5307,12 +5481,28 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
     };
 
+    /** The kind of clip a track mostly holds, for the coloured chip on its header ("video", "text", "audio", ... or null when empty). */
+    private static String trackKind(Track track) {
+        if (track == null || track.clips == null || track.clips.isEmpty()) return null;
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (Clip c : track.clips) {
+            String k = switch (c.type) {
+                case VIDEO -> "video";
+                case IMAGE -> "image";
+                case AUDIO -> "audio";
+                case TEXT -> "text";
+                default -> "effect";
+            };
+            counts.merge(k, 1, Integer::sum);
+        }
+        return java.util.Collections.max(counts.entrySet(), java.util.Map.Entry.comparingByValue()).getKey();
+    }
+
     private HBox buildTrackHeader(String name, int index) {
         final Track track = index >= 0 && index < timeline.tracks.size() ? timeline.tracks.get(index) : null;
         final boolean selected = isTrackSelected(track);
-        HBox header = new HBox(6);
+        HBox header = new HBox(7);
         header.setAlignment(Pos.CENTER_LEFT);
-        header.setPadding(new Insets(0, 8, 0, 8));
         header.setPrefHeight(75);
         header.setMaxHeight(75);
         header.getStyleClass().add("track-header");
@@ -5322,7 +5512,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         if (reorderingTracks) {
             Label grip = new Label();
             grip.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignD.DRAG));
-            grip.setStyle("-fx-cursor: move; -fx-padding: 6 2 6 0;");
+            grip.setStyle("-fx-cursor: move; -fx-padding: 6 0 6 0;");
             grip.setTooltip(new Tooltip(I18n.t("Drag to reorder - a lower track is drawn on top")));
             grip.setOnMousePressed(e -> trackGripPressed(index, e));
             grip.setOnMouseDragged(this::trackGripDragged);
@@ -5331,29 +5521,47 @@ public class EditorWindow extends Stage implements PropertyContext {
             header.getChildren().add(grip);
         }
 
-        Label lbl = new Label(name);
-        lbl.setStyle("-fx-text-fill: " + (selected ? "-color-accent-fg" : "-color-fg-muted") + "; -fx-font-size: 11px;"
-                + (selected ? " -fx-font-weight: bold;" : ""));
+        // A chip in the colour of what the track holds (the clips use the same colours)
+        String kind = trackKind(track);
+        FontIcon kindIcon = new FontIcon(kind == null ? MaterialDesignL.LAYERS_OUTLINE
+                : switch (kind) {
+                    case "video" -> MaterialDesignF.FILMSTRIP;
+                    case "image" -> MaterialDesignI.IMAGE_OUTLINE;
+                    case "audio" -> MaterialDesignW.WAVEFORM;
+                    case "text" -> MaterialDesignF.FORMAT_TEXT;
+                    default -> MaterialDesignC.CREATION;
+                });
+        StackPane kindChip = new StackPane(kindIcon);
+        kindChip.getStyleClass().add("track-type-chip");
+        if (kind != null) kindChip.getStyleClass().add("track-type-" + kind);
 
-        Region hs = new Region();
-        HBox.setHgrow(hs, Priority.ALWAYS);
+        Label lbl = new Label(name);
+        lbl.getStyleClass().add("track-name");
+        lbl.setTextOverrun(javafx.scene.control.OverrunStyle.ELLIPSIS);
+        lbl.setMinWidth(0);
+        int clipCount = track == null || track.clips == null ? 0 : track.clips.size();
+        Label meta = new Label(clipCount == 0 ? I18n.t("Empty") : I18n.f(clipCount == 1 ? "%d clip" : "%d clips", clipCount));
+        meta.getStyleClass().add("track-meta");
+        VBox names = new VBox(0, lbl, meta);
+        names.setAlignment(Pos.CENTER_LEFT);
+        names.setMinWidth(0);
+        HBox.setHgrow(names, Priority.ALWAYS);
 
         final boolean muted = track != null && track.muted;
         Button muteBtn = new Button();
         muteBtn.setGraphic(new FontIcon(muted ? MaterialDesignV.VOLUME_OFF : MaterialDesignV.VOLUME_HIGH));
         muteBtn.getStyleClass().add("button-transparent");
-        muteBtn.setStyle("-fx-padding: 2px;");
-        muteBtn.setTooltip(new Tooltip(muted ? "Unmute track" : "Mute track"));
+        if (muted) muteBtn.getStyleClass().add("track-muted");
+        muteBtn.setTooltip(new Tooltip(muted ? I18n.t("Unmute track") : I18n.t("Mute track")));
         if (track != null) muteBtn.setOnAction(e -> trackActions.toggleMute(track));
-        if (muted) lbl.setOpacity(0.5);
+        if (muted) names.setOpacity(0.5);
 
-        header.getChildren().addAll(lbl, hs);
+        header.getChildren().addAll(kindChip, names);
         if (selected) {
             // The track's actions, for anyone who does not think of right-click.
             Button more = new Button();
             more.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignD.DOTS_HORIZONTAL));
             more.getStyleClass().add("button-transparent");
-            more.setStyle("-fx-padding: 2px;");
             more.setTooltip(new Tooltip(I18n.t("Track actions")));
             more.setOnAction(e -> trackActions.menuFor(track).show(more, javafx.geometry.Side.BOTTOM, 0, 0));
             header.getChildren().add(more);
@@ -5378,6 +5586,14 @@ public class EditorWindow extends Stage implements PropertyContext {
             });
         }
         return header;
+    }
+
+    /** A thin line between groups of timeline tools. */
+    private Region toolDivider() {
+        Region r = new Region();
+        r.getStyleClass().add("tool-divider");
+        HBox.setMargin(r, new Insets(0, 6, 0, 6));
+        return r;
     }
 
     private Button buildToolBtn(org.kordamp.ikonli.Ikon icon) {
