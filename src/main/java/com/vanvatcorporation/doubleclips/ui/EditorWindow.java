@@ -2570,7 +2570,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         sliceToolButton = sliceTool;
         sliceTool.setOnAction(e -> handleSplitOrJoin());
 
-        Button detachTool = buildToolBtn(MaterialDesignM.MUSIC_NOTE_OFF);
+        Button detachTool = buildToolBtn(MaterialDesignW.WAVEFORM);
         detachTool.setTooltip(new Tooltip(I18n.t("Detach audio from video")));
         detachTool.setOnAction(e -> handleDetachAudio());
         detachAudioButton = detachTool;
