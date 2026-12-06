@@ -814,3 +814,6 @@
 "Duck other audio while this plays" = "Hạ âm thanh khác khi đoạn này phát";
 "Duck depth (dB)" = "Độ hạ (dB)";
 "Detach audio from video" = "Tách âm thanh khỏi video";
+"Noise reduction" = "Giảm tiếng ồn";
+"Reduction (dB)" = "Mức giảm (dB)";
+"The preview plays a cleaned copy, made in the background; the export applies the same filter." = "Bản xem trước phát bản đã lọc, được tạo ngầm; khi xuất sẽ áp dụng cùng bộ lọc.";

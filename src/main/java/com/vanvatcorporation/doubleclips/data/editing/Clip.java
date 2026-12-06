@@ -184,6 +184,9 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Ducking: a clip that has it on lowers every other clip's sound by {@code audioDuckDb} while it plays (see AudioDuck). */
     @Expose public boolean audioDuck = false;
     @Expose public float audioDuckDb = -12f;
+    /** Noise reduction by {@code audioDenoiseDb} dB (see AudioDenoise). Same keys as iOS / Android. */
+    @Expose public boolean audioDenoise = false;
+    @Expose public float audioDenoiseDb = 12f;
     /** Pitch shift in semitones (-12 ... 12), the duration kept. */
     @Expose public float audioPitchSemitones = 0f;
     /**
@@ -278,6 +281,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioNormalizeDb = other.audioNormalizeDb;
         this.audioDuck = other.audioDuck;
         this.audioDuckDb = other.audioDuckDb;
+        this.audioDenoise = other.audioDenoise;
+        this.audioDenoiseDb = other.audioDenoiseDb;
         this.audioPitchSemitones = other.audioPitchSemitones;
         this.audioAdjustPitch = other.audioAdjustPitch;
         this.width = other.width;

@@ -309,6 +309,17 @@ public class TimelineRenderer {
     public void buildTimeline(Timeline timeline) {
         this.timeline = timeline;
         release();
+        // Clips with noise reduction on play their denoised copy: make the missing ones, then rebuild the mix once they exist.
+        if (timeline != null && timeline.tracks != null) {
+            for (com.vanvatcorporation.doubleclips.data.editing.Track tr : timeline.tracks) {
+                if (tr == null || tr.clips == null) continue;
+                for (Clip dc : tr.clips) {
+                    if (dc == null || !com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.active(dc)) continue;
+                    com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.ensure(dc, data,
+                            () -> javafx.application.Platform.runLater(() -> audio.setTimeline(this.timeline, data)));
+                }
+            }
+        }
         audio.setTimeline(timeline, data);
 
         // Clear everything except the black box (and the GPU picture, which sits right above it)
