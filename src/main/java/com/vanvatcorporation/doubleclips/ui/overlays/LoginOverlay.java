@@ -6,6 +6,7 @@ import javafx.scene.control.PasswordField;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.auth.AuthRepository;
 import com.vanvatcorporation.doubleclips.auth.User;
+import com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -170,10 +171,16 @@ public class LoginOverlay extends StackPane {
         AuthRepository.getInstance().login(email, password, new AuthRepository.AuthCallback<User>() {
             @Override
             public void onSuccess(User data) {
-                Platform.runLater(() -> {
+                // Signing in is where the account starts, so it is where the Terms of Service are asked: the popup shows (on top of
+                // this card) when the account has not accepted the current ones; declining signs the user out again.
+                OpenEditzTerms.ensureAccepted().thenAccept(ok -> Platform.runLater(() -> {
                     setLoading(false);
-                    onClose.accept(null);
-                });
+                    if (ok) {
+                        onClose.accept(null);
+                    } else {
+                        showError(I18n.t("You need to accept the Terms of Service and the Privacy Policy to use your account. You have been signed out."));
+                    }
+                }));
             }
 
             @Override

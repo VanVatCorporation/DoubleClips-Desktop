@@ -2,10 +2,11 @@ package com.vanvatcorporation.doubleclips.ui.components;
 
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive;
-import com.vanvatcorporation.doubleclips.drive.DriveClient;
 import com.vanvatcorporation.doubleclips.drive.DriveError;
 import com.vanvatcorporation.doubleclips.drive.DriveMe;
 import com.vanvatcorporation.doubleclips.drive.LegalModels;
+import com.vanvatcorporation.doubleclips.drive.LegalSource;
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * The blocking Terms of Service popup, same layout as the web: title, subtitle, the product's terms in a scrollable box, a
@@ -50,6 +52,9 @@ import java.util.concurrent.Executors;
  * stays disabled until the box is ticked. The window cannot be closed (the close button does nothing): the only way on is
  * accepting, which the server records. It shows for users who have not accepted yet and again for everyone whenever new
  * terms are published.
+ *
+ * <p>Two uses: Van Vat Drive's (above, {@link #show}) and OpenEditz's sign-in popup ({@link #showForSignIn}), which has a second
+ * way out: "Decline and sign out" (closing the window counts as declining). Both read the text from a {@link LegalSource}.
  */
 public final class TermsGate {
     private TermsGate() {}
@@ -60,18 +65,64 @@ public final class TermsGate {
         return t;
     });
     private static final List<Runnable> ACCEPTED = new CopyOnWriteArrayList<>();
-    private static Stage current;
+    private static Stage current;               // the Drive popup (one at a time)
+
+    /** Reads the newest status after a {@code version_changed} answer (blocking; off the FX thread). */
+    public interface Reloader {
+        LegalModels.Status reload() throws IOException;
+    }
+
+    /** What differs between the popups. */
+    private static final class Spec {
+        LegalSource source;
+        Reloader reloader;                      // null = a version_changed answer is just shown as an error
+        String subtitle;                        // already translated
+        boolean declinable;                     // true: a "Decline and sign out" button, and closing the window declines
+        Consumer<Boolean> decision;             // FX thread, exactly once, when declinable: true = accepted, false = declined
+        Runnable onAccepted;                    // Drive's
+    }
 
     /** Runs (on the FX thread) after any acceptance, e.g. so the Storage pane reloads. */
     public static void addAcceptedListener(Runnable r) { ACCEPTED.add(r); }
 
     /** FX thread. Shows the popup unless one is already showing. {@code onAccepted} may be null. */
-    public static void show(Window owner, DriveClient client, LegalModels.Status status, Runnable onAccepted) {
+    public static void show(Window owner, LegalSource source, LegalModels.Status status, Runnable onAccepted) {
         if (status == null || !status.required) return;
         if (current != null && current.isShowing()) return;
-        Window parent = owner;
-        if (parent == null) for (Window w : Window.getWindows()) if (w.isShowing()) { parent = w; break; }
-        new Gate(parent, client, status, onAccepted).open();
+        Spec spec = new Spec();
+        spec.source = source;
+        spec.onAccepted = onAccepted;
+        spec.subtitle = tr("Please read and accept the Terms of Service and Privacy Policy to keep using Van Vat Drive.",
+                "Vui lòng đọc và chấp nhận Điều khoản dịch vụ và Chính sách bảo mật để tiếp tục sử dụng Van Vat Drive.");
+        spec.reloader = () -> DoubleClipsDrive.client.me().legal;
+        new Gate(parentOf(owner), spec, status).open();
+    }
+
+    /**
+     * FX thread. The OpenEditz popup after sign-in: the user accepts, or declines (the button, or closing the window). Either
+     * way {@code decision} is called once on the FX thread, after the window has closed: true = accepted, false = declined
+     * (the caller signs the user out). {@code reloader} gives the newest status if new terms are published while it is open.
+     */
+    public static void showForSignIn(Window owner, LegalSource source, Reloader reloader, LegalModels.Status status, Consumer<Boolean> decision) {
+        Spec spec = new Spec();
+        spec.source = source;
+        spec.reloader = reloader;
+        spec.declinable = true;
+        spec.decision = decision;
+        spec.subtitle = tr("To use your OpenEditz account (templates, cloud storage, auto captions and translation) please read and accept the Terms of Service and the Privacy Policy. If you decline, you are signed out; editing on this computer keeps working without an account.",
+                "Để dùng tài khoản OpenEditz (mẫu, lưu trữ đám mây, phụ đề tự động và dịch) vui lòng đọc và chấp nhận Điều khoản dịch vụ và Chính sách bảo mật. Nếu từ chối, bạn sẽ bị đăng xuất; việc chỉnh sửa trên máy này vẫn dùng được mà không cần tài khoản.");
+        new Gate(parentOf(owner), spec, status).open();
+    }
+
+    private static Window parentOf(Window owner) {
+        if (owner != null) return owner;
+        Window first = null;
+        for (Window w : Window.getWindows()) {
+            if (!w.isShowing()) continue;
+            if (w.isFocused()) return w;           // the window the user is in (the editor, say), not just any
+            if (first == null) first = w;
+        }
+        return first;
     }
 
     /** Any thread: reads /me and shows the popup if the user has not accepted the current terms (e.g. after a tos_required answer). */
@@ -85,14 +136,14 @@ public final class TermsGate {
         });
     }
 
-    private static boolean vi() { return "vi".equals(Locale.getDefault().getLanguage()); }
+    private static boolean vi() { return "vi".equals(I18n.currentCode()); }     // the language the user chose in the app's settings
     private static String tr(String en, String vi) { return vi() ? vi : en; }
 
     private static final class Gate {
         final Window owner;
-        final DriveClient client;
-        final LegalModels.Status status;
-        final Runnable onAccepted;
+        final Spec spec;
+        LegalModels.Status status;             // replaced when new terms are published while the window is open
+        boolean decided;                       // the decision was handed over (never twice)
 
         Stage stage;
         Label title, subtitle, error;
@@ -100,14 +151,27 @@ public final class TermsGate {
         VBox content;
         CheckBox check;
         TextFlow acceptFlow;
-        Button go;
+        Button go, declineBtn;
         final BooleanProperty loaded = new SimpleBooleanProperty(false);
         final BooleanProperty busy = new SimpleBooleanProperty(false);
         LegalModels.Document doc;
         String lang;                       // null = the device language
 
-        Gate(Window owner, DriveClient client, LegalModels.Status status, Runnable onAccepted) {
-            this.owner = owner; this.client = client; this.status = status; this.onAccepted = onAccepted;
+        Gate(Window owner, Spec spec, LegalModels.Status status) {
+            this.owner = owner; this.spec = spec; this.status = status;
+        }
+
+        /** Hands the outcome to the caller once, after the window is gone. */
+        void decide(boolean accepted) {
+            if (decided) return;
+            decided = true;
+            if (spec.decision != null) spec.decision.accept(accepted);
+        }
+
+        void decline() {
+            if (busy.get()) return;
+            stage.close();
+            decide(false);
         }
 
         void open() {
@@ -115,7 +179,8 @@ public final class TermsGate {
             stage.initModality(Modality.APPLICATION_MODAL);
             if (owner != null) stage.initOwner(owner);
             stage.setTitle(tr("Terms of Service", "Điều khoản dịch vụ"));
-            stage.setOnCloseRequest(e -> e.consume());                 // the window cannot be closed: accepting is the way on
+            // Drive: the window cannot be closed, accepting is the way on. Sign-in: closing it is the same as declining.
+            stage.setOnCloseRequest(e -> { e.consume(); if (spec.declinable) decline(); });
 
             Scene scene = new Scene(build(), 780, 700);
             if (owner != null && owner.getScene() != null) {            // same look as the app (dark/light)
@@ -126,8 +191,10 @@ public final class TermsGate {
             stage.setScene(scene);
             stage.setMinWidth(520);
             stage.setMinHeight(480);
-            current = stage;
-            stage.setOnHidden(e -> { if (current == stage) current = null; });
+            if (!spec.declinable) {
+                current = stage;
+                stage.setOnHidden(e -> { if (current == stage) current = null; });
+            }
             stage.show();
             load();
         }
@@ -135,8 +202,7 @@ public final class TermsGate {
         VBox build() {
             title = new Label(tr("Terms of Service", "Điều khoản dịch vụ"));
             title.setStyle("-fx-font-size: 22px; -fx-font-weight: bold;");
-            subtitle = new Label(tr("Please read and accept the Terms of Service and Privacy Policy to keep using Van Vat Drive.",
-                    "Vui lòng đọc và chấp nhận Điều khoản dịch vụ và Chính sách bảo mật để tiếp tục sử dụng Van Vat Drive."));
+            subtitle = new Label(spec.subtitle);
             subtitle.setWrapText(true);
             subtitle.setOpacity(0.7);
             VBox titles = new VBox(4, title, subtitle);
@@ -178,7 +244,13 @@ public final class TermsGate {
             go.setOnAction(e -> submit());
             Region grow = new Region();
             HBox.setHgrow(grow, Priority.ALWAYS);
-            HBox actions = new HBox(grow, go);
+            HBox actions = new HBox(10, grow, go);
+            if (spec.declinable) {
+                declineBtn = new Button(tr("Decline and sign out", "Từ chối và đăng xuất"));
+                declineBtn.disableProperty().bind(busy);
+                declineBtn.setOnAction(e -> decline());
+                actions.getChildren().add(1, declineBtn);
+            }
 
             VBox root = new VBox(14, head, scroll, checkRow, error, actions);
             root.setPadding(new Insets(22));
@@ -192,10 +264,10 @@ public final class TermsGate {
             doc = null;
             check.setSelected(false);
             content.getChildren().setAll(new Label(tr("Loading…", "Đang tải…")));
-            final String asked = lang != null ? lang : Locale.getDefault().getLanguage();
+            final String asked = lang != null ? lang : I18n.currentCode();
             IO.execute(() -> {
                 try {
-                    LegalModels.Document d = client.legalDocument(status.inline, asked);
+                    LegalModels.Document d = spec.source.legalDocument(status.inline, asked);
                     Platform.runLater(() -> { doc = d; renderDoc(); loaded.set(true); });
                 } catch (Exception e) {
                     Platform.runLater(this::renderLoadError);
@@ -305,7 +377,7 @@ public final class TermsGate {
         /** "I accept the {privacy} and {terms}": the two names are links to the full pages (the word order differs per language). */
         void renderAcceptLabel(Color fill) {
             String template = tr("I accept the {privacy} and {terms}", "Tôi chấp nhận {privacy} và {terms}");
-            String pageLang = doc != null && doc.lang != null ? doc.lang : Locale.getDefault().getLanguage();
+            String pageLang = doc != null && doc.lang != null ? doc.lang : I18n.currentCode();
             acceptFlow.getChildren().clear();
             int i = 0;
             while (i < template.length()) {
@@ -316,7 +388,7 @@ public final class TermsGate {
                 boolean isPrivacy = next == p;
                 Hyperlink link = new Hyperlink(isPrivacy ? tr("Privacy Policy", "Chính sách bảo mật") : tr("Terms of Service", "Điều khoản dịch vụ"));
                 link.setPadding(Insets.EMPTY);
-                final String url = client.legalPageUrl(isPrivacy ? "privacy" : "terms", pageLang);
+                final String url = spec.source.legalPageUrl(isPrivacy ? "privacy" : "terms", pageLang);
                 link.setOnAction(e -> open(url));
                 acceptFlow.getChildren().add(link);
                 i = next + (isPrivacy ? "{privacy}".length() : "{terms}".length());
@@ -346,26 +418,62 @@ public final class TermsGate {
             final String shownLang = doc.lang;
             IO.execute(() -> {
                 try {
-                    client.acceptLegal(versions, shownLang);
+                    spec.source.acceptLegal(versions, shownLang);
                     Platform.runLater(() -> {
                         busy.set(false);
-                        stage.close();                                           // close() does not go through the (blocked) close request
-                        if (onAccepted != null) onAccepted.run();
-                        for (Runnable r : ACCEPTED) r.run();
+                        stage.close();                                           // close() does not go through the close request
+                        if (spec.declinable) {
+                            decide(true);
+                        } else {
+                            if (spec.onAccepted != null) spec.onAccepted.run();
+                            for (Runnable r : ACCEPTED) r.run();
+                        }
                     });
                 } catch (Exception e) {
                     final boolean changed = e instanceof DriveError && "version_changed".equals(((DriveError) e).getCode());
+                    if (changed && spec.reloader != null) { reloadAfterChange(); return; }
                     Platform.runLater(() -> {
                         busy.set(false);
                         go.setText(tr("Continue", "Tiếp tục"));
-                        error.setText(e.getMessage());
-                        error.setVisible(true);
-                        error.setManaged(true);
-                        // New terms were published while this one was open: reload /me so the new text is what gets accepted.
-                        if (changed) { stage.close(); checkAndShow(); }
+                        showError(e.getMessage());
                     });
                 }
             });
+        }
+
+        /** New terms were published while this window was open: read the newest status and show the new text, which is what must be accepted. */
+        void reloadAfterChange() {
+            LegalModels.Status fresh;
+            try {
+                fresh = spec.reloader.reload();
+            } catch (Exception e) {
+                Platform.runLater(() -> {
+                    busy.set(false);
+                    go.setText(tr("Continue", "Tiếp tục"));
+                    showError(e.getMessage());
+                });
+                return;
+            }
+            final LegalModels.Status next = fresh;
+            Platform.runLater(() -> {
+                busy.set(false);
+                go.setText(tr("Continue", "Tiếp tục"));
+                if (next == null || !next.required) {                            // nothing left to accept (accepted elsewhere)
+                    stage.close();
+                    if (spec.declinable) decide(true);
+                    else { if (spec.onAccepted != null) spec.onAccepted.run(); for (Runnable r : ACCEPTED) r.run(); }
+                    return;
+                }
+                status = next;
+                load();
+                showError(tr("The terms were just updated. Please read the new version.", "Điều khoản vừa được cập nhật. Vui lòng đọc phiên bản mới."));
+            });
+        }
+
+        void showError(String message) {
+            error.setText(message == null ? "" : message);
+            error.setVisible(true);
+            error.setManaged(true);
         }
     }
 }

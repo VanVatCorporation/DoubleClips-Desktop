@@ -34,7 +34,7 @@ import java.util.function.Supplier;
  * contract as iOS's DriveClient: auth is {@code Authorization: Bearer <jwt>} (the account JWT the app already has),
  * cookies are never sent. Every call blocks: run it off the FX thread.
  */
-public final class DriveClient {
+public final class DriveClient implements LegalSource {
     public static final String DEFAULT_DRIVE = "https://drive.vanvatcorp.com";
 
     private final String base;

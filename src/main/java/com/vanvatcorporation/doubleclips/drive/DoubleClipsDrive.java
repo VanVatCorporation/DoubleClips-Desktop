@@ -21,7 +21,16 @@ public final class DoubleClipsDrive {
     /** Speech-to-text (auto captions): api.vanvatcorp.com/services/speech-to-text, same account session as Drive. */
     public static final SttClient stt = new SttClient(DoubleClipsDrive::sessionToken);
 
+    /**
+     * The OpenEditz Terms of Service / Privacy Policy (app.vanvatcorp.com, product "doubleclips"): what the account still has to
+     * accept, the documents and the acceptance. The Drive terms are a separate product (see {@link #client}).
+     */
+    public static final LegalClient legal = new LegalClient(DoubleClipsDrive::sessionToken);
+
     static {
+        legal.onTokenRefreshed = token -> RetrofitClient.getInstance().replaceAuthToken(token);
+        // The services answer 403 tos_required until the account accepted the OpenEditz terms: show the popup, then retry once.
+        stt.onTosRequired = com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms::acceptNowBlocking;
         stt.onTokenRefreshed = token -> RetrofitClient.getInstance().replaceAuthToken(token);
         // The server hands out a fresh token when the current one is close to expiring: keep it, or the session would
         // end on a date the server already moved.

@@ -681,3 +681,22 @@
 "Too many attempts. Try again in a little while." = "Thử quá nhiều lần. Hãy thử lại sau ít phút.";
 "The account server had a problem (%d). Try again later." = "Máy chủ tài khoản gặp sự cố (%d). Hãy thử lại sau.";
 "Could not sign in (%d)." = "Không thể đăng nhập (%d).";
+
+/* Terms of Service (sign-in) */
+"You need to accept the Terms of Service and the Privacy Policy to use your account. You have been signed out." = "Bạn cần chấp nhận Điều khoản dịch vụ và Chính sách bảo mật để dùng tài khoản. Bạn đã được đăng xuất.";
+"Accept the Terms of Service to use auto captions. Signing in again will ask you." = "Hãy chấp nhận Điều khoản dịch vụ để dùng phụ đề tự động. Đăng nhập lại sẽ hỏi bạn.";
+"Van Vat Drive Terms of Service" = "Điều khoản dịch vụ Van Vat Drive";
+"OpenEditz Terms of Service" = "Điều khoản dịch vụ OpenEditz";
+
+/* Captions: translation */
+"Also show the original text (two lines)" = "Hiện cả văn bản gốc (hai dòng)";
+"Don't translate" = "Không dịch";
+"Translate captions to" = "Dịch phụ đề sang";
+"Translation is offline right now. Choose \"Don't translate\" or try again in a little while." = "Dịch hiện đang ngoại tuyến. Hãy chọn \"Không dịch\" hoặc thử lại sau ít phút.";
+"Translating\u2026" = "Đang dịch\u2026";
+"The translation did not run, so the captions are in the original language." = "Chưa dịch được nên phụ đề giữ nguyên ngôn ngữ gốc.";
+"The speech is already in that language, so nothing was translated." = "Giọng nói đã ở ngôn ngữ đó nên không cần dịch.";
+"The spoken language could not be told, so nothing was translated. Choose the spoken language and try again." = "Không nhận ra ngôn ngữ nói nên chưa dịch. Hãy chọn ngôn ngữ nói rồi thử lại.";
+"There was nothing to translate." = "Không có gì để dịch.";
+"The translation failed, so the captions are in the original language." = "Dịch thất bại nên phụ đề giữ nguyên ngôn ngữ gốc.";
+"The translation stopped early, so some captions are in the original language." = "Việc dịch dừng giữa chừng nên một số phụ đề giữ nguyên ngôn ngữ gốc.";
