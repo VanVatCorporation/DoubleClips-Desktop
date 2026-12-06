@@ -111,6 +111,8 @@ public final class CaptionsPanel extends VBox {
     private volatile String jobId;
     private TextStyleData chosenPreset = TextPresets.defaultStyle();
     private boolean loadingLanguages;
+    private boolean resettingLanguages;
+    private boolean languageListenerAdded;
     private javafx.animation.Timeline pulse;
 
     private static final String WHOLE = "Whole timeline", SELECTED = "Selected clips";
@@ -204,7 +206,31 @@ public final class CaptionsPanel extends VBox {
         sceneProperty().addListener((o, was, now) -> {
             if (now == null) stopPulse(); else startPulse();
         });
+        // Signing out (or into another account) drops what belonged to the old account: its quota and the language list
+        com.vanvatcorporation.doubleclips.auth.AuthRepository.getInstance().userProperty()
+                .addListener(new javafx.beans.value.WeakChangeListener<>(accountListener));
         refreshState();
+    }
+
+    // kept in a field: the property only holds it weakly, so a closed editor leaves nothing behind
+    private final javafx.beans.value.ChangeListener<com.vanvatcorporation.doubleclips.auth.User> accountListener =
+            (obs, oldUser, newUser) -> onAccountChanged();
+
+    /** Another account (or none): forget the old quota and languages, then load the new ones if this tab is on screen. */
+    private void onAccountChanged() {
+        me = null;
+        resettingLanguages = true;                     // clearing the list must not overwrite the saved language choice
+        try {
+            language.getItems().setAll(autoLanguage);
+            language.getSelectionModel().select(autoLanguage);
+        } finally {
+            resettingLanguages = false;
+        }
+        refreshState();
+        if (pulse != null) {                           // the tab is showing: fetch for the new account right away
+            loadMe();
+            loadLanguages();
+        }
     }
 
     // ---- small UI helpers -------------------------------------------------------------------------------
@@ -282,6 +308,7 @@ public final class CaptionsPanel extends VBox {
         }
         boolean selectedMode = SELECTED.equals(range.getValue());
         double[] r = currentRange();
+        if (!stt.hasSession()) me = null;              // signed out (or the session ended): the old quota is no longer valid
         SttClient.Me m = me;
 
         if (m != null) {
@@ -357,15 +384,25 @@ public final class CaptionsPanel extends VBox {
         loadingLanguages = true;
         Thread t = new Thread(() -> {
             try {
-                List<SttClient.Language> all = stt.languages();
+                List<SttClient.Language> all = new ArrayList<>(stt.languages());
+                // alphabetical by name ("Auto-detect" stays first, it is added separately below)
+                final java.text.Collator collator = java.text.Collator.getInstance();
+                all.sort((a, b) -> collator.compare(a.name == null ? "" : a.name, b.name == null ? "" : b.name));
                 Platform.runLater(() -> {
+                    if (!stt.hasSession()) { loadingLanguages = false; return; }   // signed out while it was loading
                     language.getItems().setAll(autoLanguage);
                     language.getItems().addAll(all);
                     String saved = prefs.get(PREF_LANGUAGE, AUTO);
                     SttClient.Language pick = autoLanguage;
                     for (SttClient.Language l : all) if (l.code.equals(saved)) pick = l;
                     language.getSelectionModel().select(pick);
-                    language.valueProperty().addListener((o, a, b) -> { if (b != null) prefs.put(PREF_LANGUAGE, b.code); refreshState(); });
+                    if (!languageListenerAdded) {          // once only: a second sign-in must not stack another listener
+                        languageListenerAdded = true;
+                        language.valueProperty().addListener((o, a, b) -> {
+                            if (b != null && !resettingLanguages && !loadingLanguages) prefs.put(PREF_LANGUAGE, b.code);
+                            refreshState();
+                        });
+                    }
                     loadingLanguages = false;
                 });
             } catch (IOException e) {
