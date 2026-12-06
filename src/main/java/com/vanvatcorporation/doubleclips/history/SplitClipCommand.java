@@ -15,6 +15,7 @@ public class SplitClipCommand implements Command {
     private final float oldEndClipTrim;
     private final TransitionClip oldEndTransition;
     private final boolean oldEndTransitionEnabled;
+    private final float oldAudioFadeOut;
     private Clip secondPart;
     private final int frameRate;
     private final Runnable onUpdate;
@@ -33,6 +34,7 @@ public class SplitClipCommand implements Command {
         this.oldEndClipTrim = clip.endClipTrim;
         this.oldEndTransition = clip.endTransition;
         this.oldEndTransitionEnabled = clip.endTransitionEnabled;
+        this.oldAudioFadeOut = clip.audioFadeOut;
         this.frameRate = frameRate;
         this.onUpdate = onUpdate;
     }
@@ -53,6 +55,9 @@ public class SplitClipCommand implements Command {
         // starts a fresh one at the new cut (the editor makes it when the two pieces touch). Nothing is shared between pieces.
         originalClip.endTransition = null;
         originalClip.endTransitionEnabled = false;
+        // The fade-in belongs to the first part and the fade-out to the second (the cut itself stays a plain join).
+        secondPart.audioFadeIn = 0f;
+        originalClip.audioFadeOut = 0f;
 
         // Secondary part
         secondPart.startTime = splitTime;
@@ -91,6 +96,7 @@ public class SplitClipCommand implements Command {
         originalClip.duration = oldDuration;
         originalClip.endTransition = oldEndTransition;
         originalClip.endTransitionEnabled = oldEndTransitionEnabled;
+        originalClip.audioFadeOut = oldAudioFadeOut;
         
         track.sortClips();
         if (onUpdate != null) onUpdate.run();

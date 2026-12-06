@@ -792,3 +792,11 @@
 "Masks" = "Mặt nạ";
 "Custom FFmpeg command" = "Lệnh FFmpeg tùy chỉnh";
 "Combo animation" = "Hoạt ảnh kết hợp";
+"Audio" = "Âm thanh";
+"Gain (dB)" = "Độ khuếch đại (dB)";
+"Pan (L -100 ... R 100)" = "Cân bằng (Trái -100 ... Phải 100)";
+"Left volume (%)" = "Âm lượng trái (%)";
+"Right volume (%)" = "Âm lượng phải (%)";
+"Fade in (s)" = "Mờ dần vào (giây)";
+"Fade out (s)" = "Mờ dần ra (giây)";
+"Reset audio effects" = "Đặt lại hiệu ứng âm thanh";

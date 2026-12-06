@@ -169,6 +169,15 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public boolean endTransitionEnabled = false;
     @Expose public boolean isClipHasAudio;
     @Expose public boolean isMute;
+    /** Audio effects (see {@link AudioFx}); the defaults change nothing. Same keys as iOS / Android. */
+    @Expose public float audioGainDb = 0f;
+    /** -1 (left) ... 1 (right); a balance: 0 keeps both channels. */
+    @Expose public float audioPan = 0f;
+    @Expose public float audioVolumeL = 1f;
+    @Expose public float audioVolumeR = 1f;
+    /** Fade lengths in seconds, measured in the clip's own (timeline) time. */
+    @Expose public float audioFadeIn = 0f;
+    @Expose public float audioFadeOut = 0f;
     @Expose public boolean isLockedForTemplate;
     /**
      * Set only in a PUBLISHED template (iOS: TemplateGrouping): replaceable clips that share one source carry the same id
@@ -244,6 +253,12 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.trackIndex = other.trackIndex;
         this.type = other.type;
         this.isClipHasAudio = other.isClipHasAudio;
+        this.audioGainDb = other.audioGainDb;
+        this.audioPan = other.audioPan;
+        this.audioVolumeL = other.audioVolumeL;
+        this.audioVolumeR = other.audioVolumeR;
+        this.audioFadeIn = other.audioFadeIn;
+        this.audioFadeOut = other.audioFadeOut;
         this.width = other.width;
         this.height = other.height;
         this.videoProperties = new VideoProperties(other.videoProperties);
