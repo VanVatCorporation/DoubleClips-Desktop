@@ -58,6 +58,8 @@ import com.vanvatcorporation.doubleclips.history.AddClipCommand;
 import com.vanvatcorporation.doubleclips.history.DeleteClipCommand;
 import com.vanvatcorporation.doubleclips.history.PropertyChangeCommand;
 import com.vanvatcorporation.doubleclips.history.SplitClipCommand;
+import com.vanvatcorporation.doubleclips.history.CombineClipsCommand;
+import com.vanvatcorporation.doubleclips.data.editing.ClipCombiner;
 
 public class EditorWindow extends Stage implements PropertyContext {
     private DockManager dock;
@@ -781,6 +783,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
         if (previewGizmo != null) previewGizmo.refresh();
         refreshKeyframeKnotHighlight();
+        refreshSliceTool();
 
 //        // Dynamically update property panel fields
 //        propertyUpdaters.forEach(Runnable::run);
@@ -2338,7 +2341,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Selection / trim tools (left cluster)
         Button selectTool = buildToolBtn(MaterialDesignC.CURSOR_DEFAULT_OUTLINE);
         Button sliceTool = buildToolBtn(MaterialDesignS.SCISSORS_CUTTING);
-        sliceTool.setOnAction(e -> handleSplit());
+        sliceToolButton = sliceTool;
+        sliceTool.setOnAction(e -> handleSplitOrJoin());
 
         Button trimLeft = buildToolBtn(MaterialDesignF.FORMAT_INDENT_DECREASE);
         Button trimRight = buildToolBtn(MaterialDesignF.FORMAT_INDENT_INCREASE);
@@ -4070,6 +4074,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
         refreshTransitionCubeVisuals();
         if (previewGizmo != null) previewGizmo.refresh();
+        refreshSliceTool();
     }
 
     /** Selected clips in timeline order (track, then start time): the order they are copied in. */
@@ -4131,8 +4136,120 @@ public class EditorWindow extends Stage implements PropertyContext {
         MenuItem ungroup = new MenuItem(I18n.t("Ungroup"));
         ungroup.setDisable(ClipGrouping.planUngroup(orderedSelection(), timeline.getAllClips(), gc -> gc.groupId).isEmpty());
         ungroup.setOnAction(e -> handleUngroup());
-        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup);
+        MenuItem join = new MenuItem(I18n.t("Join clips"));
+        join.setDisable(selectedClips.size() != 2);
+        join.setOnAction(e -> handleJoinSelection());
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join);
         menu.show(anchor, screenX, screenY);
+    }
+
+    // ---- Join (the opposite of Split) -------------------------------------------------------------------------------
+
+    /** The Split button; it reads "Join" while the playhead sits on the seam of the one selected clip and its other half. */
+    private Button sliceToolButton;
+    private boolean sliceToolIsJoin;
+
+    /** The clips that would be joined by the toolbar button right now, or null (then the button splits). */
+    private Clip[] joinPairAtPlayhead() {
+        if (selectedClip == null || selectedClips.size() != 1 || videoSettings == null) return null;
+        return ClipCombiner.pairAtSeam(timeline, selectedClip, currentTime, videoSettings.frameRate);
+    }
+
+    private void refreshSliceTool() {
+        if (sliceToolButton == null) return;
+        boolean join = joinPairAtPlayhead() != null;
+        if (join == sliceToolIsJoin) return;
+        sliceToolIsJoin = join;
+        sliceToolButton.setGraphic(new FontIcon(join ? MaterialDesignM.MERGE : MaterialDesignS.SCISSORS_CUTTING));
+        sliceToolButton.setTooltip(new Tooltip(I18n.t(join ? "Join the two clips at the playhead" : "Split at the playhead")));
+    }
+
+    private void handleSplitOrJoin() {
+        Clip[] pair = joinPairAtPlayhead();
+        if (pair != null) joinClips(pair[0], pair[1]);
+        else handleSplit();
+    }
+
+    /** Right-click "Join clips": exactly two selected clips. */
+    private void handleJoinSelection() {
+        if (selectedClips.size() != 2) return;
+        List<Clip> two = new ArrayList<>(selectedClips);
+        joinClips(two.get(0), two.get(1));
+    }
+
+    private void joinClips(Clip a, Clip b) {
+        Clip[] ordered = ClipCombiner.inTimelineOrder(a, b);
+        final Clip left = ordered[0], right = ordered[1];
+        final int fps = videoSettings.frameRate;
+        ClipCombiner.Plan plan = ClipCombiner.plan(left, right, fps);
+        if (!plan.ok()) {
+            Alert alert = new Alert(Alert.AlertType.INFORMATION, I18n.t(joinRefusalText(plan.refusal)), ButtonType.OK);
+            alert.initOwner(this);
+            alert.setHeaderText(I18n.t("These clips can't be joined"));
+            alert.showAndWait();
+            return;
+        }
+        ClipCombiner.Policy policy = ClipCombiner.Policy.SAME;
+        if (!plan.differences.isEmpty()) {
+            policy = askJoinPolicy(left, right, plan, fps);
+            if (policy == null) return;
+        }
+        Clip merged = ClipCombiner.combine(left, right, policy, fps);
+        historyManager.execute(new CombineClipsCommand(timeline, left, right, merged, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+        selectSingleClip(merged);
+    }
+
+    private static String joinRefusalText(ClipCombiner.Refusal r) {
+        switch (r) {
+            case TRACK: return "The two clips are on different tracks.";
+            case TYPE: return "The two clips are not the same kind of clip.";
+            case SOURCE: return "The two clips come from different files.";
+            case REVERSE: return "One clip is reversed and the other is not.";
+            case SOURCE_GAP: return "Some footage between the two clips was cut out, and joining them would bring it back.";
+            case TIME_GAP: return "The two clips don't touch on the timeline.";
+            case TRANSITION: return "There is a transition between the two clips. Remove it to join them.";
+            default: return "Only video, audio and image clips can be joined.";
+        }
+    }
+
+    /** One question for all the differences. null = cancelled. */
+    private ClipCombiner.Policy askJoinPolicy(Clip left, Clip right, ClipCombiner.Plan plan, int fps) {
+        StringBuilder text = new StringBuilder(I18n.t("These differ where the two clips meet:")).append("\n");
+        for (ClipCombiner.Difference d : plan.differences) text.append("\n  \u2022 ").append(I18n.t(d.label));
+        text.append("\n\n").append(I18n.t("Which look should the joined clip have?"));
+
+        ButtonType first = new ButtonType(I18n.t("Use the first clip"), ButtonBar.ButtonData.OTHER);
+        ButtonType second = new ButtonType(I18n.t("Use the second clip"), ButtonBar.ButtonData.OTHER);
+        ButtonType hold = new ButtonType(I18n.t("Hold at the cut"), ButtonBar.ButtonData.OTHER);
+        ButtonType cancel = new ButtonType(I18n.t("Cancel"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, text.toString(), first, second, hold, cancel);
+        alert.initOwner(this);
+        alert.setTitle(I18n.t("Join clips"));
+        alert.setHeaderText(I18n.t("The two clips look different"));
+
+        // A look that changes the speed changes the length too: it must not run into the next clip.
+        boolean firstFits = ClipCombiner.fits(timeline, left, right, ClipCombiner.combine(left, right, ClipCombiner.Policy.FIRST, fps), fps);
+        boolean secondFits = ClipCombiner.fits(timeline, left, right, ClipCombiner.combine(left, right, ClipCombiner.Policy.SECOND, fps), fps);
+        disableChoice(alert, first, !firstFits, "The joined clip would run into the next clip.");
+        disableChoice(alert, second, !secondFits, "The joined clip would run into the next clip.");
+        disableChoice(alert, hold, !plan.canHold, "Only things that can be keyframed (position, scale, opacity, volume, speed...) can be held.");
+
+        ButtonType answer = alert.showAndWait().orElse(cancel);
+        if (answer == first) return ClipCombiner.Policy.FIRST;
+        if (answer == second) return ClipCombiner.Policy.SECOND;
+        if (answer == hold) return ClipCombiner.Policy.HOLD;
+        return null;
+    }
+
+    private void disableChoice(Alert alert, ButtonType type, boolean disabled, String why) {
+        if (!disabled) return;
+        javafx.scene.Node node = alert.getDialogPane().lookupButton(type);
+        if (node == null) return;
+        node.setDisable(true);
+        Tooltip.install(node, new Tooltip(I18n.t(why)));
     }
 
     private void handleSplit() {
