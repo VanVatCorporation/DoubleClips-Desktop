@@ -1497,15 +1497,28 @@ public class EditorWindow extends Stage implements PropertyContext {
         box.setPrefHeight(96);
         box.getStyleClass().add("media-grid-item");
         box.setStyle(String.format(MEDIA_TILE_STYLE, "#555"));       // the same dark rounded tile as a file: it was white text on white
-        FontIcon icon = new FontIcon(folder == null ? MaterialDesignF.FOLDER_UPLOAD : MaterialDesignF.FOLDER);
-        icon.setIconSize(36);
-        icon.setIconColor(Color.web("#6EA8FF"));
+        // Drawn as a shape: the icon font showed this glyph as a stack of bars on some machines
+        javafx.scene.shape.SVGPath icon = new javafx.scene.shape.SVGPath();
+        icon.setContent("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z");
+        icon.setFill(Color.web("#6EA8FF"));
+        icon.setScaleX(2.0);
+        icon.setScaleY(2.0);
+        StackPane iconBox = new StackPane(icon);
+        iconBox.setMinSize(44, 40);
+        iconBox.setPrefSize(44, 40);
+        iconBox.setMaxSize(44, 40);
+        if (folder == null) {
+            Label up = new Label("\u2191");   // ".." goes up: an arrow on the folder
+            up.setStyle("-fx-text-fill: #1b2a44; -fx-font-size: 16px; -fx-font-weight: bold;");
+            up.setTranslateY(3);
+            iconBox.getChildren().add(up);
+        }
         Label name = new Label(folder == null ? ".." : com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(folder));
         name.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
         name.setMaxWidth(70);
         name.setTextOverrun(javafx.scene.control.OverrunStyle.CENTER_ELLIPSIS);
         name.setAlignment(Pos.CENTER);
-        box.getChildren().addAll(icon, name);
+        box.getChildren().addAll(iconBox, name);
         if (folder != null) {
             Label count = new Label(I18n.f(files == 1 ? "%d file" : "%d files", files));
             count.setStyle("-fx-text-fill: #999; -fx-font-size: 9px;");
@@ -1914,7 +1927,10 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         attachNewClipDrag(box, () -> mediaDragClip(clip), true, () -> {
             // A click (no drag): show the file in the preview's Source view. A drag adds the file (with its pre-trim range, if any).
-            if (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO || clip.type == ClipType.IMAGE) openInSource(clip);
+            if (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO || clip.type == ClipType.IMAGE) {
+                selectMediaTile(clip.getClipName());
+                openInSource(clip);
+            }
         });
     }
 
@@ -2010,8 +2026,24 @@ public class EditorWindow extends Stage implements PropertyContext {
     private final java.util.Map<String, float[]> mediaRanges = new java.util.HashMap<>();
     private static final String MEDIA_TILE_STYLE = "-fx-border-color: %s; -fx-border-radius: 8px; -fx-background-radius: 8px; -fx-background-color: #222; -fx-padding: 4px;";
 
+    /** The file shown in the Source view: its tile is highlighted. */
+    private String selectedMediaName;
+
     private void markMediaTile(javafx.scene.Node tile, boolean trimmed) {
-        tile.setStyle(String.format(MEDIA_TILE_STYLE, trimmed ? "#FFB020" : "#555"));
+        Object name = tile.getProperties().get("mediaClipName");
+        boolean selected = name != null && name.equals(selectedMediaName);
+        String style = String.format(MEDIA_TILE_STYLE, trimmed ? "#FFB020" : selected ? "#3D8BFF" : "#555");
+        if (selected) style += " -fx-border-width: 2px; -fx-background-color: #263754;";
+        tile.setStyle(style);
+    }
+
+    private void selectMediaTile(String clipName) {
+        selectedMediaName = clipName;
+        if (mediaGrid == null) return;
+        for (javafx.scene.Node tile : mediaGrid.getChildren()) {
+            Object name = tile.getProperties().get("mediaClipName");
+            if (name instanceof String) markMediaTile(tile, mediaRanges.containsKey((String) name));
+        }
     }
 
     private void rememberMediaRange(String clipName, float in, float out, boolean whole) {
