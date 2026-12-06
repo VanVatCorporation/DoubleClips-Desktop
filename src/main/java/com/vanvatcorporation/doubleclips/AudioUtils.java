@@ -197,7 +197,7 @@ public class AudioUtils {
                 // A reversed video plays its used range backwards from its end: timeline time t is at source position
                 // (originalDuration - endClipTrim) - offset(t). The file is read forward, so the stretch is read from its
                 // LOWEST source position and the bars are filled from the right (mirrored) to match the timeline.
-                final boolean reversed = clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO && clip.isReverse;
+                final boolean reversed = clip.playsBackwards();
                 final double usedEnd = clip.originalDuration - clip.endClipTrim;
                 final double lowSource = reversed
                         ? Math.max(0.0, usedEnd - speedMap.sourceOffset(from + span))

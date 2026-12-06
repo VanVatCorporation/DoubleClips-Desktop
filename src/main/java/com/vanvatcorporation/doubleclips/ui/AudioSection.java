@@ -77,7 +77,8 @@ final class AudioSection {
         Button reset = new Button(I18n.t("Reset audio effects"));
         reset.getStyleClass().add("import-media-button");
         reset.setMaxWidth(Double.MAX_VALUE);
-        reset.setDisable(AudioFx.isDefault(clip) && clip.videoProperties.valueAudioPitch == 0f && !AudioFx.isKeyed(clip, ValueType.AudioPitch));
+        reset.setDisable(AudioFx.isDefault(clip) && clip.videoProperties.valueAudioPitch == 0f && !AudioFx.isKeyed(clip, ValueType.AudioPitch)
+                && !clip.audioNormalize && !clip.audioDuck && !clip.audioDenoise);
         reset.setOnAction(e -> resetAll(clip));
         box.getChildren().add(reset);
         box.setPadding(new Insets(0, 0, 8, 0));
@@ -145,6 +146,9 @@ final class AudioSection {
     private void resetAll(Clip clip) {
         final KeyframesSnapshot keysBefore = KeyframesSnapshot.of(clip);
         final float fi = clip.audioFadeIn, fo = clip.audioFadeOut;
+        // Normalize, ducking and noise reduction go back to off too (their amounts to the defaults)
+        final boolean norm = clip.audioNormalize, duck = clip.audioDuck, denoise = clip.audioDenoise;
+        final float normDb = clip.audioNormalizeDb, duckDb = clip.audioDuckDb, denoiseDb = clip.audioDenoiseDb;
         context.executePropertyChange("Reset audio effects", () -> {
             for (ValueType t : AUDIO_TYPES) {
                 for (Keyframe k : new java.util.ArrayList<>(clip.keyframes.keyframes)) {
@@ -157,13 +161,21 @@ final class AudioSection {
             clip.videoProperties.valueAudioLeft = 1f; clip.videoProperties.valueAudioRight = 1f;
             clip.videoProperties.valueAudioPitch = 0f;
             clip.audioFadeIn = 0f; clip.audioFadeOut = 0f;
+            clip.audioNormalize = false; clip.audioNormalizeDb = 0f;
+            clip.audioDuck = false; clip.audioDuckDb = -12f;
+            clip.audioDenoise = false; clip.audioDenoiseDb = AudioDenoise.DEFAULT_DB;
             context.saveProject();
             context.updatePropertiesPane();
+            context.refreshTimelineUI();     // the preview mix: ducking zones and the plain (not denoised) sound
         }, () -> {
             keysBefore.restore(clip);
             clip.audioFadeIn = fi; clip.audioFadeOut = fo;
+            clip.audioNormalize = norm; clip.audioNormalizeDb = normDb;
+            clip.audioDuck = duck; clip.audioDuckDb = duckDb;
+            clip.audioDenoise = denoise; clip.audioDenoiseDb = denoiseDb;
             context.saveProject();
             context.updatePropertiesPane();
+            context.refreshTimelineUI();
         });
     }
 

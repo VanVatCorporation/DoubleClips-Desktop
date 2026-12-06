@@ -199,7 +199,7 @@ public final class AudioFx {
         // The pieces must stay under MAX_PIECES: drop the samples that are too close to the one before.
         List<Float> ts = new ArrayList<>();
         for (float t : times) if (ts.isEmpty() || t - ts.get(ts.size() - 1) > 1e-4f) ts.add(t);
-        final boolean reverse = clip.isReverse(); // reversed last in the chain: the curve is read backwards here
+        final boolean reverse = false; // the export turns a reversed clip round FIRST (FFmpegEdit), so the curve runs in clip time
         float[] vals = new float[ts.size()];
         for (int i = 0; i < vals.length; i++) {
             float g = clip.startTime + ts.get(i);

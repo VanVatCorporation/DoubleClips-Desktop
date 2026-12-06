@@ -96,7 +96,7 @@ public final class VolumeCurve {
      * {@code apad}: {@code asetpts=PTS-STARTPTS} makes {@code t} the time into the clip, on the TIMELINE, because the speed is
      * already applied by then (the keys are timeline seconds, like the preview reads them).
      *
-     * <p>A reversed clip is reversed LAST in the chain, so its curve is read backwards here and plays forwards after it.
+     * <p>A reversed clip is turned round FIRST in the chain (FFmpegEdit), so its curve runs in clip time like any other.
      */
     public static String ffmpegStage(Clip clip) {
         if (!isAnimated(clip)) return "";
@@ -114,7 +114,7 @@ public final class VolumeCurve {
             final EasingType fixed = type;
             ease[i] = type == EasingType.LINEAR ? null : u -> AnimatedProperty.ease((float) u, fixed);
         }
-        String time = clip.isReverse() ? "(" + number(clip.duration) + "-t)" : "t";
+        String time = "t";   // the export turns a reversed clip round FIRST (FFmpegEdit), so the curve runs in clip time
         String expr = expression(times, values, hold, ease, time);
         return "asetpts=PTS-STARTPTS,volume=volume='" + expr + "':eval=frame,";
     }

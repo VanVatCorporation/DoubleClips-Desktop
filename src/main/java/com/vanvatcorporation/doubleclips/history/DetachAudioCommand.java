@@ -25,9 +25,13 @@ public class DetachAudioCommand implements Command {
         this.onUpdate = onUpdate;
     }
 
-    /** A video that has sound of its own to take out (a reversed one plays its sound reversed by a path an audio clip doesn't have). */
+    /**
+     * A video whose file has sound. Muted or not: detaching takes the sound out of this clip either way (the new audio clip plays;
+     * the video stays muted). A reversed video gives a reversed audio clip; from then on the two are separate clips, so reversing the
+     * video again doesn't touch the audio.
+     */
     public static boolean canDetach(Clip clip) {
-        return clip != null && clip.type == ClipType.VIDEO && clip.isClipHasAudio() && !clip.isMute() && !clip.isReverse && clip.duration > 0;
+        return clip != null && clip.type == ClipType.VIDEO && clip.isClipHasAudio() && clip.duration > 0;
     }
 
     private static boolean fits(Track track, Clip clip) {
@@ -45,6 +49,8 @@ public class DetachAudioCommand implements Command {
             audio.type = ClipType.AUDIO;
             audio.isClipHasAudio = true;
             audio.isMute = false;
+            audio.isReverse = video.isReverse;            // the sound plays as it did inside the video
+            audio.reversedCopy = null;                     // the reversed picture copy belongs to the video
             audio.groupId = null;
             // Nothing of the picture comes along.
             audio.chromaKeys = new java.util.ArrayList<>();

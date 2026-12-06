@@ -388,7 +388,7 @@ public class ClipNode extends Pane {
             initialStartTrim[0] = clip.startClipTrim;
             initialEndTrim[0] = clip.endClipTrim;
             dragMap[0] = clip.timeMapSnapshot();
-            reversedDrag[0] = clip.type == ClipType.VIDEO && clip.isReverse;
+            reversedDrag[0] = clip.playsBackwards();
             e.consume();
         });
 
@@ -456,7 +456,7 @@ public class ClipNode extends Pane {
             initialStartTrim[0] = clip.startClipTrim;
             initialEndTrim[0] = clip.endClipTrim;
             dragMap[0] = clip.timeMapSnapshot();
-            reversedDrag[0] = clip.type == ClipType.VIDEO && clip.isReverse;
+            reversedDrag[0] = clip.playsBackwards();
             e.consume();
         });
 

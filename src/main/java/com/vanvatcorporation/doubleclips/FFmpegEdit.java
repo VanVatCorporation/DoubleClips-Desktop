@@ -153,7 +153,7 @@ public class FFmpegEdit {
                 zones.add(com.vanvatcorporation.doubleclips.data.editing.AudioDuck.zoneOf(c));
             }
         }
-        return com.vanvatcorporation.doubleclips.data.editing.AudioDuck.ffmpegStage(zones, clip.startTime, clip.duration, clip.isReverse());
+        return com.vanvatcorporation.doubleclips.data.editing.AudioDuck.ffmpegStage(zones, clip.startTime, clip.duration, false);   // the sound is already turned round (see areverse)
     }
 
     private static boolean isTrackMuted(Clip clip, RenderSettings rs) {
@@ -729,6 +729,10 @@ public class FFmpegEdit {
                     if (speedStatements != null) filterComplex.append(speedStatements).append(speedLabel);
                     else filterComplex.append("[").append(inputLayerIndex).append(":a]")
                             .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration).append(",");
+                    // A reversed clip turns its used range round FIRST: everything after (volume curve, ducking, effects, fades, the
+                    // delay to its start time) then works in the clip's own time, as the preview does. Reversing at the end put the
+                    // sound at the start of the video and mirrored the fades.
+                    if (clip.isReverse()) filterComplex.append("areverse,");
                     filterComplex.append(keyedVolume)
                             .append(duckStage)
                             .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
@@ -736,7 +740,6 @@ public class FFmpegEdit {
                             .append(keyedVolume.isEmpty() ? "volume=" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip) + "," : "")
                             .append("aformat=sample_fmts=s16").append(",")
                             .append("asetpts=PTS-STARTPTS")
-                            .append(clip.isReverse() ? ",areverse" : "")
                             .append(audioLabel).append(";\n");
 
                     audioInputs.append(audioLabel);
@@ -770,7 +773,8 @@ public class FFmpegEdit {
                             com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchKeyed(clip) ? (t -> com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchAt(clip, (float) (clip.startTime + t))) : null);
                 if (videoSpeedStatements != null) filterComplex.append(videoSpeedStatements).append(videoSpeedLabel);
                 else filterComplex.append("[").append(effectiveSourceInputIndex).append(":a]")
-                        .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration + extendMediaDuration).append(",");
+                        .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration + (clip.isReverse() ? 0f : extendMediaDuration)).append(",");
+                if (clip.isReverse()) filterComplex.append("areverse,");   // first, as for audio clips above
                 filterComplex.append(keyedVideoVolume)
                         .append(videoDuckStage)
                         .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
@@ -780,7 +784,6 @@ public class FFmpegEdit {
                         .append(keyedVideoVolume.isEmpty() ? "volume=" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip) + "," : "")
                         .append("aformat=sample_fmts=s16").append(",")
                         .append("asetpts=PTS-STARTPTS")
-                        .append(clip.isReverse() ? ",areverse" : "")
                         .append(audioLabel).append(";\n");
 
                 audioInputs.append(audioLabel);
