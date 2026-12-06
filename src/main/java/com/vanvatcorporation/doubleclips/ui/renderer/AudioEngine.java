@@ -362,6 +362,11 @@ public final class AudioEngine {
 
             // Source time follows the clip's speed (a number or a curve): varispeed, so a faster clip is higher-pitched.
             com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap speedMap = clip.timeMap();
+            if (com.vanvatcorporation.doubleclips.data.editing.AudioPitch.needed(clip.audioPitchSemitones, clip.audioAdjustPitch, speedMap)) {
+                // A pitch shift, or a speed that keeps the pitch: the grain engine (what the export's asetrate + atempo does).
+                mixPitched(src, clip, speedMap, t0, c0, i0, i1, g0, gStep, fxL, fxR, fades, acc);
+                continue;
+            }
             double l0 = (t0 + i0 / (double) RATE) - c0, l1 = (t0 + i1 / (double) RATE) - c0;
             double s0 = speedMap.sourceOffset(l0), s1 = speedMap.sourceOffset(l1);
             // A reversed clip plays the used range of the original backwards: it starts at the range's end (the file's length minus the
@@ -390,6 +395,29 @@ public final class AudioEngine {
             }
         }
     }
+
+    /** One clip's chunk through the pitch engine (AudioPitch), mixed in with the same volume / effects as the plain path. */
+    private void mixPitched(Src src, Clip clip, com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap map, double t0, double c0,
+                            int i0, int i1, float g0, float gStep, float fxL, float fxR, boolean fades, float[] acc) {
+        final int count = i1 - i0;
+        if (pitchOut.length < count * 2) pitchOut = new float[count * 2];
+        final boolean reverse = clip.type == ClipType.VIDEO && clip.isReverse();
+        final double reverseStart = reverse ? (clip.originalDuration - clip.endClipTrim) : Double.NaN;
+        final long n0 = Math.round((t0 + i0 / (double) RATE - c0) * RATE);
+        final int ch = src.channels;
+        final int rate = src.sampleRate;
+        com.vanvatcorporation.doubleclips.data.editing.AudioPitch.render(
+                (frame, channel) -> src.sampleAt(frame, ch > 1 ? channel : 0), rate, RATE, map, clip.audioAdjustPitch,
+                clip.audioPitchSemitones, clip.startClipTrim, reverseStart, n0, count, pitchOut);
+        for (int i = i0; i < i1; i++) {
+            float g = g0 + gStep * (i - i0);
+            if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
+            acc[i * 2] += pitchOut[(i - i0) * 2] * g * fxL;
+            acc[i * 2 + 1] += pitchOut[(i - i0) * 2 + 1] * g * fxR;
+        }
+    }
+
+    private float[] pitchOut = new float[CHUNK_FRAMES * 2];
 
     private static void toBytes(float[] acc, int frames, byte[] out) {
         for (int i = 0; i < frames * 2; i++) {
@@ -494,6 +522,22 @@ public final class AudioEngine {
                 pos += 8 + size + (size & 1);
             }
             return false;
+        }
+
+        private static final int BLOCK = 8192;
+        private short[] block = new short[0];
+        private long blockStart = Long.MIN_VALUE;
+
+        /** One sample, through a small cache of the file (the pitch engine reads around a few positions); silence outside the file. */
+        float sampleAt(long frame, int channel) {
+            if (frame < 0 || frame >= dataFrames) return 0f;
+            if (blockStart == Long.MIN_VALUE || frame < blockStart || frame >= blockStart + BLOCK) {
+                blockStart = Math.max(0, frame - BLOCK / 4);
+                short[] read = read(blockStart, BLOCK);
+                if (block.length < BLOCK * channels) block = new short[BLOCK * channels];
+                System.arraycopy(read, 0, block, 0, BLOCK * channels);
+            }
+            return block[(int) (frame - blockStart) * channels + Math.min(channel, channels - 1)];
         }
 
         /** {@code count} frames starting at source frame {@code first}; anything outside the file is silence. */
