@@ -272,7 +272,6 @@ public final class AssetDetailWindow {
         javafx.scene.control.TreeView<AssetsClient.FolderEntry> tree = new javafx.scene.control.TreeView<>();
         tree.setPrefHeight(220);
         tree.setMinHeight(220);
-        tree.setPlaceholder(new Label(I18n.t("Loading\u2026")));
         tree.setCellFactory(v -> new javafx.scene.control.TreeCell<AssetsClient.FolderEntry>() {
             @Override protected void updateItem(AssetsClient.FolderEntry entry, boolean empty) {
                 super.updateItem(entry, empty);
