@@ -18,7 +18,11 @@ public final class DoubleClipsDrive {
     /** The community Assets API (the Assets tab and the editor's Assets window). Browsing needs no sign-in. */
     public static final AssetsClient assets = new AssetsClient(client);
 
+    /** Speech-to-text (auto captions): api.vanvatcorp.com/services/speech-to-text, same account session as Drive. */
+    public static final SttClient stt = new SttClient(DoubleClipsDrive::sessionToken);
+
     static {
+        stt.onTokenRefreshed = token -> RetrofitClient.getInstance().replaceAuthToken(token);
         // The server hands out a fresh token when the current one is close to expiring: keep it, or the session would
         // end on a date the server already moved.
         client.onTokenRefreshed = token -> RetrofitClient.getInstance().replaceAuthToken(token);
