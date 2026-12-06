@@ -178,6 +178,14 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Fade lengths in seconds, measured in the clip's own (timeline) time. */
     @Expose public float audioFadeIn = 0f;
     @Expose public float audioFadeOut = 0f;
+    /** Pitch shift in semitones (-12 ... 12), the duration kept. */
+    @Expose public float audioPitchSemitones = 0f;
+    /**
+     * Whether the clip's speed also changes its pitch (faster = higher, the old varispeed). Off: the pitch stays put and the
+     * sound is time-stretched. A project saved before this field existed has none: true, so it sounds as it always did; a clip
+     * made now starts with false.
+     */
+    @Expose public boolean audioAdjustPitch = true;
     @Expose public boolean isLockedForTemplate;
     /**
      * Set only in a PUBLISHED template (iOS: TemplateGrouping): replaceable clips that share one source carry the same id
@@ -232,6 +240,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.trackIndex = trackIndex;
         this.type = type;
         this.isClipHasAudio = isClipHasAudio;
+        this.audioAdjustPitch = false;      // a new clip keeps its pitch at any speed (older projects keep the field's default, true)
         this.width = width;
         this.height = height;
         this.videoProperties = new VideoProperties();
@@ -259,6 +268,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioVolumeR = other.audioVolumeR;
         this.audioFadeIn = other.audioFadeIn;
         this.audioFadeOut = other.audioFadeOut;
+        this.audioPitchSemitones = other.audioPitchSemitones;
+        this.audioAdjustPitch = other.audioAdjustPitch;
         this.width = other.width;
         this.height = other.height;
         this.videoProperties = new VideoProperties(other.videoProperties);

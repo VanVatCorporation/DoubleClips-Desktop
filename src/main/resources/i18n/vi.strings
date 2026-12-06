@@ -800,3 +800,6 @@
 "Fade in (s)" = "Mờ dần vào (giây)";
 "Fade out (s)" = "Mờ dần ra (giây)";
 "Reset audio effects" = "Đặt lại hiệu ứng âm thanh";
+"Pitch (semitones)" = "Cao độ (nửa cung)";
+"Adjust pitch with speed" = "Điều chỉnh cao độ theo tốc độ";
+"Off: speed does not change the pitch. On: faster is higher, slower is lower." = "Tắt: tốc độ không đổi cao độ. Bật: nhanh hơn thì cao hơn, chậm hơn thì trầm hơn.";

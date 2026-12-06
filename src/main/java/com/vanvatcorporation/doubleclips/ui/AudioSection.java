@@ -47,10 +47,32 @@ final class AudioSection {
         box.getChildren().add(row(clip, I18n.t("Fade out (s)"), 0, max, 0.05, "%.2f",
                 () -> clip.audioFadeOut, v -> clip.audioFadeOut = v));
 
+        box.getChildren().add(row(clip, I18n.t("Pitch (semitones)"), -12, 12, 0.5, "%.1f",
+                () -> clip.audioPitchSemitones, v -> clip.audioPitchSemitones = v));
+        javafx.scene.control.CheckBox adjust = new javafx.scene.control.CheckBox(I18n.t("Adjust pitch with speed"));
+        adjust.setSelected(clip.audioAdjustPitch);
+        adjust.setOnAction(e -> {
+            final boolean now = adjust.isSelected(), old = clip.audioAdjustPitch;
+            if (now == old) return;
+            context.executePropertyChange("Change Adjust pitch", () -> {
+                clip.audioAdjustPitch = now;
+                context.saveProject();
+            }, () -> {
+                clip.audioAdjustPitch = old;
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        Label adjustNote = new Label(I18n.t("Off: speed does not change the pitch. On: faster is higher, slower is lower."));
+        adjustNote.setWrapText(true);
+        adjustNote.getStyleClass().add("text-muted");
+        adjustNote.setStyle("-fx-font-size: 10px;");
+        box.getChildren().addAll(adjust, adjustNote);
+
         Button reset = new Button(I18n.t("Reset audio effects"));
         reset.getStyleClass().add("import-media-button");
         reset.setMaxWidth(Double.MAX_VALUE);
-        reset.setDisable(AudioFx.isDefault(clip));
+        reset.setDisable(AudioFx.isDefault(clip) && clip.audioPitchSemitones == 0f);
         reset.setOnAction(e -> resetAll(clip));
         box.getChildren().add(reset);
         box.setPadding(new Insets(0, 0, 8, 0));
@@ -117,15 +139,15 @@ final class AudioSection {
 
     private void resetAll(Clip clip) {
         final float g = clip.audioGainDb, p = clip.audioPan, l = clip.audioVolumeL, r = clip.audioVolumeR,
-                fi = clip.audioFadeIn, fo = clip.audioFadeOut;
+                fi = clip.audioFadeIn, fo = clip.audioFadeOut, pitch = clip.audioPitchSemitones;
         context.executePropertyChange("Reset audio effects", () -> {
             clip.audioGainDb = 0f; clip.audioPan = 0f; clip.audioVolumeL = 1f; clip.audioVolumeR = 1f;
-            clip.audioFadeIn = 0f; clip.audioFadeOut = 0f;
+            clip.audioFadeIn = 0f; clip.audioFadeOut = 0f; clip.audioPitchSemitones = 0f;
             context.saveProject();
             context.updatePropertiesPane();
         }, () -> {
             clip.audioGainDb = g; clip.audioPan = p; clip.audioVolumeL = l; clip.audioVolumeR = r;
-            clip.audioFadeIn = fi; clip.audioFadeOut = fo;
+            clip.audioFadeIn = fi; clip.audioFadeOut = fo; clip.audioPitchSemitones = pitch;
             context.saveProject();
             context.updatePropertiesPane();
         });
