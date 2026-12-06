@@ -671,3 +671,9 @@
 "Applies to %d other transition(s)" = "Áp dụng cho %d chuyển cảnh khác";
 "Drag to trim. Hold Alt to turn snapping off." = "Kéo để cắt. Giữ Alt để tắt hít (snap).";
 "Durations longer than a clip are shortened to fit." = "Thời lượng dài hơn clip sẽ được rút ngắn cho vừa.";
+"Not signed in" = "Chưa đăng nhập";
+"Sign in to sync your projects and use templates and assets." = "Đăng nhập để đồng bộ dự án và dùng mẫu, tài nguyên.";
+"Log in" = "Đăng nhập";
+"Use your DoubleClips account" = "Dùng tài khoản DoubleClips của bạn";
+"Create account" = "Tạo tài khoản";
+"Opens the account page in your browser" = "Mở trang tài khoản trong trình duyệt";

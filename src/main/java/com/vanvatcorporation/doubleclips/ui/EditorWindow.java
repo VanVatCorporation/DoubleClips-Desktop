@@ -1184,7 +1184,10 @@ public class EditorWindow extends Stage implements PropertyContext {
         exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
         exportBtn.setOnAction(e -> ExportWindow.show(this, project, timeline, videoSettings));
 
-        bar.getChildren().addAll(backBtn, title, spacer, undoBtn, redoBtn, spacer2, exportBtn);
+        // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
+        AccountChip accountChip = new AccountChip();
+
+        bar.getChildren().addAll(backBtn, title, spacer, undoBtn, redoBtn, spacer2, accountChip, exportBtn);
         return bar;
     }
 
