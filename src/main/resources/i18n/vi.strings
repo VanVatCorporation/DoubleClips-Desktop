@@ -844,3 +844,7 @@
 "Transitions" = "Chuyển cảnh";
 "Captions" = "Phụ đề";
 "or drop files here" = "hoặc thả tệp vào đây";
+"Drag to change the volume. Double-click to add a point." = "Kéo để đổi âm lượng. Bấm đúp để thêm điểm.";
+"Drag to change the opacity. Double-click to add a point." = "Kéo để đổi độ mờ. Bấm đúp để thêm điểm.";
+"Drag to move. Double-click to delete." = "Kéo để di chuyển. Bấm đúp để xóa.";
+"Delete point" = "Xóa điểm";

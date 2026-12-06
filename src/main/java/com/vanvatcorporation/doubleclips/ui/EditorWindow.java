@@ -230,6 +230,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         double dragOffsetX; // mouse X offset from clip left edge
         boolean dragging; // becomes true once mouse moves > 0 px
         boolean isNewClip; // true if dragging from media browser
+        double pressSceneX, pressSceneY; // where an existing clip was pressed: a drag starts once the mouse has left this spot by the slop threshold
 
         // ── Group drag (existing clips) ─────────────────────────────────────
         /** Every clip that moves with this drag (the selection), including {@link #clip}. Empty for media-browser drags. */
@@ -3963,6 +3964,8 @@ public class EditorWindow extends Stage implements PropertyContext {
             activeDrag.deltaPx = 0;
             activeDrag.deltaTrack = 0;
             activeDrag.members.addAll(selectedClips);
+            activeDrag.pressSceneX = e.getSceneX();
+            activeDrag.pressSceneY = e.getSceneY();
             e.consume();
         });
 
@@ -3972,8 +3975,11 @@ public class EditorWindow extends Stage implements PropertyContext {
             if (activeDrag.clip != clip || activeDrag.isNewClip)
                 return;
 
-            // Create the ghosts on first drag pixel (CapCut style — no threshold): one per selected clip.
+            // A click that wobbles a few pixels is still a click: the drag (and its ghosts) starts once the mouse has left the
+            // press point by CLIP_DRAG_SLOP_THRESHOLD_PIXEL, the same distance the media browser's drags use.
             if (!activeDrag.dragging) {
+                if (Math.hypot(e.getSceneX() - activeDrag.pressSceneX, e.getSceneY() - activeDrag.pressSceneY)
+                        < Constants.CLIP_DRAG_SLOP_THRESHOLD_PIXEL) { e.consume(); return; }
                 activeDrag.dragging = true;
 
                 int minTrack = Integer.MAX_VALUE, maxTrack = Integer.MIN_VALUE;

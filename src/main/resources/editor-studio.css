@@ -626,3 +626,16 @@
 .media-import-frame .ikonli-font-icon { -fx-icon-size: 22px; -fx-icon-color: -color-fg-muted; }
 .media-import-tile:hover .media-import-frame { -fx-border-color: -color-accent-emphasis; -fx-background-color: -color-accent-subtle; }
 .media-import-tile:hover .media-import-frame .ikonli-font-icon { -fx-icon-color: -color-accent-fg; }
+
+/* ── Curves drawn on a clip (opacity over the picture, volume over the waveform) ───────────────── */
+.curve-chip {
+    -fx-background-color: rgba(20, 20, 24, 0.9);
+    -fx-text-fill: white;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 7;
+}
+.curve-point:hover {
+    -fx-fill: -studio-playhead;
+}

@@ -39,6 +39,8 @@ public class ClipNode extends Pane {
 
     private final Clip    clip;
     private final PropertyContext context;
+    /** The clip's opacity / volume curves drawn on it (editable while the clip is selected). */
+    private final ClipCurveLayer curves;
     private final HBox    thumbnailRow;
     private final ImageView singleImageOverlay;
     /** A video clip's own audio as a thin waveform band along the bottom edge (like the iOS app). */
@@ -244,11 +246,21 @@ public class ClipNode extends Pane {
         Rectangle leftGrip = trimGrip(leftHandle);
         Rectangle rightGrip = trimGrip(rightHandle);
 
-        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle, leftGrip, rightGrip);
+        curves = new ClipCurveLayer(clip, new ClipCurveLayer.Host() {
+            @Override public float pixelsPerSecond() { return keyframePps; }
+            @Override public int frameRate() { return context != null && context.getVideoSettings() != null ? context.getVideoSettings().getFrameRate() : 30; }
+            @Override public void commit(String name, com.vanvatcorporation.doubleclips.data.editing.ClipCurve.Snap before,
+                                         com.vanvatcorporation.doubleclips.data.editing.ClipCurve.Snap after) { commitCurveEdit(name, before, after); }
+            @Override public void seek(float globalTime) {
+                if (context == null) return;
+                context.updateCurrentTime(globalTime);   // no rebuild: a double-click on a point must find the same point twice
+            }
+        }, WAVE_BAND_HEIGHT);
+        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, curves, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle, leftGrip, rightGrip);
 
         // ── Refresh thumbnails when size changes (zoom) ───────────────────────
-        widthProperty().addListener((o, ov, nv)  -> { if (nv.doubleValue() > 0) refreshThumbnails(); });
-        heightProperty().addListener((o, ov, nv) -> { if (nv.doubleValue() > 0) refreshThumbnails(); });
+        widthProperty().addListener((o, ov, nv)  -> { if (nv.doubleValue() > 0) refreshThumbnails(); curves.setSize(getWidth(), getHeight()); });
+        heightProperty().addListener((o, ov, nv) -> { if (nv.doubleValue() > 0) refreshThumbnails(); curves.setSize(getWidth(), getHeight()); });
 
         getStyleClass().addAll("clip-node", kindStyleClass(clip.type));
         // Only the clip's own shape takes clicks, not the bounds of everything drawn inside it.
@@ -294,6 +306,7 @@ public class ClipNode extends Pane {
     public void setSelected(boolean selected, boolean showTrimHandles) {
         selBorder.setStroke(selected ? Color.web("#00D4FF") : Color.TRANSPARENT);
         pseudoClassStateChanged(SELECTED_PSEUDO, selected);   // editor-studio.css draws the selection from this
+        curves.setActive(selected && showTrimHandles);
         leftHandle.setVisible(selected && showTrimHandles);
         rightHandle.setVisible(selected && showTrimHandles);
         if (selected) toFront();
@@ -524,6 +537,19 @@ public class ClipNode extends Pane {
         updateKeyframes((float) pixelsPerSecond);
     }
 
+    /** A finished edit of the opacity / volume curve: back to the state it started from, then one undoable change to the new one. */
+    private void commitCurveEdit(String name, com.vanvatcorporation.doubleclips.data.editing.ClipCurve.Snap before,
+                                 com.vanvatcorporation.doubleclips.data.editing.ClipCurve.Snap after) {
+        if (context == null) return;
+        before.restore(clip);
+        Runnable refresh = () -> {
+            context.refreshTimelineUI();
+            context.saveProject();
+            javafx.application.Platform.runLater(context::updatePropertiesPane);
+        };
+        context.executePropertyChange(name, () -> { after.restore(clip); refresh.run(); }, () -> { before.restore(clip); refresh.run(); });
+    }
+
     // ── Keyframe diamonds ──────────────────────────────────────────────────────
 
     /**
@@ -532,6 +558,8 @@ public class ClipNode extends Pane {
      */
     public void updateKeyframes(float pixelsPerSecond) {
         keyframePps = pixelsPerSecond;
+        curves.setSize(getWidth() > 0 ? getWidth() : getPrefWidth(), getHeight() > 0 ? getHeight() : getPrefHeight());
+        curves.rebuild();
         // Remove existing knots first
         clearKeyframeKnots();
         buildMaskKnots(pixelsPerSecond);
@@ -542,6 +570,7 @@ public class ClipNode extends Pane {
         double knotSize = 10.0;
 
         for (Keyframe kf : clip.keyframes.keyframes) {
+            if (com.vanvatcorporation.doubleclips.data.editing.ClipCurve.drawnAsCurvePoint(clip, kf)) continue;   // it is a point on a curve
             Rectangle knot = new Rectangle(knotSize, knotSize);
             styleKnot(knot, kf);
             knot.setStrokeWidth(1.5);
