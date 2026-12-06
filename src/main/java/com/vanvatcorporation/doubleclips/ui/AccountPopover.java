@@ -18,6 +18,7 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Polygon;
+import javafx.scene.shape.Polyline;
 import javafx.stage.Popup;
 import javafx.stage.Window;
 import org.kordamp.ikonli.javafx.FontIcon;
@@ -33,7 +34,7 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
  */
 public class AccountPopover {
 
-    private static final double CARD_WIDTH = 300;
+    private static final double CARD_WIDTH = 340;
     private static final double SHADOW_PAD = 16;
     private static final double ARROW = 8;
     private static final String REGISTER_URL = "https://account.vanvatcorp.com/register";
@@ -72,16 +73,21 @@ public class AccountPopover {
         // the arrow points at the middle of the chip, kept clear of the card's rounded corners
         double arrowCentre = chip.getMinX() + chip.getWidth() / 2.0 - popupX;
         double arrowX = Math.max(SHADOW_PAD + 22, Math.min(SHADOW_PAD + CARD_WIDTH - 22, arrowCentre)) - ARROW;
-        Polygon arrow = new Polygon(0, ARROW, ARROW, 0, ARROW * 2, ARROW);
-        arrow.getStyleClass().add("account-popover-arrow");
-        Pane arrowHolder = new Pane(arrow);
+        // the arrow: a fill that also covers the card's top border under it, and a line along its two slanted sides
+        Polygon arrowFill = new Polygon(0, ARROW + 1, ARROW, 0, ARROW * 2, ARROW + 1);
+        arrowFill.getStyleClass().add("account-popover-arrow");
+        Polyline arrowLine = new Polyline(0, ARROW, ARROW, 0, ARROW * 2, ARROW);
+        arrowLine.getStyleClass().add("account-popover-arrow-line");
+        Pane arrowHolder = new Pane(arrowFill, arrowLine);
         arrowHolder.setMinHeight(ARROW);
         arrowHolder.setPrefHeight(ARROW);
         arrowHolder.setMaxHeight(ARROW);
         arrowHolder.setMouseTransparent(true);
-        arrow.setLayoutX(arrowX);
+        arrowHolder.setViewOrder(-1);                  // in front of the card
+        arrowFill.setLayoutX(arrowX);
+        arrowLine.setLayoutX(arrowX);
 
-        VBox root = new VBox(-1, arrowHolder, card);   // -1: the arrow covers the card's top border where they meet
+        VBox root = new VBox(0, arrowHolder, card);
         root.setPadding(new Insets(SHADOW_PAD));
         root.setStyle("-fx-background-color: transparent;");
         root.getStylesheets().add(DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
@@ -128,7 +134,9 @@ public class AccountPopover {
             DoubleClipsDesktop.getInstance().getHostServices().showDocument(REGISTER_URL);
         });
 
-        VBox card = new VBox(14, header, ProfileRows.group(CARD_WIDTH - 28, login, register));
+        VBox card = new VBox(14, header,
+                ProfileRows.group(CARD_WIDTH - 28, login, register),
+                ProfileRows.group(CARD_WIDTH - 28, settingsRow()));
         card.setPadding(new Insets(18, 14, 14, 14));
         return card;
     }
@@ -142,10 +150,12 @@ public class AccountPopover {
         Label name = new Label(user.getUsername() == null ? "" : user.getUsername());
         name.getStyleClass().add("account-popover-title");
         name.setMaxWidth(CARD_WIDTH - 40);
+        name.setAlignment(Pos.CENTER);
 
         Label email = new Label(user.getEmail() == null ? "" : user.getEmail());
         email.getStyleClass().add("text-muted");
         email.setMaxWidth(CARD_WIDTH - 40);
+        email.setAlignment(Pos.CENTER);
 
         VBox header = new VBox(4, avatar, name, email);
         header.setAlignment(Pos.CENTER);
@@ -162,16 +172,7 @@ public class AccountPopover {
             });
         });
 
-        Button settings = ProfileRows.row(I18n.t("App Settings"), I18n.t("Preferences"),
-                new FontIcon(MaterialDesignC.COG), "tile-grey", false);
-        settings.setOnAction(e -> {
-            hide();
-            openOverlay(host -> {
-                final SettingsOverlay[] ref = new SettingsOverlay[1];
-                ref[0] = new SettingsOverlay(v -> host.getChildren().remove(ref[0]));
-                return ref[0];
-            });
-        });
+        Button settings = settingsRow();
 
         Button logout = ProfileRows.row(I18n.t("Log Out"), null, new FontIcon(MaterialDesignL.LOGOUT), "tile-red", true);
         logout.setOnAction(e -> {
@@ -184,6 +185,21 @@ public class AccountPopover {
                 ProfileRows.group(CARD_WIDTH - 28, logout));
         card.setPadding(new Insets(18, 14, 14, 14));
         return card;
+    }
+
+    /** App Settings works without an account, so both cards have it. */
+    private Button settingsRow() {
+        Button settings = ProfileRows.row(I18n.t("App Settings"), I18n.t("Preferences"),
+                new FontIcon(MaterialDesignC.COG), "tile-grey", false);
+        settings.setOnAction(e -> {
+            hide();
+            openOverlay(host -> {
+                final SettingsOverlay[] ref = new SettingsOverlay[1];
+                ref[0] = new SettingsOverlay(v -> host.getChildren().remove(ref[0]));
+                return ref[0];
+            });
+        });
+        return settings;
     }
 
     private void confirmLogout() {

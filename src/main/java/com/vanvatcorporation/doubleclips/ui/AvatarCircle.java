@@ -17,10 +17,12 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignE;
 public class AvatarCircle extends StackPane {
 
     private static final String AVATAR_URL = "https://account.vanvatcorp.com/api/avatar/";
-    private static final Color DISC = Color.web("#3a3a40");
 
     private final double radius;
-    private final Circle disc;
+    /** The round background, coloured by style.css so it follows the theme (light / dark). */
+    private final Circle disc = new Circle();
+    /** The picture on top of it. Its fill is set here, in code, and no stylesheet rule targets it. */
+    private final Circle photo = new Circle();
     private final Label initial = new Label();
     private final FontIcon guestIcon = new FontIcon(MaterialDesignE.EARTH_OFF);
     /** The id whose picture is on show, so a slow download for a previous account can't overwrite the current one. */
@@ -29,14 +31,18 @@ public class AvatarCircle extends StackPane {
     public AvatarCircle(double radius, boolean withRing) {
         this.radius = radius;
 
-        disc = new Circle(radius);
-        disc.setFill(DISC);
+        disc.setRadius(radius);
+        disc.getStyleClass().add("account-avatar-disc");
+        photo.setRadius(radius);
+        photo.setFill(Color.TRANSPARENT);
+        photo.setMouseTransparent(true);
 
-        initial.setStyle("-fx-text-fill: white; -fx-font-weight: bold; -fx-font-size: " + Math.max(9, Math.round(radius * 0.95)) + "px;");
+        initial.getStyleClass().add("account-avatar-initial");
+        initial.setStyle("-fx-font-weight: bold; -fx-font-size: " + Math.max(9, Math.round(radius * 0.95)) + "px;");
         initial.setMouseTransparent(true);
 
         guestIcon.setIconSize((int) Math.round(radius * 1.2));
-        guestIcon.setIconColor(Color.WHITE);
+        guestIcon.getStyleClass().add("account-avatar-icon");
         guestIcon.setMouseTransparent(true);
 
         if (withRing) {
@@ -45,7 +51,7 @@ public class AvatarCircle extends StackPane {
             ring.getStyleClass().add("profile-avatar-ring");
             getChildren().add(ring);
         }
-        getChildren().addAll(disc, initial, guestIcon);
+        getChildren().addAll(disc, initial, guestIcon, photo);
 
         setUser(null);
     }
@@ -54,7 +60,7 @@ public class AvatarCircle extends StackPane {
     public void setUser(User user) {
         if (user == null) {
             shownId = null;
-            disc.setFill(DISC);
+            photo.setFill(Color.TRANSPARENT);
             initial.setVisible(false);
             guestIcon.setVisible(true);
             return;
@@ -64,7 +70,7 @@ public class AvatarCircle extends StackPane {
         String name = user.getUsername();
         initial.setText(name == null || name.isEmpty() ? "" : name.substring(0, 1).toUpperCase());
         initial.setVisible(true);
-        disc.setFill(DISC);
+        photo.setFill(Color.TRANSPARENT);
 
         final String id = user.getId();
         shownId = id;
@@ -74,7 +80,7 @@ public class AvatarCircle extends StackPane {
         final Image img = new Image(AVATAR_URL + id, px, px, true, true, true);
         final Runnable apply = () -> {
             if (id.equals(shownId) && !img.isError() && img.getProgress() >= 1.0) {
-                disc.setFill(new ImagePattern(img));
+                photo.setFill(new ImagePattern(img));
                 initial.setVisible(false);          // the picture replaces the letter
             }
         };

@@ -1560,9 +1560,31 @@
 
 .account-popover-arrow {
     -fx-fill: -color-bg-default;
+    -fx-stroke: transparent;
+}
+
+.account-popover-arrow-line {
+    -fx-fill: transparent;
+    -fx-stroke: -color-border-default;
+    -fx-stroke-width: 1;
 }
 
 .account-popover-title {
     -fx-font-size: 16px;
     -fx-font-weight: bold;
+}
+
+/* ---- Account avatar (AvatarCircle): follows the theme ---- */
+.account-avatar-disc {
+    -fx-fill: -color-bg-inset;
+    -fx-stroke: -color-border-default;
+    -fx-stroke-width: 1;
+}
+
+.account-avatar-initial {
+    -fx-text-fill: -color-fg-default;
+}
+
+.ikonli-font-icon.account-avatar-icon {
+    -fx-icon-color: -color-fg-muted;
 }
