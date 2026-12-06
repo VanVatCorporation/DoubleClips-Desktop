@@ -1588,3 +1588,31 @@
 .ikonli-font-icon.account-avatar-icon {
     -fx-icon-color: -color-fg-muted;
 }
+
+/* ============================================
+   EDITOR — rounded cards
+   ============================================ */
+.editor-left-panel, .editor-preview-panel, .editor-right-panel {
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-width: 1;
+}
+
+.editor-left-panel .editor-tab-strip, .editor-right-panel .editor-tab-strip {
+    -fx-background-radius: 10 10 0 0;
+}
+
+.editor-timeline {
+    -fx-background-radius: 10 10 0 0;
+    -fx-border-radius: 10 10 0 0;
+}
+
+.import-media-button {
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+}
+
+.media-grid {
+    -fx-background-radius: 0 0 10 10;
+}
