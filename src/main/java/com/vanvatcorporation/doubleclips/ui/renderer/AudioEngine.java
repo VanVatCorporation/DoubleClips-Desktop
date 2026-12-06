@@ -342,8 +342,8 @@ public final class AudioEngine {
             boolean keyed = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.isAnimated(clip);
             float gain = keyed ? 1f : com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip);
             if (!keyed && gain <= 0f) continue;
-            final float fxL = com.vanvatcorporation.doubleclips.data.editing.AudioFx.left(clip);
-            final float fxR = com.vanvatcorporation.doubleclips.data.editing.AudioFx.right(clip);
+            final boolean fxKeyed = com.vanvatcorporation.doubleclips.data.editing.AudioFx.channelsKeyed(clip);
+            float fxL0 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.left(clip, (float) t0), fxR0 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.right(clip, (float) t0);
             final boolean fades = clip.audioFadeIn > 0f || clip.audioFadeOut > 0f;
 
             double c0 = clip.startTime, c1 = clip.startTime + clip.duration;
@@ -358,13 +358,24 @@ public final class AudioEngine {
                 if (g0 <= 0f && g1 <= 0f) continue;                      // silent through this chunk
             }
             final float gStep = (g1 - g0) / (i1 - i0);
+            // Keyed gain / pan / left / right: read at both ends of the chunk and ramped between them, like the volume.
+            float fxL1 = fxL0, fxR1 = fxR0;
+            if (fxKeyed) {
+                fxL0 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.left(clip, (float) (t0 + i0 / (double) RATE));
+                fxR0 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.right(clip, (float) (t0 + i0 / (double) RATE));
+                fxL1 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.left(clip, (float) (t0 + i1 / (double) RATE));
+                fxR1 = com.vanvatcorporation.doubleclips.data.editing.AudioFx.right(clip, (float) (t0 + i1 / (double) RATE));
+            }
+            final float fxL = fxL0, fxR = fxR0;
+            final float fxLStep = (fxL1 - fxL0) / (i1 - i0), fxRStep = (fxR1 - fxR0) / (i1 - i0);
+            final float pitchSemis = com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchAt(clip, (float) (t0 + (i0 + i1) / 2.0 / RATE));
             if (!src.ensureOpen(log)) continue;
 
             // Source time follows the clip's speed (a number or a curve): varispeed, so a faster clip is higher-pitched.
             com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap speedMap = clip.timeMap();
-            if (com.vanvatcorporation.doubleclips.data.editing.AudioPitch.needed(clip.audioPitchSemitones, clip.audioAdjustPitch, speedMap)) {
+            if (com.vanvatcorporation.doubleclips.data.editing.AudioPitch.needed(pitchSemis, clip.audioAdjustPitch, speedMap) || com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchKeyed(clip)) {
                 // A pitch shift, or a speed that keeps the pitch: the grain engine (what the export's asetrate + atempo does).
-                mixPitched(src, clip, speedMap, t0, c0, i0, i1, g0, gStep, fxL, fxR, fades, acc);
+                mixPitched(src, clip, speedMap, t0, c0, i0, i1, g0, gStep, fxL, fxR, fxLStep, fxRStep, pitchSemis, fades, acc);
                 continue;
             }
             double l0 = (t0 + i0 / (double) RATE) - c0, l1 = (t0 + i1 / (double) RATE) - c0;
@@ -390,15 +401,15 @@ public final class AudioEngine {
                 float right = ch >= 2 ? samples[a + 1] * (1f - f) + samples[b + 1] * f : left;
                 float g = g0 + gStep * (i - i0);
                 if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
-                acc[i * 2] += left * g * fxL;
-                acc[i * 2 + 1] += right * g * fxR;
+                acc[i * 2] += left * g * (fxL + fxLStep * (i - i0));
+                acc[i * 2 + 1] += right * g * (fxR + fxRStep * (i - i0));
             }
         }
     }
 
     /** One clip's chunk through the pitch engine (AudioPitch), mixed in with the same volume / effects as the plain path. */
     private void mixPitched(Src src, Clip clip, com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap map, double t0, double c0,
-                            int i0, int i1, float g0, float gStep, float fxL, float fxR, boolean fades, float[] acc) {
+                            int i0, int i1, float g0, float gStep, float fxL, float fxR, float fxLStep, float fxRStep, float semitones, boolean fades, float[] acc) {
         final int count = i1 - i0;
         if (pitchOut.length < count * 2) pitchOut = new float[count * 2];
         final boolean reverse = clip.type == ClipType.VIDEO && clip.isReverse();
@@ -408,12 +419,12 @@ public final class AudioEngine {
         final int rate = src.sampleRate;
         com.vanvatcorporation.doubleclips.data.editing.AudioPitch.render(
                 (frame, channel) -> src.sampleAt(frame, ch > 1 ? channel : 0), rate, RATE, map, clip.audioAdjustPitch,
-                clip.audioPitchSemitones, clip.startClipTrim, reverseStart, n0, count, pitchOut);
+                semitones, clip.startClipTrim, reverseStart, n0, count, pitchOut);
         for (int i = i0; i < i1; i++) {
             float g = g0 + gStep * (i - i0);
             if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
-            acc[i * 2] += pitchOut[(i - i0) * 2] * g * fxL;
-            acc[i * 2 + 1] += pitchOut[(i - i0) * 2 + 1] * g * fxR;
+            acc[i * 2] += pitchOut[(i - i0) * 2] * g * (fxL + fxLStep * (i - i0));
+            acc[i * 2 + 1] += pitchOut[(i - i0) * 2 + 1] * g * (fxR + fxRStep * (i - i0));
         }
     }
 

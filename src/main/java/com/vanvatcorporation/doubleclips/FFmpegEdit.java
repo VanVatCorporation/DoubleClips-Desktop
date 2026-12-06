@@ -707,7 +707,8 @@ public class FFmpegEdit {
                     final String speedLabel = "[asp" + audioClipCount + "]";
                     final String speedStatements = com.vanvatcorporation.doubleclips.data.editing.AudioSpeedGraph.statements(
                             "[" + inputLayerIndex + ":a]", speedLabel, "asp" + audioClipCount, clip.startClipTrim,
-                            clip.timeMapSnapshot(), clip.duration, clip.audioPitchSemitones, clip.audioAdjustPitch);
+                            clip.timeMapSnapshot(), clip.duration, com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitch(clip), clip.audioAdjustPitch,
+                            com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchKeyed(clip) ? (t -> com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchAt(clip, (float) (clip.startTime + t))) : null);
                     if (speedStatements != null) filterComplex.append(speedStatements).append(speedLabel);
                     else filterComplex.append("[").append(inputLayerIndex).append(":a]")
                             .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration).append(",");
@@ -746,7 +747,8 @@ public class FFmpegEdit {
                 final String videoSpeedLabel = "[asp" + audioClipCount + "]";
                 final String videoSpeedStatements = com.vanvatcorporation.doubleclips.data.editing.AudioSpeedGraph.statements(
                         "[" + effectiveSourceInputIndex + ":a]", videoSpeedLabel, "asp" + audioClipCount, clip.startClipTrim,
-                        clip.timeMapSnapshot(), clip.duration, clip.audioPitchSemitones, clip.audioAdjustPitch);
+                        clip.timeMapSnapshot(), clip.duration, com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitch(clip), clip.audioAdjustPitch,
+                            com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchKeyed(clip) ? (t -> com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchAt(clip, (float) (clip.startTime + t))) : null);
                 if (videoSpeedStatements != null) filterComplex.append(videoSpeedStatements).append(videoSpeedLabel);
                 else filterComplex.append("[").append(effectiveSourceInputIndex).append(":a]")
                         .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration + extendMediaDuration).append(",");
