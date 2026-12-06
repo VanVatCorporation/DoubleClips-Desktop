@@ -132,8 +132,9 @@ public final class MediaLibraryActions {
     // ---- rename ------------------------------------------------------------------------------------------
 
     public void rename(Item item) {
-        String ext = item.name.contains(".") ? item.name.substring(item.name.lastIndexOf('.') + 1) : "";
-        String stem = ext.isEmpty() ? item.name : item.name.substring(0, item.name.length() - ext.length() - 1);
+        String leaf = ProjectLibrary.leafOf(item.name);
+        String ext = leaf.contains(".") ? leaf.substring(leaf.lastIndexOf('.') + 1) : "";
+        String stem = ext.isEmpty() ? leaf : leaf.substring(0, leaf.length() - ext.length() - 1);
         TextInputDialog ask = new TextInputDialog(stem);
         ask.initOwner(host.window());
         ask.setTitle(I18n.t("Rename"));
@@ -142,7 +143,7 @@ public final class MediaLibraryActions {
         Optional<String> typed = ask.showAndWait();
         if (!typed.isPresent()) return;
         try {
-            String newName = ProjectLibrary.validatedName(typed.get(), ext);
+            String newName = ProjectLibrary.join(ProjectLibrary.parentOf(item.name), ProjectLibrary.validatedName(typed.get(), ext));
             if (newName.equals(item.name)) return;
             ProjectLibrary.rename(item.name, newName, host.projectPath());
             ProjectLibrary.renameInTimeline(host.timeline(), item.name, newName);
@@ -153,6 +154,69 @@ public final class MediaLibraryActions {
         } catch (LibraryException e) {
             error(e.getMessage());
         }
+    }
+
+    // ---- folders -----------------------------------------------------------------------------------------
+
+    /** "New folder...": asks for a name and makes it inside {@code parent} ("" = Clips). */
+    public void newFolder(String parent) {
+        TextInputDialog ask = new TextInputDialog("");
+        ask.initOwner(host.window());
+        ask.setTitle(I18n.t("New folder"));
+        ask.setHeaderText(I18n.t("New folder"));
+        ask.setContentText(I18n.t("Name:"));
+        Optional<String> typed = ask.showAndWait();
+        if (!typed.isPresent()) return;
+        try {
+            ProjectLibrary.createFolder(typed.get(), parent, host.projectPath());
+            host.reloadLibrary();
+        } catch (LibraryException e) {
+            error(e.getMessage());
+        }
+    }
+
+    /** "Move to folder...": a list of every folder (and Clips itself); the clips that use the file follow it. */
+    public void moveToFolder(Item item) {
+        List<String> choices = new ArrayList<>();
+        choices.add("");
+        choices.addAll(ProjectLibrary.folders(host.projectPath()));
+        javafx.scene.control.ChoiceDialog<String> ask = new javafx.scene.control.ChoiceDialog<>(ProjectLibrary.parentOf(item.name), choices);
+        ask.initOwner(host.window());
+        ask.setTitle(I18n.t("Move to folder"));
+        ask.setHeaderText(I18n.t("Move to folder"));
+        ask.setContentText(I18n.t("Folder:"));
+        Optional<String> chosen = ask.showAndWait();
+        if (!chosen.isPresent() || chosen.get().equals(ProjectLibrary.parentOf(item.name))) return;
+        String newName = ProjectLibrary.movedName(item.name, chosen.get());
+        try {
+            ProjectLibrary.rename(item.name, newName, host.projectPath());
+            ProjectLibrary.renameInTimeline(host.timeline(), item.name, newName);
+            host.clearHistory();
+            host.timelineChanged();
+            host.reloadLibrary();
+            host.toast(I18n.f("Moved to %s", chosen.get().isEmpty() ? "Clips" : chosen.get()));
+        } catch (LibraryException e) {
+            error(e.getMessage());
+        }
+    }
+
+    public void deleteFolder(String folder) {
+        List<Item> inside = new ArrayList<>();
+        for (Item item : ProjectLibrary.scan(host.projectPath())) if (item.name.startsWith(folder + "/")) inside.add(item);
+        java.util.Map<String, Integer> usage = ProjectLibrary.usage(host.timeline());
+        int used = 0;
+        for (Item item : inside) used += usage.getOrDefault(item.name, 0);
+        String message = "It holds " + inside.size() + " file" + (inside.size() == 1 ? "" : "s") + "."
+                + (used > 0 ? " " + used + " clip" + (used == 1 ? "" : "s") + " on the timeline use them and will be removed too." : "")
+                + " This can't be undone.";
+        if (!confirm("Delete the folder " + ProjectLibrary.leafOf(folder) + "?", message)) return;
+        List<String> names = new ArrayList<>();
+        for (Item item : inside) names.add(item.name);
+        ProjectLibrary.removeClipsUsing(host.timeline(), names);
+        ProjectLibrary.deleteFolder(folder, host.projectPath());
+        host.clearHistory();
+        host.timelineChanged();
+        host.reloadLibrary();
     }
 
     // ---- delete ----------------------------------------------------------------------------------------------

@@ -17,6 +17,12 @@ public interface AssetTarget {
     /** The open project's title, for the button ("Add to My Video"). */
     String projectTitle();
 
+    /** The open project (a folder asset is added under its Clips folder). */
+    com.vanvatcorporation.doubleclips.data.ProjectData project();
+
+    /** Files were added to the project's Clips (a folder asset): redraw the Media tab and make the preview files. Called on the FX thread. */
+    default void onFilesAdded() { }
+
     /**
      * Adds a downloaded video / image / audio / font to the project. Called on the FX thread; may show its own progress.
      * @return a short line for the user ("Added to the Media tab")

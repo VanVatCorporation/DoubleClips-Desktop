@@ -352,7 +352,7 @@ public final class AssetsBrowser extends VBox {
         Label owner = new Label(a.ownerName == null ? "" : "@" + a.ownerName);
         owner.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         FontIcon kindIcon = new FontIcon(AssetUi.icon(a.kind));
-        Label meta = new Label(I18n.t(a.kind.singular) + " \u00b7 " + AssetUi.size(a.size) + " \u00b7 \u2193 " + AssetUi.count(a.downloads));
+        Label meta = new Label(I18n.t(a.kind.singular) + (a.kind.isFolder() ? "" : " \u00b7 " + AssetUi.size(a.size)) + " \u00b7 \u2193 " + AssetUi.count(a.downloads));
         meta.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         HBox metaRow = new HBox(6, kindIcon, meta);
         metaRow.setAlignment(Pos.CENTER_LEFT);

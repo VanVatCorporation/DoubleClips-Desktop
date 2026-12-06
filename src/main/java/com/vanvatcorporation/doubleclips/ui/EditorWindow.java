@@ -191,6 +191,8 @@ public class EditorWindow extends Stage implements PropertyContext {
     private final List<MediaEntry> mediaEntries = new ArrayList<>();
     private final java.util.Map<String, MediaHelper.MediaInfo> mediaInfoCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, Label> usageBadges = new java.util.HashMap<>();
+    /** The folder (inside Clips) the Media tab shows, "" for Clips itself. A file's name is its path inside Clips ("Intro/a.mp4"). */
+    private String mediaFolder = "";
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Filter mediaFilter = com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.ALL;
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Sort mediaSort = com.vanvatcorporation.doubleclips.ProjectLibrary.Sort.NEWEST;
     private HBox mediaToolbar;
@@ -1321,7 +1323,9 @@ public class EditorWindow extends Stage implements PropertyContext {
         MenuItem unusedItem = new MenuItem(I18n.t("Delete unused files..."));
         unusedItem.setOnAction(e -> mediaActions.deleteUnused(com.vanvatcorporation.doubleclips.ProjectLibrary.unused(
                 libraryItems(), com.vanvatcorporation.doubleclips.ProjectLibrary.usage(timeline))));
-        moreBtn.getItems().addAll(solidItem, unusedItem);
+        MenuItem newFolderItem = new MenuItem(I18n.t("New folder..."));
+        newFolderItem.setOnAction(e -> mediaActions.newFolder(mediaFolder));
+        moreBtn.getItems().addAll(newFolderItem, solidItem, unusedItem);
         mediaToolbar.getChildren().addAll(filterBox, sortBox, toolbarSpacer, moreBtn);
 
         toastLabel.setStyle("-fx-background-color: rgba(0,0,0,0.82); -fx-text-fill: white; -fx-padding: 6 12 6 12; -fx-background-radius: 14; -fx-font-size: 11px;");
@@ -1406,8 +1410,27 @@ public class EditorWindow extends Stage implements PropertyContext {
         usageBadges.clear();
 
         java.util.Map<String, Integer> usage = com.vanvatcorporation.doubleclips.ProjectLibrary.usage(timeline);
+        List<String> folders = com.vanvatcorporation.doubleclips.ProjectLibrary.folders(project.getProjectPath());
+        if (!mediaFolder.isEmpty() && !folders.contains(mediaFolder)) mediaFolder = "";   // it was deleted
+        boolean inUnused = mediaFilter == com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.UNUSED;
+        List<com.vanvatcorporation.doubleclips.ProjectLibrary.Item> here = new ArrayList<>();
+        for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item item : libraryItems()) {
+            if (inUnused || com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(item.name).equals(mediaFolder)) here.add(item);
+        }
         List<com.vanvatcorporation.doubleclips.ProjectLibrary.Item> shown = com.vanvatcorporation.doubleclips.ProjectLibrary.visible(
-                libraryItems(), mediaFilter, mediaSort, usage);
+                here, mediaFilter, mediaSort, usage);
+        if (!inUnused) {
+            if (!mediaFolder.isEmpty()) {
+                mediaGrid.getChildren().add(folderTile(null, 0));   // ".." up one folder
+            }
+            for (String folder : folders) {
+                if (!com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(folder).equals(mediaFolder)) continue;
+                int count = 0;
+                for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item item : libraryItems()) if (item.name.startsWith(folder + "/")) count++;
+                mediaGrid.getChildren().add(folderTile(folder, count));
+            }
+        }
+        if (shown.isEmpty() && !mediaGrid.getChildren().isEmpty()) return;   // only folders to show
         if (shown.isEmpty()) {
             Label empty = new Label(mediaEntries.isEmpty() ? "No media yet.\nClick Import to add files." : "No files match this filter.");
             empty.setStyle("-fx-text-fill: -color-fg-muted; -fx-text-alignment: center;");
@@ -1422,6 +1445,39 @@ public class EditorWindow extends Stage implements PropertyContext {
             Clip clip = new Clip(item.name, 0, info.duration, 0, item.kind.clipType(), info.hasAudio, info.width, info.height);
             addClipToMediaGrid(mediaGrid, clip, item, usage.getOrDefault(item.name, 0));
         }
+    }
+
+    /** A folder in the Media tab; {@code folder} null = the ".." tile that goes up one level. A click opens it, right-click deletes it. */
+    private VBox folderTile(String folder, int files) {
+        VBox box = new VBox(4);
+        box.setAlignment(Pos.CENTER);
+        box.setPrefWidth(80);
+        box.setPrefHeight(96);
+        box.getStyleClass().add("media-grid-item");
+        FontIcon icon = new FontIcon(folder == null ? MaterialDesignF.FOLDER_UPLOAD : MaterialDesignF.FOLDER);
+        icon.setIconSize(36);
+        icon.setIconColor(Color.WHITE);
+        Label name = new Label(folder == null ? ".." : com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(folder));
+        name.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
+        name.setMaxWidth(70);
+        name.setAlignment(Pos.CENTER);
+        box.getChildren().addAll(icon, name);
+        if (folder != null) {
+            Label count = new Label(I18n.f(files == 1 ? "%d file" : "%d files", files));
+            count.setStyle("-fx-text-fill: #999; -fx-font-size: 9px;");
+            box.getChildren().add(count);
+            ContextMenu menu = new ContextMenu();
+            MenuItem delete = new MenuItem(I18n.t("Delete folder..."));
+            delete.setOnAction(e -> mediaActions.deleteFolder(folder));
+            menu.getItems().add(delete);
+            box.setOnContextMenuRequested(e -> { menu.show(box, e.getScreenX(), e.getScreenY()); e.consume(); });
+        }
+        box.setOnMouseClicked(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            mediaFolder = folder == null ? com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(mediaFolder) : folder;
+            renderMediaGrid();
+        });
+        return box;
     }
 
     private static void setUsageBadge(Label badge, int used) {
@@ -1454,11 +1510,13 @@ public class EditorWindow extends Stage implements PropertyContext {
         add.setOnAction(e -> mediaActions.addToTimeline(item));
         MenuItem rename = new MenuItem(I18n.t("Rename..."));
         rename.setOnAction(e -> mediaActions.rename(item));
+        MenuItem move = new MenuItem(I18n.t("Move to folder..."));
+        move.setOnAction(e -> mediaActions.moveToFolder(item));
         MenuItem replace = new MenuItem(I18n.t("Replace file..."));
         replace.setOnAction(e -> mediaActions.replace(item));
         MenuItem delete = new MenuItem(I18n.t("Delete"));
         delete.setOnAction(e -> mediaActions.delete(item));
-        menu.getItems().addAll(add, new SeparatorMenuItem(), rename, replace, new SeparatorMenuItem(), delete);
+        menu.getItems().addAll(add, new SeparatorMenuItem(), rename, move, replace, new SeparatorMenuItem(), delete);
         box.setOnContextMenuRequested(e -> {
             menu.show(box, e.getScreenX(), e.getScreenY());
             e.consume();
@@ -1565,6 +1623,11 @@ public class EditorWindow extends Stage implements PropertyContext {
         assetsWindow = new com.vanvatcorporation.doubleclips.ui.AssetsWindow(new com.vanvatcorporation.doubleclips.ui.AssetTarget() {
             @Override public javafx.stage.Window window() { return EditorWindow.this; }
             @Override public String projectTitle() { return project.getProjectTitle(); }
+            @Override public com.vanvatcorporation.doubleclips.data.ProjectData project() { return project; }
+            @Override public void onFilesAdded() {
+                previewMedia.sync(AppSettings.getInstance().isPreviewUseProxy());
+                loadMediaGrid(mediaGrid);
+            }
             @Override public String add(File file, com.vanvatcorporation.doubleclips.drive.AssetKind kind)
                     throws com.vanvatcorporation.doubleclips.AssetLibrary.InstallException {
                 return addAssetFile(file, kind);
@@ -1624,14 +1687,15 @@ public class EditorWindow extends Stage implements PropertyContext {
                     File clipDirFile = new File(clipDir);
                     if (!clipDirFile.exists())
                         clipDirFile.mkdirs();
+                    final String intoFolder = mediaFolder;   // an import lands in the folder the Media tab shows
 
                     // Never overwrite a different file that has this name: the clips using the old one would silently
                     // change. The same file imported again is reused; another one becomes "name (1).ext".
                     String safeName = com.vanvatcorporation.doubleclips.ProjectLibrary.safeFileName(f.getName());   // what copyIn will call it
-                    boolean existedBefore = new File(clipDir, safeName).exists();
-                    String filename = ProjectLibrary.copyIn(f, project.getProjectPath());
+                    boolean existedBefore = new File(new File(clipDir, intoFolder), safeName).exists();
+                    String filename = ProjectLibrary.copyIn(f, project.getProjectPath(), intoFolder);
                     File targetFile = new File(clipDir, filename);
-                    boolean reused = existedBefore && filename.equals(safeName);
+                    boolean reused = existedBefore && filename.equals(ProjectLibrary.join(intoFolder, safeName));
 
                     MediaHelper.MediaInfo info = MediaHelper.probeMediaInfo(targetFile.getAbsolutePath());
 
@@ -1738,8 +1802,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         if (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE) {
             String imagePath;
             if (clip.type == ClipType.VIDEO) {
-                imagePath = IOHelper.CombinePath(project.getProjectPath(), Constants.DEFAULT_PREVIEW_CLIP_DIRECTORY,
-                        clip.getClipName() + ".jpg");
+                imagePath = com.vanvatcorporation.doubleclips.PreviewMedia.thumbnailFile(project.getProjectPath(), clip.getClipName()).getPath();
             } else {
                 imagePath = clip.getAbsolutePath(project);
             }
@@ -1781,7 +1844,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             graphicNode = icon;
         }
 
-        Label nameLbl = new Label(clip.getClipName());
+        Label nameLbl = new Label(com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(clip.getClipName()));
         nameLbl.setStyle("-fx-text-fill: white; -fx-font-size: 10px;");
         nameLbl.setWrapText(true);
         nameLbl.setMaxWidth(70);

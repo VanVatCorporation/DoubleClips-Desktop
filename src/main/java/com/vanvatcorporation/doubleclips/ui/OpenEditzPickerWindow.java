@@ -45,6 +45,7 @@ public final class OpenEditzPickerWindow {
     private final Label status = new Label();
     private final Button back = new Button();
     private final Button choose = new Button(I18n.t("Choose"));
+    private final Button useFolder = new Button(I18n.t("Use this folder"));
     /** Bumped at every load: a late answer for a folder already left is dropped. */
     private int generation;
 
@@ -106,9 +107,19 @@ public final class OpenEditzPickerWindow {
         Button cancel = new Button(I18n.t("Cancel"));
         cancel.getStyleClass().add("app-button");
         cancel.setOnAction(e -> stage.close());
+        // inside a folder: pick THIS folder (with everything in it), e.g. to post it as a folder asset
+        useFolder.getStyleClass().add("app-button");
+        useFolder.setVisible(false);
+        useFolder.setManaged(false);
+        useFolder.setOnAction(e -> {
+            DriveNode folder = current();
+            if (folder == null) return;
+            stage.close();
+            onPick.accept(folder);
+        });
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(10, status, spacer, cancel, choose);
+        HBox buttons = new HBox(10, status, spacer, cancel, useFolder, choose);
         buttons.setAlignment(Pos.CENTER_LEFT);
 
         VBox root = new VBox(10, top, list, buttons);
@@ -132,6 +143,8 @@ public final class OpenEditzPickerWindow {
         choose.setDisable(selected == null);
         choose.setText(selected != null && selected.isFolder ? I18n.t("Open") : I18n.t("Choose"));
         back.setDisable(trail.isEmpty());
+        useFolder.setVisible(!trail.isEmpty());
+        useFolder.setManaged(!trail.isEmpty());
     }
 
     /** A folder opens, a file is picked. */
