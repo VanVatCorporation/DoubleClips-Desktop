@@ -178,6 +178,12 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Fade lengths in seconds, measured in the clip's own (timeline) time. */
     @Expose public float audioFadeIn = 0f;
     @Expose public float audioFadeOut = 0f;
+    /** Peak normalize: when on, {@code audioNormalizeDb} (measured when it was switched on) is added to the gain. Same keys as iOS / Android. */
+    @Expose public boolean audioNormalize = false;
+    @Expose public float audioNormalizeDb = 0f;
+    /** Ducking: a clip that has it on lowers every other clip's sound by {@code audioDuckDb} while it plays (see AudioDuck). */
+    @Expose public boolean audioDuck = false;
+    @Expose public float audioDuckDb = -12f;
     /** Pitch shift in semitones (-12 ... 12), the duration kept. */
     @Expose public float audioPitchSemitones = 0f;
     /**
@@ -268,6 +274,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioVolumeR = other.audioVolumeR;
         this.audioFadeIn = other.audioFadeIn;
         this.audioFadeOut = other.audioFadeOut;
+        this.audioNormalize = other.audioNormalize;
+        this.audioNormalizeDb = other.audioNormalizeDb;
+        this.audioDuck = other.audioDuck;
+        this.audioDuckDb = other.audioDuckDb;
         this.audioPitchSemitones = other.audioPitchSemitones;
         this.audioAdjustPitch = other.audioAdjustPitch;
         this.width = other.width;

@@ -334,6 +334,15 @@ public final class AudioEngine {
         if (muted) return;
         double t1 = t0 + frames / (double) RATE;
 
+        // Ducking: the clips that duck the others (audible ones only) make the zones every other clip is lowered in.
+        java.util.List<com.vanvatcorporation.doubleclips.data.editing.AudioDuck.Zone> duckZones = new java.util.ArrayList<>();
+        for (Src d : list) {
+            Clip dc = d.clip;
+            if (!dc.audioDuck || (d.track != null && d.track.muted)) continue;
+            if (dc.type == ClipType.VIDEO && (dc.isMute() || !dc.isClipHasAudio())) continue;
+            duckZones.add(com.vanvatcorporation.doubleclips.data.editing.AudioDuck.zoneOf(dc));
+        }
+
         for (Src src : list) {
             Clip clip = src.clip;
             if (src.track != null && src.track.muted) continue;             // the track's sound is off (the export skips it too)
@@ -356,6 +365,10 @@ public final class AudioEngine {
                 g0 = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.gainAt(clip, (float) (t0 + i0 / (double) RATE));
                 g1 = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.gainAt(clip, (float) (t0 + i1 / (double) RATE));
                 if (g0 <= 0f && g1 <= 0f) continue;                      // silent through this chunk
+            }
+            if (!duckZones.isEmpty() && !clip.audioDuck) {
+                g0 *= com.vanvatcorporation.doubleclips.data.editing.AudioDuck.factor(duckZones, t0 + i0 / (double) RATE);
+                g1 *= com.vanvatcorporation.doubleclips.data.editing.AudioDuck.factor(duckZones, t0 + i1 / (double) RATE);
             }
             final float gStep = (g1 - g0) / (i1 - i0);
             // Keyed gain / pan / left / right: read at both ends of the chunk and ramped between them, like the volume.

@@ -69,6 +69,9 @@ final class AudioSection {
         adjustNote.setStyle("-fx-font-size: 10px;");
         box.getChildren().addAll(adjust, adjustNote);
 
+        box.getChildren().add(normalizeBlock(clip));
+        box.getChildren().add(duckBlock(clip));
+
         Button reset = new Button(I18n.t("Reset audio effects"));
         reset.getStyleClass().add("import-media-button");
         reset.setMaxWidth(Double.MAX_VALUE);
@@ -160,6 +163,82 @@ final class AudioSection {
             context.saveProject();
             context.updatePropertiesPane();
         });
+    }
+
+    // ---- normalize and ducking ----------------------------------------------------------------------
+
+    /** Peak normalize: ticking it measures the clip's loudest sample (off the UI thread) and keeps the gain that brings it to -2 dBFS. */
+    private VBox normalizeBlock(Clip clip) {
+        javafx.scene.control.CheckBox box = new javafx.scene.control.CheckBox(I18n.t("Normalize (peak)"));
+        box.setSelected(clip.audioNormalize);
+        Label info = new Label(clip.audioNormalize ? String.format(Locale.US, "%+.1f dB", clip.audioNormalizeDb) : "");
+        info.getStyleClass().add("text-muted");
+        info.setStyle("-fx-font-size: 10px;");
+        box.setOnAction(e -> {
+            final boolean on = box.isSelected();
+            final boolean oldOn = clip.audioNormalize;
+            final float oldDb = clip.audioNormalizeDb;
+            if (on == oldOn) return;
+            if (!on) { applyNormalize(clip, false, oldDb, oldOn, oldDb); return; }
+            info.setText(I18n.t("Measuring..."));
+            final double from = clip.startClipTrim;
+            final double seconds = clip.timeMap().sourceOffset(clip.duration);
+            final java.io.File wav = new java.io.File(clip.getAbsolutePreviewPath(context.getProject(), ".wav"));
+            Thread t = new Thread(() -> {
+                final float db = com.vanvatcorporation.doubleclips.data.editing.AudioNormalize.measureGainDb(wav, from, seconds);
+                javafx.application.Platform.runLater(() -> {
+                    if (Float.isNaN(db)) {
+                        box.setSelected(false);
+                        info.setText(I18n.t("Nothing to measure (no preview sound or silence)."));
+                        return;
+                    }
+                    applyNormalize(clip, true, db, oldOn, oldDb);
+                });
+            }, "normalize-measure");
+            t.setDaemon(true);
+            t.start();
+        });
+        VBox v = new VBox(2, box, info);
+        return v;
+    }
+
+    private void applyNormalize(Clip clip, boolean on, float db, boolean oldOn, float oldDb) {
+        context.executePropertyChange("Change Normalize", () -> {
+            clip.audioNormalize = on;
+            clip.audioNormalizeDb = on ? db : 0f;
+            context.saveProject();
+            context.updatePropertiesPane();
+        }, () -> {
+            clip.audioNormalize = oldOn;
+            clip.audioNormalizeDb = oldDb;
+            context.saveProject();
+            context.updatePropertiesPane();
+        });
+    }
+
+    /** "Duck other audio": this clip lowers every other clip while it plays, by the depth below (AudioDuck). */
+    private VBox duckBlock(Clip clip) {
+        javafx.scene.control.CheckBox box = new javafx.scene.control.CheckBox(I18n.t("Duck other audio while this plays"));
+        box.setSelected(clip.audioDuck);
+        box.setOnAction(e -> {
+            final boolean now = box.isSelected(), old = clip.audioDuck;
+            if (now == old) return;
+            context.executePropertyChange("Change Ducking", () -> {
+                clip.audioDuck = now;
+                context.saveProject();
+                context.updatePropertiesPane();
+            }, () -> {
+                clip.audioDuck = old;
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        VBox v = new VBox(4, box);
+        if (clip.audioDuck) {
+            v.getChildren().add(row(clip, I18n.t("Duck depth (dB)"), -30, 0, 0.5, "%.1f",
+                    () -> clip.audioDuckDb, val -> clip.audioDuckDb = val));
+        }
+        return v;
     }
 
     private static final ValueType[] AUDIO_TYPES = {ValueType.AudioGain, ValueType.AudioPan, ValueType.AudioLeft, ValueType.AudioRight, ValueType.AudioPitch};
