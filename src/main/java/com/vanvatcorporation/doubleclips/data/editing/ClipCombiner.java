@@ -267,6 +267,8 @@ public final class ClipCombiner {
         final boolean fromRight = policy == Policy.SECOND;
         final Clip look = fromRight ? right : left;
 
+        AudioFx.migrate(left);
+        AudioFx.migrate(right);
         Clip m = new Clip(left);
         m.startTime = left.startTime;
         // the joined clip fades in like the first piece and out like the second

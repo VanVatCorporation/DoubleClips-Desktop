@@ -1,7 +1,11 @@
 package com.vanvatcorporation.doubleclips.ui;
 
 import com.vanvatcorporation.doubleclips.data.editing.AudioFx;
+import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
+import com.vanvatcorporation.doubleclips.data.editing.Keyframe;
+import com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot;
+import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -32,23 +36,19 @@ final class AudioSection {
     }
 
     VBox build(Clip clip) {
+        AudioFx.migrate(clip);
         VBox box = new VBox(10);
-        box.getChildren().add(row(clip, I18n.t("Gain (dB)"), -30, 30, 0.5, "%.1f",
-                () -> clip.audioGainDb, v -> clip.audioGainDb = v));
-        box.getChildren().add(row(clip, I18n.t("Pan (L -100 ... R 100)"), -100, 100, 1, "%.0f",
-                () -> clip.audioPan * 100f, v -> clip.audioPan = v / 100f));
-        box.getChildren().add(row(clip, I18n.t("Left volume (%)"), 0, 200, 1, "%.0f",
-                () -> clip.audioVolumeL * 100f, v -> clip.audioVolumeL = v / 100f));
-        box.getChildren().add(row(clip, I18n.t("Right volume (%)"), 0, 200, 1, "%.0f",
-                () -> clip.audioVolumeR * 100f, v -> clip.audioVolumeR = v / 100f));
+        box.getChildren().add(keyedRow(clip, ValueType.AudioGain, I18n.t("Gain (dB)"), -30, 30, 0.5, "%.1f", 1.0, false));
+        box.getChildren().add(keyedRow(clip, ValueType.AudioPan, I18n.t("Pan (L -100 ... R 100)"), -100, 100, 1, "%.0f", 100.0, false));
+        box.getChildren().add(keyedRow(clip, ValueType.AudioLeft, I18n.t("Left volume (%)"), 0, 200, 1, "%.0f", 100.0, false));
+        box.getChildren().add(keyedRow(clip, ValueType.AudioRight, I18n.t("Right volume (%)"), 0, 200, 1, "%.0f", 100.0, false));
         double max = Math.max(0.1, clip.duration);
         box.getChildren().add(row(clip, I18n.t("Fade in (s)"), 0, max, 0.05, "%.2f",
                 () -> clip.audioFadeIn, v -> clip.audioFadeIn = v));
         box.getChildren().add(row(clip, I18n.t("Fade out (s)"), 0, max, 0.05, "%.2f",
                 () -> clip.audioFadeOut, v -> clip.audioFadeOut = v));
 
-        box.getChildren().add(row(clip, I18n.t("Pitch (semitones)"), -12, 12, 0.5, "%.1f",
-                () -> clip.audioPitchSemitones, v -> clip.audioPitchSemitones = v));
+        box.getChildren().add(keyedRow(clip, ValueType.AudioPitch, I18n.t("Pitch (semitones)"), -12, 12, 0.5, "%.1f", 1.0, true));
         javafx.scene.control.CheckBox adjust = new javafx.scene.control.CheckBox(I18n.t("Adjust pitch with speed"));
         adjust.setSelected(clip.audioAdjustPitch);
         adjust.setOnAction(e -> {
@@ -72,7 +72,7 @@ final class AudioSection {
         Button reset = new Button(I18n.t("Reset audio effects"));
         reset.getStyleClass().add("import-media-button");
         reset.setMaxWidth(Double.MAX_VALUE);
-        reset.setDisable(AudioFx.isDefault(clip) && clip.audioPitchSemitones == 0f);
+        reset.setDisable(AudioFx.isDefault(clip) && clip.videoProperties.valueAudioPitch == 0f && !AudioFx.isKeyed(clip, ValueType.AudioPitch));
         reset.setOnAction(e -> resetAll(clip));
         box.getChildren().add(reset);
         box.setPadding(new Insets(0, 0, 8, 0));
@@ -138,19 +138,197 @@ final class AudioSection {
     }
 
     private void resetAll(Clip clip) {
-        final float g = clip.audioGainDb, p = clip.audioPan, l = clip.audioVolumeL, r = clip.audioVolumeR,
-                fi = clip.audioFadeIn, fo = clip.audioFadeOut, pitch = clip.audioPitchSemitones;
+        final KeyframesSnapshot keysBefore = KeyframesSnapshot.of(clip);
+        final float fi = clip.audioFadeIn, fo = clip.audioFadeOut;
         context.executePropertyChange("Reset audio effects", () -> {
-            clip.audioGainDb = 0f; clip.audioPan = 0f; clip.audioVolumeL = 1f; clip.audioVolumeR = 1f;
-            clip.audioFadeIn = 0f; clip.audioFadeOut = 0f; clip.audioPitchSemitones = 0f;
+            for (ValueType t : AUDIO_TYPES) {
+                for (Keyframe k : new java.util.ArrayList<>(clip.keyframes.keyframes)) {
+                    if (!k.holds(t)) continue;
+                    k.setHolds(t, false);
+                    if (k.holdsNothing()) clip.keyframes.keyframes.remove(k);
+                }
+            }
+            clip.videoProperties.valueAudioGain = 0f; clip.videoProperties.valueAudioPan = 0f;
+            clip.videoProperties.valueAudioLeft = 1f; clip.videoProperties.valueAudioRight = 1f;
+            clip.videoProperties.valueAudioPitch = 0f;
+            clip.audioFadeIn = 0f; clip.audioFadeOut = 0f;
             context.saveProject();
             context.updatePropertiesPane();
         }, () -> {
-            clip.audioGainDb = g; clip.audioPan = p; clip.audioVolumeL = l; clip.audioVolumeR = r;
-            clip.audioFadeIn = fi; clip.audioFadeOut = fo; clip.audioPitchSemitones = pitch;
+            keysBefore.restore(clip);
+            clip.audioFadeIn = fi; clip.audioFadeOut = fo;
             context.saveProject();
             context.updatePropertiesPane();
         });
+    }
+
+    private static final ValueType[] AUDIO_TYPES = {ValueType.AudioGain, ValueType.AudioPan, ValueType.AudioLeft, ValueType.AudioRight, ValueType.AudioPitch};
+
+    // ---- keyframed rows --------------------------------------------------------------------------
+
+    private float shownTime() {
+        return context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+    }
+
+    private static boolean playheadInside(Clip clip, float time) {
+        return time >= clip.startTime - 0.001f && time <= clip.startTime + clip.duration + 0.001f;
+    }
+
+    /** What the row shows: the property at the playhead (through its keys when keyed), in the units shown ({@code scale} x the stored value). */
+    private static float shown(Clip clip, ValueType type, float time, double scale) {
+        float raw;
+        if (type == ValueType.AudioPitch) raw = AudioFx.isKeyed(clip, type) ? AudioFx.valueAt(clip, type, time) : clip.videoProperties.valueAudioPitch;
+        else raw = AudioFx.valueAt(clip, type, time);
+        return (float) (raw * scale);
+    }
+
+    /** Writes the value into the clip live: through the key at the playhead (adding one) when keyed, else the plain value. */
+    private void apply(Clip clip, ValueType type, float raw) {
+        if (AudioFx.isKeyed(clip, type)) {
+            float time = context.getCurrentTime();
+            if (!playheadInside(clip, time)) return;
+            clip.keyframes.setKey(clip, time, type, raw, context.getVideoSettings().frameRate);
+        } else {
+            clip.videoProperties.setValue(raw, type);
+        }
+    }
+
+    private VBox keyedRow(Clip clip, ValueType type, String title, double min, double max, double step, String format,
+                          double scale, boolean experimental) {
+        Label label = new Label(experimental ? title + " " + I18n.t("(Experimental)") : title);
+        label.getStyleClass().add("text-muted");
+        label.setStyle("-fx-font-size: 11px;");
+
+        Slider slider = new Slider(min, max, clamp(shown(clip, type, shownTime(), scale), min, max));
+        slider.setBlockIncrement(step);
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        TextField field = new TextField(String.format(Locale.US, format, (double) shown(clip, type, shownTime(), scale)));
+        field.getStyleClass().add("editor-textfield");
+        field.setPrefColumnCount(5);
+        field.setMaxWidth(70);
+
+        Button keyButton = new Button();
+        keyButton.getStyleClass().add("tool-button");
+        keyButton.setPadding(new Insets(4));
+        KeyDiamond diamond = new KeyDiamond();
+        diamond.setState(stateAt(clip, type, shownTime()));
+        keyButton.setGraphic(diamond);
+        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
+
+        Label note = new Label();
+        note.setWrapText(true);
+        note.getStyleClass().add("text-muted");
+        note.setStyle("-fx-font-size: 10px;");
+        Runnable refreshNote = () -> {
+            boolean one = experimental && clip.keyframes.holderCount(type) == 1;
+            note.setText(one ? I18n.t("One keyframe is just a value. Add a second keyframe to make a pitch curve.") : "");
+            note.setManaged(one);
+            note.setVisible(one);
+        };
+        refreshNote.run();
+
+        final KeyframesSnapshot[] before = {null};
+        slider.setOnMousePressed(e -> before[0] = KeyframesSnapshot.of(clip));
+        slider.valueProperty().addListener((o, was, now) -> {
+            if (slider.isValueChanging() || slider.isPressed()) {
+                if (before[0] == null) before[0] = KeyframesSnapshot.of(clip);
+                double v = snap(now.doubleValue(), step);
+                apply(clip, type, (float) (v / scale));
+                field.setText(String.format(Locale.US, format, v));
+            }
+        });
+        Runnable finishDrag = () -> {
+            if (before[0] == null) return;
+            commitSnapshot(clip, title, before[0]);
+            before[0] = null;
+        };
+        slider.setOnMouseReleased(e -> finishDrag.run());
+        slider.setOnKeyReleased(e -> finishDrag.run());
+
+        Runnable fromField = () -> {
+            try {
+                float v = (float) clamp(Float.parseFloat(field.getText().trim().replace(',', '.')), min, max);
+                float old = shown(clip, type, shownTime(), scale);
+                if (Math.abs(v - old) > 1e-4f) {
+                    KeyframesSnapshot snap = KeyframesSnapshot.of(clip);
+                    apply(clip, type, (float) (v / scale));
+                    commitSnapshot(clip, title, snap);
+                }
+                slider.setValue(v);
+                field.setText(String.format(Locale.US, format, (double) v));
+            } catch (NumberFormatException ex) {
+                field.setText(String.format(Locale.US, format, (double) shown(clip, type, shownTime(), scale)));
+            }
+        };
+        field.setOnAction(e -> fromField.run());
+        field.focusedProperty().addListener((o, was, focused) -> { if (!focused) fromField.run(); });
+
+        keyButton.setOnAction(e -> {
+            if (experimental && !AudioFx.isKeyed(clip, type) && !confirmExperimental()) return;
+            toggleKey(clip, type, title);
+            refreshNote.run();
+        });
+
+        // Follows the playhead: the value there and the diamond's state.
+        context.addPropertyUpdater(() -> {
+            float time = shownTime();
+            if (!field.isFocused() && !slider.isPressed()) {
+                float v = shown(clip, type, time, scale);
+                field.setText(String.format(Locale.US, format, (double) v));
+                slider.setValue(clamp(v, min, max));
+            }
+            diamond.setState(stateAt(clip, type, time));
+            keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
+        });
+
+        HBox line = new HBox(8, slider, field, keyButton);
+        line.setAlignment(Pos.CENTER_LEFT);
+        VBox box = new VBox(4, label, line, note);
+        return box;
+    }
+
+    private static KeyState stateAt(Clip clip, ValueType type, float time) {
+        if (!AudioFx.isKeyed(clip, type)) return KeyState.NONE;
+        return clip.keyframes.stateAt(clip, time, type);
+    }
+
+    /** One undo step from the snapshot taken before the edit to what the clip is now. */
+    private void commitSnapshot(Clip clip, String name, KeyframesSnapshot before) {
+        final KeyframesSnapshot after = KeyframesSnapshot.of(clip);
+        context.executePropertyChange("Change " + name, () -> {
+            after.restore(clip);
+            context.saveProject();
+            context.refreshTimelineUI();
+        }, () -> {
+            before.restore(clip);
+            context.saveProject();
+            context.refreshTimelineUI();
+            context.updatePropertiesPane();
+        });
+    }
+
+    /** The diamond: key the property at the playhead (from its plain value), or take the key there off. */
+    private void toggleKey(Clip clip, ValueType type, String name) {
+        final float time = context.getCurrentTime();
+        if (!playheadInside(clip, time)) return;
+        final int fps = context.getVideoSettings().frameRate;
+        final KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+        if (AudioFx.isKeyed(clip, type) && clip.keyframes.getKeyframeAtTime(clip, time, type) != null) {
+            clip.keyframes.removeKey(clip, time, type);
+        } else {
+            float v = shown(clip, type, time, 1.0);
+            clip.keyframes.setKey(clip, time, type, v, fps);
+        }
+        commitSnapshot(clip, "Keyframe " + name, before);
+        context.updatePropertiesPane();
+    }
+
+    private boolean confirmExperimental() {
+        javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION);
+        alert.setTitle(I18n.t("Pitch keyframes (Experimental)"));
+        alert.setHeaderText(I18n.t("Keyframing the pitch is experimental"));
+        alert.setContentText(I18n.t("With two or more pitch keyframes the pitch follows a curve. The preview and the export may sound slightly different, and fast changes can make the sound a little rough. With a single keyframe the pitch stays one value. Continue?"));
+        return alert.showAndWait().filter(b -> b == javafx.scene.control.ButtonType.OK).isPresent();
     }
 
     private static double clamp(double v, double lo, double hi) { return Math.max(lo, Math.min(hi, v)); }

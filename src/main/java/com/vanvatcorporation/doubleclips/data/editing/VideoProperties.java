@@ -41,6 +41,15 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
     @Expose public float valueMotionBlur = ClipMotionBlur.DEFAULT_BLUR;
     @Expose public float valueMotionBlend = ClipMotionBlur.DEFAULT_BLEND;
     /**
+     * The clip's audio effects (see {@link AudioFx}), plain or keyframed like every property: gain in dB, pan -1 (left) ... 1 (right),
+     * the left / right channel volume (1 = as is) and the pitch in semitones. Only a keyframe that names one of these channels holds it.
+     */
+    @Expose public float valueAudioGain = 0f;
+    @Expose public float valueAudioPan = 0f;
+    @Expose public float valueAudioLeft = 1f;
+    @Expose public float valueAudioRight = 1f;
+    @Expose public float valueAudioPitch = 0f;
+    /**
      * What the chroma-key sliders (see {@link ChromaKey}) were in a keyframe, per key per slider (ValueType.chromaIndex()).
      * Only keyframes ever carry them: the plain values live in the ChromaKey itself, so this stays null (and out of the
      * file) for a clip's own properties and for any keyframe that doesn't key a slider.
@@ -65,6 +74,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valueStrength = 1;
         this.valueMotionBlur = ClipMotionBlur.DEFAULT_BLUR;
         this.valueMotionBlend = ClipMotionBlur.DEFAULT_BLEND;
+        this.valueAudioGain = 0;
+        this.valueAudioPan = 0;
+        this.valueAudioLeft = 1;
+        this.valueAudioRight = 1;
+        this.valueAudioPitch = 0;
     }
 
     public VideoProperties(VideoProperties other) {
@@ -86,6 +100,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valueStrength = other.valueStrength;
         this.valueMotionBlur = other.valueMotionBlur;
         this.valueMotionBlend = other.valueMotionBlend;
+        this.valueAudioGain = other.valueAudioGain;
+        this.valueAudioPan = other.valueAudioPan;
+        this.valueAudioLeft = other.valueAudioLeft;
+        this.valueAudioRight = other.valueAudioRight;
+        this.valueAudioPitch = other.valueAudioPitch;
         this.valueChroma = other.valueChroma == null ? null : other.valueChroma.clone();
     }
 
@@ -109,6 +128,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case Strength: return valueStrength;
             case MotionBlur: return valueMotionBlur;
             case MotionBlend: return valueMotionBlend;
+            case AudioGain: return valueAudioGain;
+            case AudioPan: return valueAudioPan;
+            case AudioLeft: return valueAudioLeft;
+            case AudioRight: return valueAudioRight;
+            case AudioPitch: return valueAudioPitch;
             default:
                 if (valueType.isChroma()) return valueChroma == null ? 0f : valueChroma[valueType.chromaIndex()];
                 return 1;
@@ -134,6 +158,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case Strength: valueStrength = v; break;
             case MotionBlur: valueMotionBlur = v; break;
             case MotionBlend: valueMotionBlend = v; break;
+            case AudioGain: valueAudioGain = v; break;
+            case AudioPan: valueAudioPan = v; break;
+            case AudioLeft: valueAudioLeft = v; break;
+            case AudioRight: valueAudioRight = v; break;
+            case AudioPitch: valueAudioPitch = v; break;
             default:
                 if (valueType.isChroma()) {
                     if (valueChroma == null) {
@@ -150,6 +179,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         PosX, PosY, Rot, RotInRadians, ScaleX, ScaleY, PivotX, PivotY, Opacity, Speed, Volume, Hue, Saturation, Brightness, Temperature, Strength,
         // The motion blur sliders: before the chroma constants, which have to stay the LAST ones.
         MotionBlur, MotionBlend,
+        // The audio effects (AudioFx): before the chroma constants too.
+        AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch,
         // The chroma-key sliders, one per key per slider (a clip carries up to ChromaKey.MAX_KEYS keys): they are the LAST
         // constants, in this order, which isChroma() / chromaIndex() rely on. Raising MAX_KEYS needs a group more here.
         ChromaIntensity0, ChromaShadow0, ChromaFeather0, ChromaCleanUp0,
@@ -190,7 +221,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
 
         private static ValueType[] channels() {
             java.util.List<ValueType> list = new java.util.ArrayList<>(java.util.Arrays.asList(
-                    PosX, PosY, Rot, ScaleX, ScaleY, PivotX, PivotY, Opacity, Speed, Volume, Hue, Saturation, Brightness, Temperature, Strength, MotionBlur, MotionBlend));
+                    PosX, PosY, Rot, ScaleX, ScaleY, PivotX, PivotY, Opacity, Speed, Volume, Hue, Saturation, Brightness, Temperature, Strength, MotionBlur, MotionBlend,
+                    AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch));
             for (ValueType t : values()) if (t.isChroma()) list.add(t);
             return list.toArray(new ValueType[0]);
         }
@@ -216,6 +248,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case Strength: return "strength";
                 case MotionBlur: return "motionBlur";
                 case MotionBlend: return "motionBlend";
+                case AudioGain: return "audioGain";
+                case AudioPan: return "audioPan";
+                case AudioLeft: return "audioLeft";
+                case AudioRight: return "audioRight";
+                case AudioPitch: return "audioPitch";
                 default:
                     if (isChroma()) {
                         String[] params = {"Intensity", "Shadow", "Feather", "CleanUp"};
@@ -244,6 +281,11 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case PivotY: return "Pivot Y";
                 case MotionBlur: return "Motion blur";
                 case MotionBlend: return "Motion blend";
+                case AudioGain: return "Audio gain";
+                case AudioPan: return "Audio pan";
+                case AudioLeft: return "Audio left volume";
+                case AudioRight: return "Audio right volume";
+                case AudioPitch: return "Audio pitch";
                 default:
                     if (isChroma()) {
                         String[] params = {"intensity", "shadow", "feather edge", "clean up edge"};
