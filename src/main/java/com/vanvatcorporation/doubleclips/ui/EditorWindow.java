@@ -807,7 +807,11 @@ public class EditorWindow extends Stage implements PropertyContext {
             // Reverse need to be track back => seeking
             // non-playing, is in fact => seeking
             // previewSpeed != normal speed, indeed => seeking
-            timelineRenderer.updateTime(currentTime, (isPlayingInReverse || !isPlaying || previewSpeed != 1.0f));
+            // The sound plays on at other preview speeds (time-stretched, pitch kept, like iOS); only reverse and paused seeks scrub it.
+            boolean audioPlays = isPlaying && !isPlayingInReverse
+                    && com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.playsContinuously(previewSpeed);
+            timelineRenderer.updateTime(currentTime, (isPlayingInReverse || !isPlaying || previewSpeed != 1.0f),
+                    audioPlays, isPlaying ? previewSpeed : 1f);
         }
         if (previewGizmo != null) previewGizmo.refresh();
         refreshKeyframeKnotHighlight();

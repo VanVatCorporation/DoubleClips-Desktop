@@ -375,8 +375,18 @@ public class TimelineRenderer {
     }
 
     public void updateTime(float time, boolean isSeekingOnly) {
+        updateTime(time, isSeekingOnly, !isSeekingOnly, (float) audio.speed());   // the speed stays what it was
+    }
+
+    /**
+     * @param isSeekingOnly the pictures are shown frame by frame (paused, scrubbing, reverse, a preview speed other than 1x)
+     * @param audioPlays    the sound plays continuously (forward playback at a speed the audio engine plays)
+     * @param speed         the preview speed, for the sound (pitch kept)
+     */
+    public void updateTime(float time, boolean isSeekingOnly, boolean audioPlays, float speed) {
         lastTime = time;
-        audio.update(time, !isSeekingOnly);
+        audio.setSpeed(speed);
+        audio.update(time, audioPlays);
         if (isGpuPreviewActive()) {
             client.requestFrame(timeline, time, !isSeekingOnly);
         }
