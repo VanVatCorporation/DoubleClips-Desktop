@@ -4,6 +4,7 @@ import com.vanvatcorporation.doubleclips.constants.Constants;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.voiceover.EchoCanceller;
 import com.vanvatcorporation.doubleclips.voiceover.VoiceEnhancer;
 import com.vanvatcorporation.doubleclips.voiceover.VoiceRecorder;
@@ -190,28 +191,45 @@ final class VoiceoverController {
 
         final float start = startTime;
         final int onTrack = track;
-        final boolean doEcho = echo, doEnhance = enhance;
-        Thread worker = new Thread(() -> process(take, rate, start, onTrack, doEcho, doEnhance), "VoiceoverProcess");
+        final boolean doEcho = echo, doEnhance = enhance, wasMuted = muted;
+        Thread worker = new Thread(() -> process(take, rate, start, onTrack, doEcho, doEnhance, wasMuted), "VoiceoverProcess");
         worker.setDaemon(true);
         worker.start();
     }
 
     // ---- processing (background thread) ----------------------------------------------------------------
 
-    private void process(float[] take, int rate, float start, int onTrack, boolean doEcho, boolean doEnhance) {
+    /**
+     * What the two switches do (the user's model, the same on every platform):
+     * <ul>
+     *   <li>Echo reduction: the project's sound that the microphone heard comes out ({@link EchoCanceller}, then its
+     *       residue), and so does the steady background noise - lightly, the voice is kept as it is.</li>
+     *   <li>Enhance voice: the same job at a higher level (it also takes the project's sound out), plus clicks, a gate,
+     *       presence and an even level.</li>
+     * </ul>
+     * With Mute project on, the speakers played nothing, so there is no echo to look for: that step is skipped (it is the
+     * slow one) and only the noise cleanup runs.
+     */
+    private void process(float[] take, int rate, float start, int onTrack, boolean doEcho, boolean doEnhance, boolean projectMuted) {
         float[] x = take;
         String note = null;
         try {
-            if (doEcho) {
-                status("Reducing echo...");
-                float[] ref = host.audioReference(start, take.length / (double) rate, rate);
-                EchoCanceller.Result res = EchoCanceller.cancel(x, ref, rate, p -> status("Reducing echo... " + Math.round(p * 100) + "%"));
-                x = res.output;
-                if (!res.applied) note = "no echo was found";
-            }
-            if (doEnhance) {
-                status("Enhancing voice...");
-                x = VoiceEnhancer.process(x, rate, new VoiceEnhancer.Options(), p -> status("Enhancing voice... " + Math.round(p * 100) + "%"));
+            if (doEcho || doEnhance) {
+                final String label = I18n.t(doEnhance ? "Enhancing voice..." : "Reducing echo...");
+                status(label);
+                float[] echoEstimate = null;
+                if (!projectMuted) {
+                    float[] ref = host.audioReference(start, take.length / (double) rate, rate);
+                    EchoCanceller.Result res = EchoCanceller.cancel(x, ref, rate,
+                            p -> status(label + " " + Math.round(p * 50) + "%"));
+                    x = res.output;
+                    echoEstimate = res.echoEstimate;
+                    if (!res.applied && doEcho && !doEnhance) note = "no project sound was heard";
+                }
+                final int from = projectMuted ? 0 : 50;
+                VoiceEnhancer.Options options = doEnhance ? VoiceEnhancer.Options.enhance() : VoiceEnhancer.Options.echoCleanup();
+                x = VoiceEnhancer.process(x, rate, options, echoEstimate,
+                        p -> status(label + " " + Math.round(from + p * (100 - from)) + "%"));
             }
             ProjectData project = host.project();
             File clipsDir = new File(project.getProjectPath(), Constants.DEFAULT_CLIP_DIRECTORY);
@@ -248,7 +266,7 @@ final class VoiceoverController {
             error = String.valueOf(t);
         } finally {
             // Whatever happened, the panel must not stay in "Processing..." forever.
-            panel.setState(VoiceoverPanel.State.IDLE, note == null ? "Recording not started" : "Done (" + note + ")");
+            panel.setState(VoiceoverPanel.State.IDLE, note == null ? "Recording not started" : I18n.t("Done") + " (" + I18n.t(note) + ")");
             panel.setTimer(0);
         }
         if (error != null) {
