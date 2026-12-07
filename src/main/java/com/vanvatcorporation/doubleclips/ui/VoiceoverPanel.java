@@ -142,11 +142,11 @@ final class VoiceoverPanel extends VBox {
         enhanceSwitch.selectedProperty().addListener((o, a, b) -> PREFS.putBoolean("enhance", b));
 
         VBox echoRow = switchRow(I18n.t("Echo reduction"),
-                hint(I18n.t("Removes the project's sound from the recording when it is played through speakers (best effort; headphones are better).")),
+                hint(I18n.t("Removes the project's sound picked up from the speakers and the steady background noise, keeping your voice as it is (best effort; headphones are better).")),
                 echoSwitch);
         VBox muteRow = switchRow(I18n.t("Mute project"), hint(I18n.t("Sounds in all clips will be turned off while recording.")), muteSwitch);
         VBox enhanceRow = switchRow(I18n.t("Enhance voice"),
-                hint(I18n.t("Automatically removes background noise, rumble, pops and mouth clicks, and evens out the level.")),
+                hint(I18n.t("Does what Echo reduction does, more strongly, and also removes rumble, pops and mouth clicks and evens out the level.")),
                 enhanceSwitch);
 
         deviceBox.valueProperty().addListener((o, a, b) -> {
@@ -216,18 +216,18 @@ final class VoiceoverPanel extends VBox {
         idleDot.setVisible(!rec);
         recSquare.setVisible(rec);
         recordBtn.setDisable(s == State.PROCESSING);
-        recordBtn.setTooltip(new Tooltip(rec ? "Click to end recording" : "Click to start recording"));
+        recordBtn.setTooltip(new Tooltip(I18n.t(rec ? "Click to end recording" : "Click to start recording")));
         deviceBox.setDisable(s != State.IDLE);
         // The three switches may be changed at any time except that a running take keeps what it started with.
         echoSwitch.setDisable(s != State.IDLE);
         muteSwitch.setDisable(s != State.IDLE);
         enhanceSwitch.setDisable(s == State.PROCESSING);
-        status.setText(statusText);
+        status.setText(I18n.t(statusText));
         if (!rec) { level = 0; peakHold = 0; drawMeter(); }
     }
 
     void setStatus(String text) {
-        status.setText(text);
+        status.setText(I18n.t(text));
     }
 
     void setTimer(double seconds) {

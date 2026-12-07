@@ -263,11 +263,11 @@
 "Look for microphones again" = "Tìm lại micrô";
 "Volume" = "Âm lượng";
 "Echo reduction" = "Giảm tiếng vang";
-"Removes the project's sound from the recording when it is played through speakers (best effort; headphones are better)." = "Loại bỏ âm thanh của dự án khỏi bản ghi khi phát qua loa (hiệu quả tương đối; dùng tai nghe thì tốt hơn).";
+"Removes the project's sound picked up from the speakers and the steady background noise, keeping your voice as it is (best effort; headphones are better)." = "Loại bỏ âm thanh dự án lọt vào từ loa và tiếng ồn nền đều đều, giữ nguyên giọng của bạn (hiệu quả tương đối; dùng tai nghe thì tốt hơn).";
 "Mute project" = "Tắt tiếng dự án";
 "Sounds in all clips will be turned off while recording." = "Âm thanh trong mọi clip sẽ bị tắt khi đang ghi.";
 "Enhance voice" = "Cải thiện giọng nói";
-"Automatically removes background noise, rumble, pops and mouth clicks, and evens out the level." = "Tự động loại bỏ tiếng ồn nền, tiếng ù, tiếng nổ môi và tiếng tách miệng, đồng thời cân bằng âm lượng.";
+"Does what Echo reduction does, more strongly, and also removes rumble, pops and mouth clicks and evens out the level." = "Làm điều Giảm tiếng vang làm nhưng mạnh hơn, đồng thời loại bỏ tiếng ù, tiếng nổ môi, tiếng tách miệng và cân bằng âm lượng.";
 "Get more resources" = "Mua thêm dung lượng";
 "FFmpeg" = "FFmpeg";
 "Renders with FFmpeg" = "Dựng bằng FFmpeg";
@@ -848,3 +848,10 @@
 "Drag to change the opacity. Double-click to add a point." = "Kéo để đổi độ mờ. Bấm đúp để thêm điểm.";
 "Drag to move. Double-click to delete." = "Kéo để di chuyển. Bấm đúp để xóa.";
 "Delete point" = "Xóa điểm";
+"no project sound was heard" = "không nghe thấy âm thanh dự án";
+"Recording" = "Đang ghi";
+"Waiting to record" = "Đang chờ ghi";
+"Reducing echo..." = "Đang giảm tiếng vang...";
+"Enhancing voice..." = "Đang tăng cường giọng nói...";
+"No sound is coming in - check the microphone and its permission" = "Không có âm thanh đi vào - hãy kiểm tra micro và quyền truy cập";
+"Click to end recording" = "Nhấp để kết thúc ghi";
