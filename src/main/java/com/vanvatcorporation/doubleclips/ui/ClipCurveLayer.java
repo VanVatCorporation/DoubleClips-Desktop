@@ -61,7 +61,10 @@ final class ClipCurveLayer extends Pane {
     private double w, h;
     private boolean active;
     private final List<Strand> strands = new ArrayList<>();
-    private final Label chip = new Label();
+    /** The value shown above the point / line being dragged; made the first time a drag needs it (a Label per clip is costly). */
+    private Label chip;
+    /** What the layer was last built from (see {@link #signature}): a rebuild that would draw the same thing is skipped. */
+    private String builtFrom;
 
     /** One curve as it is drawn. */
     private final class Strand {
@@ -94,22 +97,50 @@ final class ClipCurveLayer extends Pane {
         this.host = host;
         this.waveBandHeight = waveBandHeight;
         setPickOnBounds(false);
-        chip.getStyleClass().add("curve-chip");
-        chip.setMouseTransparent(true);
-        chip.setVisible(false);
+    }
+
+    private Label chip() {
+        if (chip == null) {
+            chip = new Label();
+            chip.getStyleClass().add("curve-chip");
+            chip.setMouseTransparent(true);
+            if (chip != null) chip.setVisible(false);
+        }
+        if (chip.getParent() != this) getChildren().add(chip);
+        return chip;
+    }
+
+    /** Everything the drawing depends on. */
+    private String signature() {
+        StringBuilder sb = new StringBuilder(64).append(w).append('x').append(h).append('|').append(active)
+                .append('|').append(host.pixelsPerSecond()).append('|').append(clip.duration).append('|').append(clip.type).append(clip.isClipHasAudio);
+        for (Channel ch : ClipCurve.channelsOf(clip)) {
+            sb.append('|').append(ch).append(ClipCurve.plain(clip, ch));
+            for (Keyframe k : ClipCurve.points(clip, ch)) {
+                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append('=')
+                        .append(ClipCurve.pointValue(clip, ch, k)).append(k.easing);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Draws the curves again if anything they show changed since the last time (cheap when nothing did). */
+    void refresh() {
+        if (signature().equals(builtFrom)) return;
+        rebuild();
     }
 
     void setSize(double width, double height) {
         if (Math.abs(width - w) < 0.5 && Math.abs(height - h) < 0.5) return;
         w = width;
         h = height;
-        rebuild();
+        refresh();
     }
 
     void setActive(boolean on) {
         if (on == active) return;
         active = on;
-        rebuild();
+        refresh();
     }
 
     // ── Layout ───────────────────────────────────────────────────────────────────
@@ -134,7 +165,8 @@ final class ClipCurveLayer extends Pane {
     }
 
     void rebuild() {
-        getChildren().clear();
+        builtFrom = signature();
+        if (!getChildren().isEmpty()) getChildren().clear();
         strands.clear();
         if (w <= 1 || h <= 1) return;
         float pps = host.pixelsPerSecond();
@@ -194,7 +226,6 @@ final class ClipCurveLayer extends Pane {
             strands.add(s);
             refreshGeometry();
         }
-        getChildren().add(chip);
     }
 
     /** Re-places the lines and points from the clip's data without recreating them (a drag in progress keeps its nodes). */
@@ -232,6 +263,7 @@ final class ClipCurveLayer extends Pane {
     // ── Gestures ─────────────────────────────────────────────────────────────────
 
     private void showChip(Strand s, double x, double y, String text) {
+        Label chip = chip();
         chip.setText(text);
         chip.setVisible(true);
         chip.applyCss();
@@ -301,7 +333,7 @@ final class ClipCurveLayer extends Pane {
         });
         s.hit.setOnMouseReleased(e -> {
             if (e.getButton() != MouseButton.PRIMARY || before[0] == null) return;
-            chip.setVisible(false);
+            if (chip != null) chip.setVisible(false);
             if (moved[0]) host.commit("Change " + s.ch.label, before[0], ClipCurve.Snap.of(clip));
             before[0] = null;
             e.consume();
@@ -354,7 +386,7 @@ final class ClipCurveLayer extends Pane {
         });
         dot.setOnMouseReleased(e -> {
             if (e.getButton() != MouseButton.PRIMARY || before[0] == null) return;
-            chip.setVisible(false);
+            if (chip != null) chip.setVisible(false);
             if (moved[0]) {
                 // The keys land on whole frames.
                 clip.keyframes.reassignKeyframes(host.frameRate());

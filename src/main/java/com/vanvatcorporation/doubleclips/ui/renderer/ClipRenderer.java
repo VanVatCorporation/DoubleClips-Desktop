@@ -104,29 +104,14 @@ public class ClipRenderer {
         this.data = data;
         this.settings = settings;
         this.renderPane = renderPane;
+        this.madeFor = signatureOf(clip, gpuPreview, settings);
 
-        this.decoderService = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "Decoder-" + clip.getClipName());
-            t.setDaemon(true);
-            return t;
-        });
-
-        this.audioService = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "AudioService-" + clip.getClipName());
-            t.setDaemon(true);
-            return t;
-        });
-
+        // The decoder / audio threads, the frame buffer and the picture are made when the clip is first on screen (see renderFrame),
+        // not here: a project of a thousand clips made a thousand full-size frame buffers up front (and ran out of memory).
         try {
-            int w = Math.max(1, clip.width > 0 ? clip.width : settings.videoWidth);
-            int h = Math.max(1, clip.height > 0 ? clip.height : settings.videoHeight);
-
             switch (clip.type) {
                 case VIDEO:
-                    if (!gpuPreview) {
-                        writableImage = new WritableImage(w, h);
-                        viewNode = new ImageView(writableImage);
-                    }
+                    if (!gpuPreview) viewNode = new ImageView();
                     if (ownAudio && clip.isClipHasAudio() && !clip.isMute()) {
                         openAudioLine(clip.getAbsolutePreviewPath(data, ".wav"));
                     }
@@ -134,13 +119,7 @@ public class ClipRenderer {
 
                 case IMAGE:
                     if (gpuPreview) break;
-                    File imgFile = new File(clip.getAbsolutePath(data));
-                    if (imgFile.exists()) {
-                        staticImage = new Image(imgFile.toURI().toString(), w, h, true, true);
-                        viewNode = new ImageView(staticImage);
-                    } else {
-                        viewNode = new ImageView();
-                    }
+                    viewNode = new ImageView();   // the picture is loaded when the clip is on screen
                     break;
 
                 case AUDIO:
@@ -164,11 +143,7 @@ public class ClipRenderer {
             if (viewNode != null) {
                 viewNode.setMouseTransparent(true);
                 viewNode.setVisible(false);
-                Platform.runLater(() -> {
-                    if (!renderPane.getChildren().contains(viewNode)) {
-                        renderPane.getChildren().add(viewNode);
-                    }
-                });
+                // TimelineRenderer puts the node in the render pane, in track order (it keeps the renderers of unchanged clips).
             }
 
             applyTransformation();
@@ -176,6 +151,71 @@ public class ClipRenderer {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /** The clip's own picture node in the render pane (null: the GPU preview draws it, or audio / effect). */
+    public Node getViewNode() { return viewNode; }
+
+    /** What this renderer was made for: a clip whose answer is the same can keep it across a timeline rebuild. */
+    private String madeFor;
+
+    /** {@link #signatureOf} at the time this renderer was made. */
+    public String signature() { return madeFor; }
+
+    public static String signatureOf(Clip clip, boolean gpuPreview, VideoSettings settings) {
+        return clip.type + "|" + gpuPreview + "|" + clip.width + "x" + clip.height + "|" + clip.getClipName()
+                + "|" + settings.videoWidth + "x" + settings.videoHeight;
+    }
+
+
+    private ExecutorService decoder() {
+        if (decoderService == null) {
+            decoderService = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "Decoder-" + clip.getClipName());
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return decoderService;
+    }
+
+    private ExecutorService audioWorker() {
+        if (audioService == null) {
+            audioService = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "AudioService-" + clip.getClipName());
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return audioService;
+    }
+
+    private int pictureWidth() { return Math.max(1, clip.width > 0 ? clip.width : settings.videoWidth); }
+    private int pictureHeight() { return Math.max(1, clip.height > 0 ? clip.height : settings.videoHeight); }
+
+    /** The clip came on screen: its frame buffer (video) or picture (image) is made now. FX thread. */
+    private void attachPicture() {
+        if (!(viewNode instanceof ImageView iv)) return;
+        if (clip.type == ClipType.VIDEO && writableImage == null) {
+            writableImage = new WritableImage(pictureWidth(), pictureHeight());
+            lastRequestedTime = -1f;
+            iv.setImage(writableImage);
+        } else if (clip.type == ClipType.IMAGE && staticImage == null) {
+            File imgFile = new File(clip.getAbsolutePath(data));
+            if (imgFile.exists()) {
+                staticImage = new Image(imgFile.toURI().toString(), pictureWidth(), pictureHeight(), true, true);
+                iv.setImage(staticImage);
+            }
+        }
+    }
+
+    /** The clip left the screen: its frame buffer / picture is let go (the memory of a full-size frame per clip). FX thread. */
+    private void detachPicture() {
+        if (!(viewNode instanceof ImageView iv)) return;
+        if (writableImage == null && staticImage == null) return;
+        iv.setImage(null);
+        writableImage = null;
+        staticImage = null;
     }
 
     public boolean isVisible(float playheadTime) {
@@ -186,6 +226,7 @@ public class ClipRenderer {
         boolean visible = isVisible(playheadTime);
         
         if (viewNode != null) {
+            if (visible) attachPicture();
             if (viewNode.isVisible() != visible) {
                 viewNode.setVisible(visible);
             }
@@ -194,6 +235,7 @@ public class ClipRenderer {
         if (!visible) {
             stopAudio();
             isPlaying = false;
+            detachPicture();
             return;
         }
 
@@ -237,10 +279,11 @@ public class ClipRenderer {
         if (Math.abs(clipTime - lastRequestedTime) < 0.001f) return;
         lastRequestedTime = clipTime;
 
+        final WritableImage target = writableImage;
         if (isDecoding.compareAndSet(false, true)) {
-            decoderService.submit(() -> {
+            decoder().submit(() -> {
                 try {
-                    decodeFrame(clipTime);
+                    decodeFrame(clipTime, target);
                 } finally {
                     isDecoding.set(false);
                     // If a newer time was requested while we were decoding, handle it
@@ -252,7 +295,7 @@ public class ClipRenderer {
         }
     }
 
-    private void decodeFrame(float clipTime) {
+    private void decodeFrame(float clipTime, WritableImage target) {
         // "Use proxy clips" off means off: the original is read, even when a proxy from an earlier time is still in PreviewClips.
         String previewPath = clip.getAbsolutePreviewPath(data);
         File previewFile = new File(previewPath);
@@ -261,8 +304,8 @@ public class ClipRenderer {
             if (!previewFile.exists()) return;
         }
 
-        int w = (int) writableImage.getWidth();
-        int h = (int) writableImage.getHeight();
+        int w = (int) target.getWidth();
+        int h = (int) target.getHeight();
 
         List<String> cmd = new ArrayList<>();
         cmd.add(FFmpegEditNative.getFfmpegPath());
@@ -293,7 +336,8 @@ public class ClipRenderer {
                 if (buf.length == expectedBytes) {
                     Platform.runLater(() -> {
                         // Optimized: Use the built-in ByteArbInstance to avoid the manual loop
-                        writableImage.getPixelWriter().setPixels(0, 0, w, h,
+                        if (target != writableImage) return;   // the clip left the screen meanwhile
+                        target.getPixelWriter().setPixels(0, 0, w, h,
                                 PixelFormat.getByteBgraInstance(), buf, 0, w * 4);
                         lastRenderedTime = clipTime;
                     });
@@ -329,7 +373,7 @@ public class ClipRenderer {
         if (audioLine == null || wavFile == null) return;
 
         if (isAudioBursting.compareAndSet(false, true)) {
-            audioService.submit(() -> {
+            audioWorker().submit(() -> {
                 try {
                     long offset = wavDataStart + (long) (clipTime * wavBytesPerSecond);
                     int frameSize = audioLine.getFormat().getFrameSize();
@@ -583,8 +627,8 @@ public class ClipRenderer {
 
     public void release() {
         stopAudio();
-        decoderService.shutdownNow();
-        audioService.shutdownNow();
+        if (decoderService != null) decoderService.shutdownNow();
+        if (audioService != null) audioService.shutdownNow();
         if (viewNode != null) {
             Platform.runLater(() -> renderPane.getChildren().remove(viewNode));
         }

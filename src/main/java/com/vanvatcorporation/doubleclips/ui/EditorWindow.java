@@ -509,8 +509,23 @@ public class EditorWindow extends Stage implements PropertyContext {
     @Override public VideoSettings getVideoSettings() { return videoSettings; }
     @Override public ProjectData getProject() { return project; }
 
+    /** A save was asked for and is waiting for the end of the current event (see {@link #saveProject}). */
+    private boolean savePending;
+
+    /**
+     * Saves the project. One edit used to save it several times over (the action, its refresh, the panel...), each time writing the
+     * whole timeline: now every save asked for during one event is done ONCE, right after it, on the UI thread as before.
+     */
     @Override
     public void saveProject() {
+        if (savePending) return;
+        savePending = true;
+        Platform.runLater(this::saveProjectNow);
+    }
+
+    /** Saves at once (closing the editor). */
+    public void saveProjectNow() {
+        savePending = false;
         ProjectRepository.getInstance().saveTimeline(project, timeline, videoSettings);
     }
 
@@ -947,7 +962,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         if (voiceover != null) voiceover.shutdown();   // before the dock goes: a running take is dropped, not turned into a clip
         if (dock != null) dock.shutdown();
         stopPlayback();
-        saveProject();
+        saveProjectNow();
         if (sourcePreview != null) sourcePreview.shutdown();
         if (timelineRenderer != null) timelineRenderer.shutdown();
         DoubleClipsDesktop.getInstance().closeEditor(this);
@@ -2873,12 +2888,14 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Update position when scrolling
         tracksScrollPane.hvalueProperty().addListener((obs, old, newVal) -> {
             updatePlayheadPosition();
+            syncVirtualizedClips();
             scheduleVisibleThumbnailRefresh();
         });
 
         // Update position when resizing viewport
         tracksScrollPane.viewportBoundsProperty().addListener((obs, old, newVal) -> {
             updatePlayheadPosition();
+            syncVirtualizedClips();
             scheduleVisibleThumbnailRefresh();
         });
 
@@ -3219,6 +3236,9 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
     }
 
+    /** What the ruler's ticks were last made for (see buildRuler). */
+    private String rulerBuiltFor;
+
     private void buildRuler(double width) {
         Pane ruler;
         if (rulerScrollPane.getContent() instanceof Pane) {
@@ -3232,6 +3252,10 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         ruler.setPrefWidth(width);
         ruler.setPrefHeight(30);
+        // Every timeline refresh (every click) came here and remade every tick of a long project: only when the ticks would differ.
+        String rulerKey = width + "|" + pixelsPerSecond + "|" + rulerFps() + "|" + timeline.duration;
+        if (rulerKey.equals(rulerBuiltFor) && !ruler.getChildren().isEmpty()) return;
+        rulerBuiltFor = rulerKey;
         ruler.getChildren().clear(); // Clearing ruler ticks is okay, they are light
 
         int fps = rulerFps();
@@ -3521,112 +3545,25 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
             activeNodes.add(band);
 
-            // 2. Manage Clips
+            // 2. Manage Clips. Only the clips on screen (and a viewport either side), plus the selected / dragged ones, have a node:
+            // a long project used to make thousands of nodes at once. Scrolling makes the others as they come near (syncVirtualizedClips).
             for (Clip clip : track.clips) {
-                ClipNode node;
-                if (clip.viewRef instanceof ClipNode && ((ClipNode) clip.viewRef).getParent() == tracksPane) { // O(1); contains() scanned every child
-                    node = (ClipNode) clip.viewRef;
-                } else {
-                    node = new ClipNode(clip, this);
-                    setupClipInteraction(node);
-                    node.setOnKeyframeClicked(kf -> {
-                        selectClipForKeyframe(clip);   // picking a keyframe picks its clip too
-                        updateCurrentTime(kf.getGlobalTime(clip));
-                        refreshTimelineUI();
-                    });
-                    node.setOnKeyframeMoved((kf, oldT, newT) -> {
-                        if (oldT == newT) return;
-                        executePropertyChange("Move Keyframe", () -> {
-                            kf.setLocalTime(newT);
-                            clip.keyframes.sortKeyframe();
-                            refreshTimelineUI();
-                            updatePropertiesPane();
-                            saveProject();
-                        }, () -> {
-                            kf.setLocalTime(oldT);
-                            clip.keyframes.sortKeyframe();
-                            refreshTimelineUI();
-                            updatePropertiesPane();
-                            saveProject();
-                        });
-                    });
-                    node.setOnMaskKeyframeClicked(time -> {
-                        selectClipForKeyframe(clip);
-                        updateCurrentTime(time);
-                        refreshTimelineUI();
-                    });
-                    node.setOnMaskKeysEdited((c, before, after) -> {
-                        // One undo step for moving / deleting a mask keyframe on the timeline.
-                        final java.util.List<com.vanvatcorporation.doubleclips.data.editing.ClipMask> redoState =
-                                com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(after);
-                        final java.util.List<com.vanvatcorporation.doubleclips.data.editing.ClipMask> undoState =
-                                com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(before);
-                        executePropertyChange("Edit Mask Keyframes", () -> {
-                            c.masks = com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(redoState);
-                            refreshTimelineUI();
-                            updatePropertiesPane();
-                            timelineRenderer.syncWorker(currentTime);
-                            if (previewGizmo != null) previewGizmo.refresh();
-                            saveProject();
-                        }, () -> {
-                            c.masks = com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(undoState);
-                            refreshTimelineUI();
-                            updatePropertiesPane();
-                            timelineRenderer.syncWorker(currentTime);
-                            if (previewGizmo != null) previewGizmo.refresh();
-                            saveProject();
-                        });
-                    });
-                    node.setOnKeyframesModified(() -> {
-                        saveProject();
-                        refreshTimelineUI();
-                        updatePropertiesPane();
-                    });
-                    node.setTrimSnapper(this::snapTrimEdge);
-                    node.setOnTrimFinished((c, os, ns, od, nd, ost, nst, oet, net) -> {
-                        if (os == ns && od == nd && ost == nst && oet == net) return;
-                        historyManager.execute(new TrimClipCommand(timeline, c,
-                                os, ns, od, nd, ost, nst, oet, net,
-                                videoSettings.frameRate,
-                                () -> {
-                                    updateCurrentClipEnd();
-                                    refreshTimelineUI();
-                                    updatePropertiesPane();
-                                    saveProject();
-                                }));
-                    });
-                    tracksPane.getChildren().add(node);
-                    clip.viewRef = node;
+                liveClips.add(clip);
+                boolean realize = shouldRealizeClip(clip);
+                ClipNode node = null;
+                if (realize) {
+                    node = clip.viewRef instanceof ClipNode cn && cn.getParent() == tracksPane ? cn : createClipNode(clip); // O(1); contains() scanned every child
+                    layoutClipNode(node, clip, y, groupCounts);
+                    activeNodes.add(node);
+                } else if (clip.viewRef instanceof ClipNode) {
+                    clip.viewRef = null;   // its node leaves the pane below (not in activeNodes) and is let go
                 }
 
-                // Update existing or new node properties
-                double clipX = clip.startTime * pixelsPerSecond;
-                double clipW = clip.duration * pixelsPerSecond;
-                double clipH = TRACK_HEIGHT - 6;
+                // 3. Manage Transitions (the transition's on / off state is kept for every clip; the cube only for those on screen)
+                renderTransitionCubeIfNeededStable(track, clip, activeNodes, realize);
 
-                node.setLayoutX(clipX);
-                node.setLayoutY(y + 3);
-                node.setPrefWidth(clipW);
-                node.setMinWidth(clipW);
-                node.setMaxWidth(clipW);
-                node.setPrefHeight(clipH);
-                node.setMinHeight(clipH);
-                node.setMaxHeight(clipH);
-
-                node.setSelected(selectedClips.contains(clip), clip == selectedClip);
-                node.setGrouped(ClipGrouping.isGrouped(clip, groupCounts, gc -> gc.groupId), clip.groupId);
-                node.setOpacity(pendingCut.contains(clip) ? CUT_OPACITY : 1.0);
-                liveClips.add(clip);
-                node.updateKeyframes(pixelsPerSecond);
-                node.setupTrimInteractions(pixelsPerSecond);
-                
-                activeNodes.add(node);
-
-                // 3. Manage Transitions
-                renderTransitionCubeIfNeededStable(track, clip, activeNodes);
-                
                 // Regenerates only if this clip is near the viewport and what it shows changed
-                ensureThumbnails(node);
+                if (node != null) ensureThumbnails(node);
             }
         }
 
@@ -3664,6 +3601,148 @@ public class EditorWindow extends Stage implements PropertyContext {
         updateCurrentTime(currentTime);
     }
 
+    // ── Timeline virtualisation ──────────────────────────────────────────────
+
+    /** Does this clip get a node now: near the viewport (one viewport either side), or selected / being dragged. */
+    private boolean shouldRealizeClip(Clip clip) {
+        if (clip == selectedClip || selectedClips.contains(clip)) return true;
+        if (activeDrag.clip == clip || activeDrag.members.contains(clip)) return true;
+        double viewport = tracksScrollPane == null ? 0 : tracksScrollPane.getViewportBounds().getWidth();
+        if (viewport <= 0) viewport = Math.max(1200, getWidth());   // before the first layout: assume a wide window
+        // During the very first layout passes a scroll pane can report its whole content as the viewport: never more than a screen.
+        viewport = Math.min(viewport, 4000);
+        double margin = Math.min(1500, Math.max(600, viewport));
+        return TimelineZoomMath.nearViewport(clip.startTime * pixelsPerSecond, clip.duration * pixelsPerSecond,
+                currentScrollPx(), viewport, margin);
+    }
+
+    /**
+     * Scrolled / resized: makes the nodes of clips that came near the viewport and lets go of those that went far, without the rest
+     * of a full refresh. Cheap when nothing changes (one pass over the clips, no node touched).
+     */
+    private void syncVirtualizedClips() {
+        if (timeline == null || timeline.tracks == null || tracksPane == null) return;
+        java.util.Map<String, Integer> groupCounts = null;
+        for (Track track : timeline.tracks) {
+            double y = track.timelineIndex * (TRACK_HEIGHT + TRACK_SPACING);
+            for (Clip clip : track.clips) {
+                boolean realize = shouldRealizeClip(clip);
+                boolean has = clip.viewRef instanceof ClipNode cn && cn.getParent() == tracksPane;
+                if (realize && !has) {
+                    if (groupCounts == null) groupCounts = ClipGrouping.counts(timeline.getAllClips(), gc -> gc.groupId);
+                    ClipNode node = createClipNode(clip);
+                    layoutClipNode(node, clip, y, groupCounts);
+                    node.setAudioMuted(track.muted);
+                    renderTransitionCubeIfNeededStable(track, clip, new java.util.HashSet<>(), true);
+                    ensureThumbnails(node);
+                } else if (!realize && has) {
+                    tracksPane.getChildren().remove((ClipNode) clip.viewRef);
+                    clip.viewRef = null;
+                    Rectangle cube = transitionCubes.remove(clip);
+                    if (cube != null) tracksPane.getChildren().remove(cube);
+                }
+            }
+        }
+    }
+
+    /** A new timeline node for the clip, with all its gestures, added to the tracks pane. */
+    private ClipNode createClipNode(Clip clip) {
+        ClipNode node = new ClipNode(clip, this);
+        setupClipInteraction(node);
+        node.setOnKeyframeClicked(kf -> {
+            selectClipForKeyframe(clip);   // picking a keyframe picks its clip too
+            updateCurrentTime(kf.getGlobalTime(clip));
+            refreshTimelineUI();
+        });
+        node.setOnKeyframeMoved((kf, oldT, newT) -> {
+            if (oldT == newT) return;
+            executePropertyChange("Move Keyframe", () -> {
+                kf.setLocalTime(newT);
+                clip.keyframes.sortKeyframe();
+                refreshTimelineUI();
+                updatePropertiesPane();
+                saveProject();
+            }, () -> {
+                kf.setLocalTime(oldT);
+                clip.keyframes.sortKeyframe();
+                refreshTimelineUI();
+                updatePropertiesPane();
+                saveProject();
+            });
+        });
+        node.setOnMaskKeyframeClicked(time -> {
+            selectClipForKeyframe(clip);
+            updateCurrentTime(time);
+            refreshTimelineUI();
+        });
+        node.setOnMaskKeysEdited((c, before, after) -> {
+            // One undo step for moving / deleting a mask keyframe on the timeline.
+            final java.util.List<com.vanvatcorporation.doubleclips.data.editing.ClipMask> redoState =
+                    com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(after);
+            final java.util.List<com.vanvatcorporation.doubleclips.data.editing.ClipMask> undoState =
+                    com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(before);
+            executePropertyChange("Edit Mask Keyframes", () -> {
+                c.masks = com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(redoState);
+                refreshTimelineUI();
+                updatePropertiesPane();
+                timelineRenderer.syncWorker(currentTime);
+                if (previewGizmo != null) previewGizmo.refresh();
+                saveProject();
+            }, () -> {
+                c.masks = com.vanvatcorporation.doubleclips.data.editing.ClipMask.copyAll(undoState);
+                refreshTimelineUI();
+                updatePropertiesPane();
+                timelineRenderer.syncWorker(currentTime);
+                if (previewGizmo != null) previewGizmo.refresh();
+                saveProject();
+            });
+        });
+        node.setOnKeyframesModified(() -> {
+            saveProject();
+            refreshTimelineUI();
+            updatePropertiesPane();
+        });
+        node.setTrimSnapper(this::snapTrimEdge);
+        node.setOnTrimFinished((c, os, ns, od, nd, ost, nst, oet, net) -> {
+            if (os == ns && od == nd && ost == nst && oet == net) return;
+            historyManager.execute(new TrimClipCommand(timeline, c,
+                    os, ns, od, nd, ost, nst, oet, net,
+                    videoSettings.frameRate,
+                    () -> {
+                        updateCurrentClipEnd();
+                        refreshTimelineUI();
+                        updatePropertiesPane();
+                        saveProject();
+                    }));
+        });
+        tracksPane.getChildren().add(node);
+        clip.viewRef = node;
+        return node;
+    }
+
+    /** Puts the clip's node where the clip is and shows its state (selection, group, cut, keyframes). */
+    private void layoutClipNode(ClipNode node, Clip clip, double y, java.util.Map<String, Integer> groupCounts) {
+        // Update existing or new node properties
+        double clipX = clip.startTime * pixelsPerSecond;
+        double clipW = clip.duration * pixelsPerSecond;
+        double clipH = TRACK_HEIGHT - 6;
+
+        node.setLayoutX(clipX);
+        node.setLayoutY(y + 3);
+        node.setPrefWidth(clipW);
+        node.setMinWidth(clipW);
+        node.setMaxWidth(clipW);
+        node.setPrefHeight(clipH);
+        node.setMinHeight(clipH);
+        node.setMaxHeight(clipH);
+
+        node.setSelected(selectedClips.contains(clip), clip == selectedClip);
+        node.setGrouped(ClipGrouping.isGrouped(clip, groupCounts, gc -> gc.groupId), clip.groupId);
+        node.setOpacity(pendingCut.contains(clip) ? CUT_OPACITY : 1.0);
+        node.updateKeyframes(pixelsPerSecond);
+        node.setupTrimInteractions(pixelsPerSecond);
+    }
+
     // =========================================================================
     // Transition cube rendering
     // =========================================================================
@@ -3672,7 +3751,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     private static final double SNAP_TOLERANCE = 0.05f; // seconds — clips this close are "touching"
 
     /** Optimized transition cube rendering that reuses nodes. */
-    private void renderTransitionCubeIfNeededStable(Track track, Clip clip, java.util.Set<javafx.scene.Node> activeNodes) {
+    private void renderTransitionCubeIfNeededStable(Track track, Clip clip, java.util.Set<javafx.scene.Node> activeNodes, boolean withCube) {
         Clip next = findTransitionNext(track, clip);
         if (next == null) {
             // Nothing touches its end any more: the transition is kept (it comes back if the clips meet again) but switched
@@ -3685,6 +3764,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             clip.endTransition = new TransitionClip(clip, next, 0.5f);
         }
         clip.endTransitionEnabled = true;
+        if (!withCube) return;   // far from the viewport: no cube node (made when it comes near)
 
         double trackY = track.timelineIndex * (TRACK_HEIGHT + TRACK_SPACING);
         double cubeX = (clip.startTime + clip.duration) * pixelsPerSecond - TRANSITION_CUBE_SIZE / 2.0;
@@ -4592,6 +4672,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     private void reloadLeftPanelContent(String tabName) {
+        if (mediaGrid == null) return;   // the first tab is selected while the panel is still being built; it loads once the grid exists
         if (effectAnimator != null) { // the Effects tab's looping previews belong to that tab only
             effectAnimator.stop();
             effectAnimator = null;
