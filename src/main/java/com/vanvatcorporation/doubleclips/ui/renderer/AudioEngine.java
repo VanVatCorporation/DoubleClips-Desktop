@@ -60,6 +60,10 @@ public final class AudioEngine {
     private double burstTime;
 
     private volatile double playhead;
+    /** The preview speed the sound plays at (1 = as recorded). Other speeds keep their pitch (PreviewTimeStretch). */
+    private volatile double speed = 1.0;
+    /** Speeds the stretcher plays; outside them the sound is only heard in scrub bursts, as before. */
+    public static final double MIN_STRETCH_SPEED = 0.25, MAX_STRETCH_SPEED = 4.0;
     private volatile SourceDataLine line;
     private volatile boolean unavailable;
     private volatile List<Src> sources = Collections.emptyList();
@@ -120,8 +124,8 @@ public final class AudioEngine {
      * Called every time the preview time is set.
      *
      * @param time          the playhead
-     * @param playingNormal true only for forward playback at 1x; reverse, other speeds and paused
-     *                      seeks pass false and only get scrub bursts
+     * @param playingNormal true for forward playback (at the speed of {@link #setSpeed}, pitch kept); reverse playback,
+     *                      speeds the stretcher doesn't play and paused seeks pass false and only get scrub bursts
      */
     public void update(float time, boolean playingNormal) {
         playhead = time;
@@ -159,6 +163,32 @@ public final class AudioEngine {
                 lock.notifyAll();
             }
         }
+    }
+
+    /**
+     * The preview speed. A change while playing restarts the sound at the playhead (the next update() call), at the new speed.
+     * FX thread.
+     */
+    public void setSpeed(double newSpeed) {
+        double clamped = Math.max(0.01, newSpeed);
+        if (Math.abs(clamped - speed) < 1e-6) return;
+        speed = clamped;
+        if (uiPlaying) {
+            synchronized (lock) {
+                restart = true;
+                restartTime = playhead;
+                lock.notifyAll();
+            }
+        }
+    }
+
+    public double speed() {
+        return speed;
+    }
+
+    /** Does this preview speed play continuous sound (as opposed to scrub bursts)? */
+    public static boolean playsContinuously(double previewSpeed) {
+        return previewSpeed >= MIN_STRETCH_SPEED && previewSpeed <= MAX_STRETCH_SPEED;
     }
 
     /** The editor is closing. */
@@ -255,6 +285,9 @@ public final class AudioEngine {
         boolean running = false;
         double written = 0, baseTime = 0;
         long basePos = 0;
+        // Another preview speed: the mix is read through the stretcher, which keeps the pitch.
+        PreviewTimeStretch stretch = new PreviewTimeStretch(this::mix, RATE, CHUNK_FRAMES);
+        double runSpeed = 1.0;
 
         try {
             while (true) {
@@ -289,9 +322,11 @@ public final class AudioEngine {
                     baseTime = written;
                     basePos = out.getLongFramePosition();
                     running = true;
+                    runSpeed = speed;
+                    stretch.reset(written);
                 }
 
-                double audible = baseTime + (out.getLongFramePosition() - basePos) / (double) RATE;
+                double audible = baseTime + (out.getLongFramePosition() - basePos) / (double) RATE * runSpeed;
                 if (Math.abs(audible - playhead) > RESYNC_SECONDS && out.getLongFramePosition() - basePos > RATE / 4) {
                     // Drifted (underrun, stall, seek while playing): re-anchor at the playhead.
                     synchronized (lock) {
@@ -301,10 +336,15 @@ public final class AudioEngine {
                     continue;
                 }
 
-                mix(written, CHUNK_FRAMES, acc);
+                if (Math.abs(runSpeed - 1.0) < 1e-6) {
+                    mix(written, CHUNK_FRAMES, acc);
+                    written += CHUNK_FRAMES / (double) RATE;
+                } else {
+                    stretch.next(runSpeed, acc);
+                    written = stretch.position();
+                }
                 toBytes(acc, CHUNK_FRAMES, bytes);
                 out.write(bytes, 0, CHUNK_FRAMES * 4);
-                written += CHUNK_FRAMES / (double) RATE;
                 if (!wantPlaying) out.flush(); // stopped while this write was in flight
             }
         } catch (InterruptedException ignored) {
