@@ -19,6 +19,8 @@ public class AppSettings {
     // Editor preview. proxy: play the low-res proxy clips instead of the originals (off = originals, like iOS).
     // gpuPreview: composite the preview with the OpenGL worker (the same engine as the OpenGL export).
     private final BooleanProperty previewUseProxy = new SimpleBooleanProperty();
+    /** Moves and scales on the preview canvas snap to its edges / centre and to other clips (Android / iOS "Snap to guides"). */
+    private final BooleanProperty snapToGuides = new SimpleBooleanProperty(true);
     private final BooleanProperty gpuPreview = new SimpleBooleanProperty();
     // Hardware (e.g. VideoToolbox) decoding for the GPU preview. Off by default: it can corrupt frames after a seek.
     private final BooleanProperty previewHardwareDecode = new SimpleBooleanProperty();
@@ -49,6 +51,7 @@ public class AppSettings {
         adsPopup.set(prefs.getBoolean("ads_popup", true));
         earlyAccessNotifications.set(prefs.getBoolean("early_access_notifications", true));
         previewUseProxy.set(prefs.getBoolean("preview_use_proxy", false));
+        snapToGuides.set(prefs.getBoolean("preview_snap_guides", true));
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
@@ -69,6 +72,7 @@ public class AppSettings {
         adsPopup.addListener((obs, oldVal, newVal) -> prefs.putBoolean("ads_popup", newVal));
         earlyAccessNotifications.addListener((obs, oldVal, newVal) -> prefs.putBoolean("early_access_notifications", newVal));
         previewUseProxy.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_use_proxy", newVal));
+        snapToGuides.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_snap_guides", newVal));
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
@@ -120,6 +124,8 @@ public class AppSettings {
     public BooleanProperty earlyAccessNotificationsProperty() { return earlyAccessNotifications; }
     
     public boolean isPreviewUseProxy() { return previewUseProxy.get(); }
+    public boolean isSnapToGuides() { return snapToGuides.get(); }
+    public void setSnapToGuides(boolean value) { snapToGuides.set(value); }
     public void setPreviewUseProxy(boolean value) { previewUseProxy.set(value); }
     public BooleanProperty previewUseProxyProperty() { return previewUseProxy; }
 
