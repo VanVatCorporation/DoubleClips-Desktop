@@ -208,8 +208,9 @@ public class ProjectRepository {
         // Update Project Data matching Android tracking logic
         data.setProjectTimestamp(new Date().getTime());
         data.setProjectDuration((long) (timeline.duration * 1000));
-        data.setProjectSize(IOHelper.getFileSize(data.getProjectPath()));
-        saveProjectProperties(data);
+        // The folder size (a walk over every file of the project), project.properties and the project list are bookkeeping for the
+        // Home screen: done in the background, once for a burst of saves, instead of on every edit on the UI thread.
+        scheduleBookkeeping(data);
 
         // Generate Preview Thumbnail
         Clip nearestClip = null;
@@ -225,12 +226,13 @@ public class ProjectRepository {
         if (nearestClip != null) {
             String previewPath = IOHelper.CombinePath(data.getProjectPath(), "preview.png");
             if (nearestClip.type == ClipType.VIDEO || nearestClip.type == ClipType.IMAGE || nearestClip.type == ClipType.SCENE_3D) {
-                FFmpegEdit.generateThumbnail(
-                        nearestClip.getAbsolutePath(data),
-                        previewPath,
-                        nearestClip.type == ClipType.VIDEO ? nearestClip.startClipTrim : 0,
-                        -1, -1
-                );
+                float at = nearestClip.type == ClipType.VIDEO ? nearestClip.startClipTrim : 0;
+                // An ffmpeg run per save was queued before; only when the picture would be a different one (or is missing).
+                String wanted = nearestClip.getAbsolutePath(data) + "@" + at;
+                if (!wanted.equals(previewMadeFrom.get(data.getProjectPath())) || !new File(previewPath).exists()) {
+                    previewMadeFrom.put(data.getProjectPath(), wanted);
+                    FFmpegEdit.generateThumbnail(nearestClip.getAbsolutePath(data), previewPath, at, -1, -1);
+                }
             }
         }
 
@@ -253,8 +255,30 @@ public class ProjectRepository {
                 e.printStackTrace();
             }
         }
-        // Refresh project list visually so last edited jumps top
-        refreshProjects();
+    }
+
+    /** What each project's preview.png was last made from (path@time), so a save does not remake the same picture. */
+    private final java.util.Map<String, String> previewMadeFrom = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ExecutorService bookkeeper = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "project-bookkeeping");
+        t.setDaemon(true);
+        return t;
+    });
+    private final java.util.Set<ProjectData> bookkeepingPending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Folder size, project.properties and the project list, in the background; one run covers every save made before it starts. */
+    private void scheduleBookkeeping(ProjectData data) {
+        if (!bookkeepingPending.add(data)) return;   // a run for this project is already waiting
+        bookkeeper.execute(() -> {
+            bookkeepingPending.remove(data);
+            try {
+                data.setProjectSize(IOHelper.getFileSize(data.getProjectPath()));
+                saveProjectProperties(data);
+                refreshProjects();
+            } catch (RuntimeException e) {
+                e.printStackTrace();
+            }
+        });
     }
 
     /**

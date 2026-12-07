@@ -550,6 +550,29 @@ public class ClipNode extends Pane {
         context.executePropertyChange(name, () -> { after.restore(clip); refresh.run(); }, () -> { before.restore(clip); refresh.run(); });
     }
 
+    /** What the knots were last built from (see {@link #knotSignature}). */
+    private String knotsBuiltFrom;
+
+    private String knotSignature(float pixelsPerSecond) {
+        StringBuilder sb = new StringBuilder(32).append(pixelsPerSecond).append('|').append(getHeight() > 0 ? getHeight() : getPrefHeight())
+                .append('|').append(clip.type).append(clip.isClipHasAudio);
+        if (clip.keyframes != null && clip.keyframes.keyframes != null) {
+            for (Keyframe k : clip.keyframes.keyframes) {
+                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append(k.channels);
+            }
+        }
+        if (clip.hasMasks()) {
+            for (int mi = 0; mi < clip.masks.size(); mi++) {
+                com.vanvatcorporation.doubleclips.data.editing.ClipMask m = clip.masks.get(mi);
+                sb.append("|m").append(mi);
+                if (m.keys != null) for (com.vanvatcorporation.doubleclips.data.editing.ClipMask.MaskKeyframe k : m.keys) {
+                    sb.append(';').append(System.identityHashCode(k)).append('@').append(k.time).append(k.values.keySet());
+                }
+            }
+        }
+        return sb.toString();
+    }
+
     // ── Keyframe diamonds ──────────────────────────────────────────────────────
 
     /**
@@ -559,9 +582,16 @@ public class ClipNode extends Pane {
     public void updateKeyframes(float pixelsPerSecond) {
         keyframePps = pixelsPerSecond;
         curves.setSize(getWidth() > 0 ? getWidth() : getPrefWidth(), getHeight() > 0 ? getHeight() : getPrefHeight());
-        curves.rebuild();
+        curves.refresh();
+        // The timeline refreshes on every click: the knots are only remade when what they show changed (else just recoloured).
+        String knots = knotSignature(pixelsPerSecond);
+        if (knots.equals(knotsBuiltFrom)) {
+            refreshKeyframeHighlight();
+            return;
+        }
         // Remove existing knots first
         clearKeyframeKnots();
+        knotsBuiltFrom = knots;
         buildMaskKnots(pixelsPerSecond);
 
         if (clip.keyframes == null || clip.keyframes.keyframes == null) return;
@@ -812,6 +842,7 @@ public class ClipNode extends Pane {
 
     /** Remove all keyframe diamond knots (Rectangle nodes tagged with a Keyframe). */
     public void clearKeyframeKnots() {
+        knotsBuiltFrom = null;   // the next update rebuilds them
         List<javafx.scene.Node> toRemove = new ArrayList<>();
         for (javafx.scene.Node n : getChildren()) {
             if (n instanceof Rectangle r && (r.getUserData() instanceof Keyframe || r.getUserData() instanceof MaskKnot)) {

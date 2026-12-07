@@ -308,7 +308,11 @@ public class TimelineRenderer {
 
     public void buildTimeline(Timeline timeline) {
         this.timeline = timeline;
-        release();
+        // The renderers of clips that are still there, made for the same thing, are kept: a timeline edit (or any refresh of the
+        // timeline, which runs on every click) used to stop and remake one per clip, with its threads and picture.
+        java.util.Map<Clip, ClipRenderer> previous = new java.util.IdentityHashMap<>();
+        for (List<ClipRenderer> track : trackLayers) for (ClipRenderer cr : track) previous.put(cr.clip, cr);
+        trackLayers.clear();
         // Clips with noise reduction on play their denoised copy: make the missing ones, then rebuild the mix once they exist.
         if (timeline != null && timeline.tracks != null) {
             for (com.vanvatcorporation.doubleclips.data.editing.Track tr : timeline.tracks) {
@@ -322,17 +326,10 @@ public class TimelineRenderer {
         }
         audio.setTimeline(timeline, data);
 
-        // Clear everything except the black box (and the GPU picture, which sits right above it)
-        if (gpuView != null) {
-            renderPane.getChildren().retainAll(renderPane.getChildren().get(0), gpuView);
-        } else {
-            renderPane.getChildren().retainAll(renderPane.getChildren().get(0));
-        }
-        trackLayers.clear();
-
         boolean gpu = isGpuPreviewActive();
         if (gpu) client.markTimelineDirty();
 
+        List<javafx.scene.Node> pictures = new ArrayList<>();
         for (Track track : timeline.tracks) {
             List<ClipRenderer> renderers = new ArrayList<>();
             for (Clip clip : track.clips) {
@@ -342,8 +339,14 @@ public class TimelineRenderer {
                     case IMAGE:
                     case TEXT:
                     case EFFECT:
-                        ClipRenderer clipRenderer = new ClipRenderer(clip, data, settings, renderPane, gpu, false);
+                        ClipRenderer kept = previous.remove(clip);
+                        if (kept != null && !kept.signature().equals(ClipRenderer.signatureOf(clip, gpu, settings))) {
+                            kept.release();
+                            kept = null;
+                        }
+                        ClipRenderer clipRenderer = kept != null ? kept : new ClipRenderer(clip, data, settings, renderPane, gpu, false);
                         renderers.add(clipRenderer);
+                        if (clipRenderer.getViewNode() != null) pictures.add(clipRenderer.getViewNode());
                         break;
                     default:
                         break;
@@ -351,6 +354,14 @@ public class TimelineRenderer {
             }
             trackLayers.add(renderers);
         }
+        for (ClipRenderer gone : previous.values()) gone.release();
+
+        // The render pane: the black box (and the GPU picture, right above it), then the clips' own pictures in track order.
+        List<javafx.scene.Node> children = new ArrayList<>();
+        children.add(renderPane.getChildren().get(0));
+        if (gpuView != null) children.add(gpuView);
+        children.addAll(pictures);
+        renderPane.getChildren().setAll(children);
     }
 
     /** "Mute project": every clip's sound off while the preview clock keeps running (voiceover recording). */
