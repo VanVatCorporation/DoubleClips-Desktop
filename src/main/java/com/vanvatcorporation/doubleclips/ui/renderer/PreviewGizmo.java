@@ -848,8 +848,10 @@ public final class PreviewGizmo {
     // ── snapping ─────────────────────────────────────────────────────────
 
     /** Snapping is on unless Ctrl or Cmd is held. */
+    /** The "Snap to guides" setting (Project settings panel), with Ctrl / Cmd held to skip snapping for one drag. */
     private static boolean snapEnabled(MouseEvent e) {
-        return !(e.isControlDown() || e.isMetaDown());
+        return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().isSnapToGuides()
+                && !(e.isControlDown() || e.isMetaDown());
     }
 
     private void clearGuides() {

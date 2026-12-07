@@ -1135,6 +1135,17 @@ public class EditorWindow extends Stage implements PropertyContext {
         });
         proxyRow.getChildren().addAll(proxyLabel, proxyCheck);
 
+        HBox snapRow = new HBox(8);
+        snapRow.setAlignment(Pos.CENTER_LEFT);
+        Label snapLabel = new Label(I18n.t("Snap to guides:"));
+        snapLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px;");
+        snapLabel.setPrefWidth(160);
+        CheckBox snapCheck = new CheckBox();
+        snapCheck.setSelected(appSettings.isSnapToGuides());
+        snapCheck.setTooltip(new Tooltip(I18n.t("Moving or scaling a clip on the preview snaps it to the canvas edges and centre and to other clips. Hold Ctrl to skip snapping for one drag")));
+        snapCheck.selectedProperty().addListener((obs, o, n) -> appSettings.setSnapToGuides(n));
+        snapRow.getChildren().addAll(snapLabel, snapCheck);
+
         HBox hwRow = new HBox(8);
         hwRow.setAlignment(Pos.CENTER_LEFT);
         Label hwLabel = new Label(I18n.t("Hardware decoding:"));
@@ -1165,6 +1176,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             gpuRow,
             proxyRow,
             hwRow,
+            snapRow,
             new javafx.scene.control.Separator(),
             fpsRow, fpsHint,
             speedRow,
@@ -5339,6 +5351,42 @@ public class EditorWindow extends Stage implements PropertyContext {
         selectClips(group);
     }
 
+    /** "Export track...": the track as a JSON file, in the project file's layout (what Android's Export track writes). */
+    private void exportTrackToFile(Track track) {
+        if (track == null) return;
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(I18n.t("Export track..."));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.setInitialFileName("export_track_" + track.timelineIndex + ".json");   // Android's name
+        File file = chooser.showSaveDialog(this);
+        if (file == null) return;
+        try (Writer writer = new java.io.OutputStreamWriter(new java.io.FileOutputStream(file), java.nio.charset.StandardCharsets.UTF_8)) {
+            com.vanvatcorporation.doubleclips.ProjectGson.forSavePretty().toJson(track, writer);
+        } catch (Exception e) {
+            new Alert(Alert.AlertType.ERROR, I18n.t("The track could not be saved.") + "\n\n" + e.getMessage()).show();
+        }
+    }
+
+    /**
+     * "Import track...": a track file goes right below the selected track (or at the end), one undo step, like a paste.
+     * Its clips name files of the project they came from: files missing here show as missing media.
+     */
+    private void importTrackFromFile() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(I18n.t("Import track..."));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        File file = chooser.showOpenDialog(this);
+        if (file == null) return;
+        try {
+            String json = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            Track check = clipboardLoadGson.fromJson(json, Track.class);
+            if (check == null || check.clips == null) throw new JsonSyntaxException(I18n.t("This file is not a track."));
+            pasteTrack(json);
+        } catch (Exception e) {
+            new Alert(Alert.AlertType.ERROR, I18n.t("The track could not be imported.") + "\n\n" + e.getMessage()).show();
+        }
+    }
+
     /** A copied track goes right below the selected track (or at the end); one undo step. */
     private void pasteTrack(String json) {
         Track pasteTrack;
@@ -5438,6 +5486,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
         @Override public void copyTrack() { handleCopy(); }
         @Override public void pasteHere() { handlePaste(); }
+        @Override public void exportTrack(Track track) { exportTrackToFile(track); }
+        @Override public void importTrack() { importTrackFromFile(); }
         @Override public void splitHere() { handleSplit(); }
     });
 

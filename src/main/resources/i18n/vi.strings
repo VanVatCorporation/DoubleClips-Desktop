@@ -855,3 +855,10 @@
 "Enhancing voice..." = "Đang tăng cường giọng nói...";
 "No sound is coming in - check the microphone and its permission" = "Không có âm thanh đi vào - hãy kiểm tra micro và quyền truy cập";
 "Click to end recording" = "Nhấp để kết thúc ghi";
+"Snap to guides:" = "Bắt dính vào đường dẫn:";
+"Moving or scaling a clip on the preview snaps it to the canvas edges and centre and to other clips. Hold Ctrl to skip snapping for one drag" = "Khi di chuyển hoặc thu phóng clip trên khung xem trước, clip sẽ bắt dính vào mép, tâm khung hình và các clip khác. Giữ Ctrl để bỏ bắt dính trong một lần kéo";
+"Export track..." = "Xuất track...";
+"Import track..." = "Nhập track...";
+"The track could not be saved." = "Không thể lưu track.";
+"The track could not be imported." = "Không thể nhập track.";
+"This file is not a track." = "Tệp này không phải là track.";

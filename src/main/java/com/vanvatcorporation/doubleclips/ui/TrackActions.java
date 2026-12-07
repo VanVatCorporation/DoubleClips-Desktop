@@ -42,6 +42,10 @@ final class TrackActions {
         void copyTrack();
         void pasteHere();
         void splitHere();
+        /** Saves the track as a JSON file (Android's "Export track": the same layout as in the project file). */
+        void exportTrack(Track track);
+        /** Adds a track saved by "Export track" (here or on Android / iOS) below the selected one. */
+        void importTrack();
     }
 
     private final Host host;
@@ -67,13 +71,16 @@ final class TrackActions {
         MenuItem closeGaps = item(I18n.t("Close gaps"), track.clips.size() < 2, () -> closeGaps(track));
         MenuItem up = item(I18n.t("Move up"), index <= 0, () -> move(track, -1));
         MenuItem down = item(I18n.t("Move down"), index < 0 || index >= tl.tracks.size() - 1, () -> move(track, +1));
-        MenuItem mute = item(track.muted ? "Unmute track" : "Mute track", false, () -> toggleMute(track));
+        MenuItem mute = item(I18n.t(track.muted ? "Unmute track" : "Mute track"), false, () -> toggleMute(track));
+        MenuItem export = item(I18n.t("Export track..."), empty, () -> host.exportTrack(track));
+        MenuItem importTrack = item(I18n.t("Import track..."), false, host::importTrack);
         MenuItem delete = item(I18n.t("Delete track"), false, () -> delete(track));
 
         ContextMenu menu = new ContextMenu();
         menu.getItems().addAll(selectAll, split, closeGaps,
                 new SeparatorMenuItem(), mute,
                 new SeparatorMenuItem(), copy, paste, duplicate,
+                new SeparatorMenuItem(), export, importTrack,
                 new SeparatorMenuItem(), up, down,
                 new SeparatorMenuItem(), delete);
         return menu;
