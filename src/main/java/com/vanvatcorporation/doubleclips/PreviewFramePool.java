@@ -87,6 +87,8 @@ final class PreviewFramePool {
 
     private static final class VideoStream {
         final String path;
+        /** The cut-out mask video joined to the picture while decoding (Remove Background), null = none. Part of what makes a stream the same. */
+        String mask;
         final int width, height;
         final double fps;
         final OpenGLTimelineExporter.Layer layer;
@@ -188,7 +190,7 @@ final class PreviewFramePool {
         Clip clip = cmd.clip;
         if (clip.type != ClipType.VIDEO) return;
         try {
-            acquire(videoPath(clip), decodeSize(clip), sourceTimeFor(clip, cmd), clip.hasOpticalFlow() ? 1 : 0);
+            acquire(videoPath(clip), maskPath(clip), decodeSize(clip), sourceTimeFor(clip, cmd), clip.hasOpticalFlow() ? 1 : 0);
         } catch (IOException | RuntimeException ignored) {
             // reported properly if the clip is actually drawn
         }
@@ -234,7 +236,7 @@ final class PreviewFramePool {
         final boolean flow = clip.hasOpticalFlow() && compositor.supportsOpticalFlow();
         VideoStream stream;
         try {
-            stream = acquire(path, decodeSize(clip), target, flow ? 1 : 0);
+            stream = acquire(path, maskPath(clip), decodeSize(clip), target, flow ? 1 : 0);
         } catch (IOException | RuntimeException e) {
             if (reported.add(clip)) log.accept("Could not open a clip for preview: " + e.getMessage());
             return false;
@@ -355,6 +357,12 @@ final class PreviewFramePool {
         return OpenGLTimelineExporter.sourcePathFor(clip, project);
     }
 
+    /** The cut-out mask video of a clip with Remove Background on (joined to its picture while decoding), null = none; not for a reversed copy. */
+    private String maskPath(Clip clip) {
+        if (reverseCopyFor(clip) != null) return null;
+        return clip.getCutoutMaskPath(project);
+    }
+
     private int[] decodeSize(Clip clip) {
         int cw = Math.max(1, clip.width);
         int ch = Math.max(1, clip.height);
@@ -374,7 +382,7 @@ final class PreviewFramePool {
      * @param lookahead frames the stream has to be AHEAD of the time (1 for optical flow, which reads the frame after the one the
      *                  time falls in); it is still opened at the time itself, so the frame before is decoded too
      */
-    private VideoStream acquire(String path, int[] size, double targetSec, int lookahead) throws IOException {
+    private VideoStream acquire(String path, String mask, int[] size, double targetSec, int lookahead) throws IOException {
         double fps = fpsFor(path);
         long wanted = (long) Math.floor(targetSec * fps + 1e-4);
         long wantedAhead = wanted + lookahead;
@@ -383,7 +391,7 @@ final class PreviewFramePool {
         VideoStream best = null;
         long bestDistance = Long.MAX_VALUE;
         for (VideoStream s : streams) {
-            if (!s.path.equals(path) || s.width != size[0] || s.height != size[1]) continue;
+            if (!s.path.equals(path) || !java.util.Objects.equals(s.mask, mask) || s.width != size[0] || s.height != size[1]) continue;
             long position = s.positionIndex();
             long distance = wantedAhead - position;
             if (s.source.hasEnded() && s.source.currentFrameIndex() >= 0 && distance >= 0) {
@@ -400,13 +408,13 @@ final class PreviewFramePool {
         // 2. Restart an idle stream of the same file (the scrub / seek case).
         VideoStream idle = null;
         for (VideoStream s : streams) {
-            if (!s.path.equals(path) || s.width != size[0] || s.height != size[1]) continue;
+            if (!s.path.equals(path) || !java.util.Objects.equals(s.mask, mask) || s.width != size[0] || s.height != size[1]) continue;
             if (s.lastUsedFrame == frameCounter) continue;
             if (idle == null || s.lastUsedNanos < idle.lastUsedNanos) idle = s;
         }
         if (idle != null) {
             idle.source.close();
-            idle.source = open(path, size, targetSec, fps);
+            idle.source = open(path, mask, size, targetSec, fps);
             idle.startFrame = wanted;
             idle.uploadedIndex = Long.MIN_VALUE;
             idle.lastUsedNanos = System.nanoTime();
@@ -424,9 +432,10 @@ final class PreviewFramePool {
             destroy(lru);
             streams.remove(lru);
         }
-        OpenGLFrameIO.ClipFrameSource source = open(path, size, targetSec, fps);
+        OpenGLFrameIO.ClipFrameSource source = open(path, mask, size, targetSec, fps);
         VideoStream created = new VideoStream(path, size[0], size[1], fps,
                 compositor.createLayer(source.getWidth(), source.getHeight()));
+        created.mask = mask;
         created.source = source;
         created.startFrame = wanted;
         created.lastUsedNanos = System.nanoTime();
@@ -434,7 +443,7 @@ final class PreviewFramePool {
         return created;
     }
 
-    private OpenGLFrameIO.ClipFrameSource open(String path, int[] size, double targetSec, double fps) throws IOException {
+    private OpenGLFrameIO.ClipFrameSource open(String path, String mask, int[] size, double targetSec, double fps) throws IOException {
         // Hardware decoding only for a stream that starts at the very beginning of the file, i.e. one
         // opened WITHOUT a seek. Seeking into the middle of a clip makes ffmpeg decode and discard the
         // frames before the target, and a hardware decoder (VideoToolbox) fed a stream that starts
@@ -442,7 +451,7 @@ final class PreviewFramePool {
         // keyframe. Software decoding handles that correctly, so every seeked stream uses it.
         boolean hardware = hwaccel && Math.floor(Math.max(0.0, targetSec) * fps + 1e-4) <= 0;
         OpenGLFrameIO.ClipFrameSource source =
-                new OpenGLFrameIO.ClipFrameSource(ffmpegPath, path, size[0], size[1], targetSec, fps, true, hardware);
+                new OpenGLFrameIO.ClipFrameSource(ffmpegPath, path, mask, size[0], size[1], targetSec, fps, true, hardware);
         source.keepPrevious(); // a clip with optical flow draws between this frame and the one before (a pointer swap, no copy)
         return source;
     }
