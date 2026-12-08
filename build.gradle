@@ -24,7 +24,7 @@ version projectVersion
 // main-thread affinity in one JVM is a real conflict, not a style choice -
 // so the GL work is isolated in its own process, which is free to take
 // -XstartOnFirstThread for itself without touching JavaFX at all.
-project.ext.lwjglVersion = "3.3.4"
+project.ext.lwjglVersion = "3.3.6"   // 3.3.6+: Java 25 support (3.3.4 warned "Unsupported JNI version")
 project.ext.lwjglNatives = {
     def os = org.gradle.internal.os.OperatingSystem.current()
     def arch = System.getProperty("os.arch").toLowerCase()
@@ -106,6 +106,12 @@ application {
 }
 
 runtime {
+    // jlink / jpackage with the SAME JDK the code is compiled with (the toolchain below, 25), not whichever JDK runs
+    // Gradle: the app bundles that runtime, and code built for 25 won't start on an older one.
+    javaHome = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }.get().metadata.installationPath.asFile.absolutePath
+
     options = ['--strip-debug', '--compress', '2', '--no-header-files', '--no-man-pages']
     
     // For non-modular projects, only list standard JDK modules here.
@@ -153,6 +159,15 @@ runtime {
         }
     }
 }
+// Compile (and package) with JDK 25 whatever JDK runs Gradle: the zero-copy video code uses the FFM API
+// (java.lang.foreign), which is final only from Java 22 - on JDK 21 it is a preview API and won't compile.
+// Gradle finds an installed JDK 25 by itself (or downloads one if a toolchain resolver is configured).
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }

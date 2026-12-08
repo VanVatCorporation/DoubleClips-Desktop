@@ -452,6 +452,7 @@ public final class OpenGLFrameIO {
          * first {@link #advanceToTime}; costs one more frame-sized buffer.
          */
         public void keepPrevious() {
+            if (lib != null) lib.setCpuOnly();      // the two frames are read on the CPU too (scene cuts): pixels, not GPU frames
             if (previous == null) {
                 previous = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
                 if (yuv != null) YuvFrames.register(previous, yuv);
@@ -508,6 +509,9 @@ public final class OpenGLFrameIO {
 
         public void close() {
             if (lib != null) {
+                LibavFrameSource.releaseFrame(current);
+                LibavFrameSource.releaseFrame(next);
+                LibavFrameSource.releaseFrame(previous);
                 lib.close();
             } else {
                 // Kill first, then close the pipe: closing first makes ffmpeg log a

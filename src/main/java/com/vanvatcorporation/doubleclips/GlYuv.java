@@ -42,6 +42,42 @@ final class GlYuv {
             "}\n";
 
     /**
+     * Zero copy (macOS): the two planes of a VideoToolbox frame (IOSurface, Y then interleaved CbCr, 8 or 10 bit) straight from GPU
+     * memory, scaled to the clip's size, converted and turned upright in one pass. Shrinking takes up to 4 x 4 bilinear taps per
+     * pixel (a 4K frame drawn at 1080p averages its pixels instead of skipping them).
+     */
+    private static final String SURFACE_TO_RGB =
+            "#version 330 core\n" +
+            "uniform sampler2DRect uY, uUV;\n" +
+            "uniform vec2 uSrc;\n" +          // luma size of the surface
+            "uniform vec2 uOut;\n" +          // the clip's (upright) size
+            "uniform vec3 uNx, uNy;\n" +      // upright 0..1 -> stored 0..1
+            "uniform vec4 uLevels;\n" +       // code scale, Y offset, Y range, C offset
+            "uniform float uCRange;\n" +
+            "uniform vec2 uK;\n" +            // Kr, Kb
+            "uniform int uTaps;\n" +
+            "out vec4 fragColor;\n" +
+            "vec3 rgbAt(vec2 n) {\n" +
+            "    vec2 s = vec2(dot(vec3(n, 1.0), uNx), dot(vec3(n, 1.0), uNy)) * uSrc;\n" +
+            "    float y = (texture(uY, s).r * uLevels.x - uLevels.y) / uLevels.z;\n" +
+            // a chroma sample is centred on its 2 x 2 pixels, as ffmpeg's own conversion places it
+            "    vec2 c = (texture(uUV, s * 0.5).rg * uLevels.x - uLevels.w) / uCRange;\n" +
+            "    float kr = uK.x, kb = uK.y, kg = 1.0 - kr - kb;\n" +
+            "    float r = y + 2.0 * (1.0 - kr) * c.y;\n" +
+            "    float b = y + 2.0 * (1.0 - kb) * c.x;\n" +
+            "    float g = (y - kr * r - kb * b) / kg;\n" +
+            "    return vec3(r, g, b);\n" +
+            "}\n" +
+            "void main() {\n" +
+            "    vec3 sum = vec3(0.0);\n" +
+            "    vec2 base = floor(gl_FragCoord.xy);\n" +
+            "    for (int j = 0; j < uTaps; j++)\n" +
+            "        for (int i = 0; i < uTaps; i++)\n" +
+            "            sum += clamp(rgbAt((base + (vec2(i, j) + 0.5) / float(uTaps)) / uOut), 0.0, 1.0);\n" +
+            "    fragColor = vec4(sum / float(uTaps * uTaps), 1.0);\n" +
+            "}\n";
+
+    /**
      * Canvas -> one plane of YUV 4:2:0, BT.709 limited range, top row first (the canvas texture is bottom-up, glReadPixels reads
      * bottom-up: the flip happens here). A chroma sample is the average of its 2 x 2 pixels (one bilinear tap on their shared corner).
      */
@@ -68,6 +104,8 @@ final class GlYuv {
 
     private static int toRgbProgram = 0, uY, uU, uV, uK, uTx, uTy;
     private static int toYuvProgram = 0, uSrc, uSrcSize, uPlane;
+    private static int surfaceProgram = 0, suY, suUV, suSrc, suOut, suNx, suNy, suLevels, suCRange, suK, suTaps;
+    private static int surfaceY = 0, surfaceUV = 0;
     private static int emptyVao = 0, uploadFbo = 0;
     /** Plane textures per frame size (several clips of different sizes play at once): Y, U, V. The oldest go past a few sizes. */
     private static final java.util.LinkedHashMap<Long, int[]> PLANES = new java.util.LinkedHashMap<>(8, 0.75f, true);
@@ -119,6 +157,7 @@ final class GlYuv {
         final int program = glGetInteger(GL_CURRENT_PROGRAM), vao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
         final int activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
         final int[] textures = new int[3];
+        final int[] rectangles = new int[2];
         final int[] viewport = new int[4];
         final boolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
         final int packBuffer = glGetInteger(GL_PIXEL_PACK_BUFFER_BINDING), unpackBuffer = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
@@ -128,6 +167,7 @@ final class GlYuv {
             for (int i = 0; i < 3; i++) {
                 glActiveTexture(GL_TEXTURE0 + i);
                 textures[i] = glGetInteger(GL_TEXTURE_BINDING_2D);
+                if (i < 2) rectangles[i] = glGetInteger(GL_TEXTURE_BINDING_RECTANGLE);
             }
         }
 
@@ -135,6 +175,7 @@ final class GlYuv {
             for (int i = 0; i < 3; i++) {
                 glActiveTexture(GL_TEXTURE0 + i);
                 glBindTexture(GL_TEXTURE_2D, textures[i]);
+                if (i < 2) glBindTexture(GL_TEXTURE_RECTANGLE, rectangles[i]);
             }
             glActiveTexture(activeTexture);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
@@ -159,6 +200,11 @@ final class GlYuv {
     static boolean upload(int target, ByteBuffer frame) {
         YuvFrames.Info info = YuvFrames.info(frame);
         if (info == null) return false;
+        long pixelBuffer = GpuFrames.get(frame);
+        if (pixelBuffer != 0) {
+            uploadSurface(target, pixelBuffer, info);
+            return true;
+        }
         if (broken) return true;
         Saved saved = new Saved();
         try {
@@ -223,6 +269,96 @@ final class GlYuv {
             saved.restore();
         }
         return true;
+    }
+
+    /** A VideoToolbox frame (retained CVPixelBuffer) into {@code target}, the clip's upright RGBA texture. */
+    private static void uploadSurface(int target, long pixelBuffer, YuvFrames.Info info) {
+        Saved saved = new Saved();
+        try {
+            if (surfaceProgram == 0) {
+                surfaceProgram = program(SURFACE_TO_RGB);
+                suY = glGetUniformLocation(surfaceProgram, "uY");
+                suUV = glGetUniformLocation(surfaceProgram, "uUV");
+                suSrc = glGetUniformLocation(surfaceProgram, "uSrc");
+                suOut = glGetUniformLocation(surfaceProgram, "uOut");
+                suNx = glGetUniformLocation(surfaceProgram, "uNx");
+                suNy = glGetUniformLocation(surfaceProgram, "uNy");
+                suLevels = glGetUniformLocation(surfaceProgram, "uLevels");
+                suCRange = glGetUniformLocation(surfaceProgram, "uCRange");
+                suK = glGetUniformLocation(surfaceProgram, "uK");
+                suTaps = glGetUniformLocation(surfaceProgram, "uTaps");
+                surfaceY = rectangleTexture();
+                surfaceUV = rectangleTexture();
+            }
+            if (emptyVao == 0) emptyVao = glGenVertexArrays();
+            if (uploadFbo == 0) uploadFbo = glGenFramebuffers();
+
+            int format = MacVideo.pixelFormat(pixelBuffer);
+            boolean tenBit = format == MacVideo.FMT_X420 || format == MacVideo.FMT_XF20;
+            boolean full = format == MacVideo.FMT_420F || format == MacVideo.FMT_XF20;
+            int w = MacVideo.width(pixelBuffer), h = MacVideo.height(pixelBuffer);
+            long surface = MacVideo.ioSurface(pixelBuffer);
+            if (surface == 0 || w <= 0 || h <= 0) throw new RuntimeException("the frame has no IOSurface");
+
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            int type = tenBit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_RECTANGLE, surfaceY);
+            int e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_R16 : GL_R8, w, h, GL_RED, type, surface, 0);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_RECTANGLE, surfaceUV);
+            if (e == 0) e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_RG16 : GL_RG8, (w + 1) / 2, (h + 1) / 2, GL_RG, type, surface, 1);
+            if (e != 0) {
+                GpuFrames.disable("CGLTexImageIOSurface2D error " + e);
+                return;
+            }
+
+            glBindFramebuffer(GL_FRAMEBUFFER, uploadFbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+            glViewport(0, 0, info.outWidth, info.outHeight);
+            glDisable(GL_BLEND);
+            glDisable(GL_SCISSOR_TEST);
+            glUseProgram(surfaceProgram);
+            glUniform1i(suY, 0);
+            glUniform1i(suUV, 1);
+            glUniform2f(suSrc, w, h);
+            glUniform2f(suOut, info.outWidth, info.outHeight);
+            // the integer orientation of YuvFrames.Info, on 0..1 coordinates (an offset "size - 1" becomes 1)
+            int[] t = info.transform;
+            glUniform3f(suNx, t[0], t[1], t[2] != 0 ? 1f : 0f);
+            glUniform3f(suNy, t[3], t[4], t[5] != 0 ? 1f : 0f);
+            // the codes as numbers: 8 bit = 0..255; 10 bit lives in the high bits of 16 (a texel of 1.0 = 65535 / 64)
+            float scale = tenBit ? 65535f / 64f : 255f;
+            if (tenBit) {
+                if (full) { glUniform4f(suLevels, scale, 0f, 1023f, 512f); glUniform1f(suCRange, 1023f); }
+                else { glUniform4f(suLevels, scale, 64f, 876f, 512f); glUniform1f(suCRange, 896f); }
+            } else {
+                if (full) { glUniform4f(suLevels, scale, 0f, 255f, 128f); glUniform1f(suCRange, 255f); }
+                else { glUniform4f(suLevels, scale, 16f, 219f, 128f); glUniform1f(suCRange, 224f); }
+            }
+            glUniform2f(suK, (float) info.matrix.kr, (float) info.matrix.kb);
+            boolean quarter = t[0] == 0;
+            double ratio = Math.max((quarter ? h : w) / (double) info.outWidth, (quarter ? w : h) / (double) info.outHeight);
+            glUniform1i(suTaps, (int) Math.max(1, Math.min(4, Math.ceil(ratio - 0.01))));
+            glBindVertexArray(emptyVao);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        } catch (RuntimeException e) {
+            GpuFrames.disable(e.toString());
+        } finally {
+            saved.restore();
+        }
+    }
+
+    private static int rectangleTexture() {
+        int tex = glGenTextures();
+        glBindTexture(GL_TEXTURE_RECTANGLE, tex);
+        glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_RECTANGLE, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_RECTANGLE, 0);
+        return tex;
     }
 
     // ---- canvas out --------------------------------------------------------------------------------
