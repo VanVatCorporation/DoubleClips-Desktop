@@ -46,6 +46,8 @@ final class TrackActions {
         void exportTrack(Track track);
         /** Adds a track saved by "Export track" (here or on Android / iOS) below the selected one. */
         void importTrack();
+        /** Adds a clip saved by "Export clip" (here or on Android / iOS), pasted like Paste does. */
+        void importClip();
     }
 
     private final Host host;
@@ -74,13 +76,14 @@ final class TrackActions {
         MenuItem mute = item(I18n.t(track.muted ? "Unmute track" : "Mute track"), false, () -> toggleMute(track));
         MenuItem export = item(I18n.t("Export track..."), empty, () -> host.exportTrack(track));
         MenuItem importTrack = item(I18n.t("Import track..."), false, host::importTrack);
+        MenuItem importClip = item(I18n.t("Import clip..."), false, host::importClip);
         MenuItem delete = item(I18n.t("Delete track"), false, () -> delete(track));
 
         ContextMenu menu = new ContextMenu();
         menu.getItems().addAll(selectAll, split, closeGaps,
                 new SeparatorMenuItem(), mute,
                 new SeparatorMenuItem(), copy, paste, duplicate,
-                new SeparatorMenuItem(), export, importTrack,
+                new SeparatorMenuItem(), export, importTrack, importClip,
                 new SeparatorMenuItem(), up, down,
                 new SeparatorMenuItem(), delete);
         return menu;

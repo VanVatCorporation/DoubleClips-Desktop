@@ -870,3 +870,8 @@
 "Change Voice Clean-up" = "Đổi làm sạch giọng nói";
 "Expand all" = "Mở rộng tất cả";
 "Collapse all" = "Thu gọn tất cả";
+"Export clip..." = "Xuất clip...";
+"Import clip..." = "Nhập clip...";
+"The clip could not be saved." = "Không lưu được clip.";
+"The clip could not be imported." = "Không nhập được clip.";
+"This file is not a clip." = "Tệp này không phải là clip.";
