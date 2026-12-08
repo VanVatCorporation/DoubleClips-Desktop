@@ -56,8 +56,7 @@ public final class BackgroundCutout {
     static final int STILL_EDGE = 1024;
 
     private static String baseOf(Clip clip) {
-        String name = clip.getClipName();
-        return name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        return clip.getCutoutBase();
     }
 
     private static File folderOf(Clip clip, ProjectData project) {
@@ -355,6 +354,7 @@ public final class BackgroundCutout {
         }
         BufferedImage cut = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         cut.setRGB(0, 0, w, h, argb, 0, w);
+        if (out.getParentFile() != null) out.getParentFile().mkdirs();
         if (!ImageIO.write(cut, "png", out)) throw new IOException("Could not write the cut-out");
     }
 
@@ -542,6 +542,7 @@ public final class BackgroundCutout {
         BufferedImage gray = new BufferedImage(w, h, BufferedImage.TYPE_BYTE_GRAY);
         byte[] pixels = ((DataBufferByte) gray.getRaster().getDataBuffer()).getData();
         for (int p = 0; p < pixels.length; p++) pixels[p] = (byte) Math.round(Math.max(0f, Math.min(1f, mask[p])) * 255f);
+        if (to.getParentFile() != null) to.getParentFile().mkdirs();
         if (!ImageIO.write(gray, "png", to)) throw new IOException("Could not write " + to);
     }
 
