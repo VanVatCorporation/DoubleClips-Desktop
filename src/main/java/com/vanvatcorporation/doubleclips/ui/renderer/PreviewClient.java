@@ -125,6 +125,8 @@ public final class PreviewClient {
                 command.add("-XstartOnFirstThread"); // GLFW needs the process's first thread on macOS
             }
             command.add("-Djava.awt.headless=true"); // text is drawn with Java2D in the worker, never with a window
+            // LWJGL and the in-process FFmpeg libraries (JavaCPP) load native code: allowed up front, so Java 24+ doesn't warn.
+            command.add("--enable-native-access=ALL-UNNAMED");
             command.add("-cp");
             command.add(System.getProperty("java.class.path"));
             command.add("com.vanvatcorporation.doubleclips.PreviewWorker");

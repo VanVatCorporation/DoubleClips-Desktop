@@ -48,6 +48,36 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl-opengl::${lwjglNatives}"
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+//  FFmpeg libraries in-process (JavaCPP), for the GL workers' video decoding
+// ─────────────────────────────────────────────────────────────────────────
+// LibavFrameSource decodes inside the export / preview worker instead of
+// piping raw frames out of an ffmpeg process. Only THIS machine's natives are
+// pulled in (like LWJGL above), so each installer carries one platform's
+// libraries. If they can't load (e.g. a platform without a build), the
+// workers fall back to the bundled ffmpeg binary by themselves.
+project.ext.javacppVersion = "1.5.11"
+project.ext.ffmpegVersion = "7.1-${javacppVersion}"
+project.ext.javacppPlatform = {
+    def os = org.gradle.internal.os.OperatingSystem.current()
+    def arch = System.getProperty("os.arch").toLowerCase()
+    boolean isArm = arch.contains("arm") || arch.contains("aarch64")
+    if (os.isWindows()) {
+        return isArm ? "windows-arm64" : "windows-x86_64"
+    } else if (os.isMacOsX()) {
+        return isArm ? "macosx-arm64" : "macosx-x86_64"
+    } else {
+        return isArm ? "linux-arm64" : "linux-x86_64"
+    }
+}()
+
+dependencies {
+    implementation "org.bytedeco:javacpp:${javacppVersion}"
+    implementation "org.bytedeco:ffmpeg:${ffmpegVersion}"
+    runtimeOnly "org.bytedeco:javacpp:${javacppVersion}:${javacppPlatform}"
+    runtimeOnly "org.bytedeco:ffmpeg:${ffmpegVersion}:${javacppPlatform}"
+}
+
 dependencies {
     implementation 'io.github.mkpaz:atlantafx-base:2.0.1'
     implementation 'org.kordamp.ikonli:ikonli-javafx:12.3.1'

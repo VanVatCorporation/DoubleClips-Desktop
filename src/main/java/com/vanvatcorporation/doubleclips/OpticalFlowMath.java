@@ -96,7 +96,10 @@ public final class OpticalFlowMath {
                         int y = (int) ((cy + (sy + 0.5) / sub) * height / rows);
                         double la, lb;
                         if (yuv) {
-                            int at = y * width + x;
+                            // the Y plane as stored (a rotated file isn't turned upright here: both frames are stored the same way)
+                            YuvFrames.Info info = YuvFrames.info(a);
+                            int at = Math.min(info.height - 1, y * info.height / height) * info.width
+                                    + Math.min(info.width - 1, x * info.width / width);
                             la = yLuma(pa, at);
                             lb = yLuma(pb, at);
                         } else {
