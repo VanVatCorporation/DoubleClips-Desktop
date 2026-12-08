@@ -413,7 +413,8 @@ public final class OpenGLTimelineExporter {
         YuvReadback yuv = compositor.yuvReadback();
         OpenGLFrameIO.VideoEncoder encoder = new OpenGLFrameIO.VideoEncoder(
                 ffmpegPath, width, height, frameRate, encoderArgs, outputPath, yuv != null);
-        ByteBuffer pixelBuffer = ByteBuffer.allocateDirect(yuv != null ? yuv.frameBytes() : width * height * 4).order(ByteOrder.nativeOrder());
+        // Frames go to the encoder on a thread of its own (VideoEncoder.startAsync): the loop draws the next frame meanwhile.
+        encoder.startAsync(yuv != null ? yuv.frameBytes() : width * height * 4, 3);
         log(listener, yuv != null ? "Canvas read back as YUV on the GPU" : "Canvas read back as RGBA");
         int written = 0;
         // Where the time goes (logged every few seconds): waiting for decoded frames, drawing, waiting for the GPU readback,
@@ -454,34 +455,42 @@ public final class OpenGLTimelineExporter {
 
                 drawFrameLayers(compositor, layers, outputTimeSeconds, 1f, renderer::render);
                 long t1 = System.nanoTime();
-                long t2 = t1, t3 = t1;
+                long readNanos = 0, encoderWaitNanos = 0;
 
                 if (yuv != null) {
                     yuv.submit();
                     if (yuv.pending() > 1) {
-                        yuv.collect(pixelBuffer);
-                        t2 = System.nanoTime();
-                        writeEncoded(encoder, pixelBuffer, written++);
-                        t3 = System.nanoTime();
-                    } else {
-                        t2 = t3 = System.nanoTime();
+                        long a = System.nanoTime();
+                        ByteBuffer frame = encoder.acquire();       // waits only when the encoder is behind
+                        long b = System.nanoTime();
+                        yuv.collect(frame);                         // waits only when the GPU is behind
+                        encoderWaitNanos = b - a;
+                        readNanos = System.nanoTime() - b;
+                        encoder.submit(frame);
+                        written++;
                     }
                 } else {
-                    compositor.readFrame(pixelBuffer);
-                    t2 = System.nanoTime();
-                    writeEncoded(encoder, pixelBuffer, written++);
-                    t3 = System.nanoTime();
+                    long a = System.nanoTime();
+                    ByteBuffer frame = encoder.acquire();
+                    long b = System.nanoTime();
+                    compositor.readFrame(frame);
+                    encoderWaitNanos = b - a;
+                    readNanos = System.nanoTime() - b;
+                    encoder.submit(frame);
+                    written++;
                 }
+                long t3 = System.nanoTime();
+                long t2 = t1 + readNanos;
                 tDraw += t1 - t0;
-                tRead += t2 - t1;
-                tWrite += t3 - t2;
+                tRead += readNanos;
+                tWrite += encoderWaitNanos;
                 tFrame += t3 - t0;
                 reportFrames++;
                 if (t3 >= reportAt && reportFrames > 0) {
                     long wait = LibavFrameSource.WAIT_NANOS.get() - waitBase;
                     double ms = 1e6 * reportFrames;
                     log(listener, String.format(Locale.US,
-                            "timing per frame: %.2f ms total (%.0f fps) = decode wait %.2f + draw %.2f + GPU readback %.2f + encoder write %.2f",
+                            "timing per frame: %.2f ms total (%.0f fps) = decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f",
                             tFrame / ms, 1e9 * reportFrames / tFrame, wait / ms, (tDraw - wait) / ms, tRead / ms, tWrite / ms));
                     tFrame = tDraw = tRead = tWrite = 0;
                     reportFrames = 0;
@@ -498,8 +507,10 @@ public final class OpenGLTimelineExporter {
             }
             // The frames still on their way back from the GPU.
             while (yuv != null && yuv.pending() > 0) {
-                yuv.collect(pixelBuffer);
-                writeEncoded(encoder, pixelBuffer, written++);
+                ByteBuffer frame = encoder.acquire();
+                yuv.collect(frame);
+                encoder.submit(frame);
+                written++;
             }
             completed = frameIndex >= totalFrames;
             if (listener != null) listener.onProgress(frameIndex, totalFrames);

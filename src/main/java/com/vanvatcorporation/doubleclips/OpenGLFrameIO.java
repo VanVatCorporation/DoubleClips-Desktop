@@ -650,8 +650,73 @@ public final class OpenGLFrameIO {
             }
         }
 
+        // ---- writing on a thread of its own ----------------------------------------------------------
+        // The export loop hands a finished frame over and goes on drawing the next one while this thread pushes it into ffmpeg
+        // (the pipe blocks whenever the encoder is behind). Frames travel in pooled buffers: acquire(), fill, submit().
+
+        private static final ByteBuffer END = ByteBuffer.allocate(0);
+        private java.util.concurrent.BlockingQueue<ByteBuffer> freeFrames, queued;
+        private Thread writer;
+        private volatile Throwable writeFailure;
+        private volatile long writtenFrames;
+
+        /** Starts the writer thread with {@code buffers} frames of {@code frameBytes} each (call once, before acquire()). */
+        public void startAsync(int frameBytes, int buffers) {
+            freeFrames = new java.util.concurrent.LinkedBlockingQueue<>();
+            queued = new java.util.concurrent.LinkedBlockingQueue<>();
+            for (int i = 0; i < buffers; i++) freeFrames.add(ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder()));
+            writer = new Thread(() -> {
+                try {
+                    while (true) {
+                        ByteBuffer frame = queued.take();
+                        if (frame == END) return;
+                        try {
+                            writeFrame(frame, frame.limit() > 0 ? frame.limit() : frame.capacity());
+                        } finally {
+                            freeFrames.add(frame);
+                        }
+                        writtenFrames++;
+                    }
+                } catch (InterruptedException ignored) {
+                    // aborted
+                } catch (IOException | RuntimeException e) {
+                    writeFailure = e;
+                    freeFrames.add(END);            // wakes a waiting acquire()
+                }
+            }, "encoder-writer");
+            writer.setDaemon(true);
+            writer.start();
+        }
+
+        private void throwIfFailed() throws IOException {
+            Throwable t = writeFailure;
+            if (t == null) return;
+            String detail = stderr.get();
+            throw new IOException("Encoder stopped accepting frames at frame " + writtenFrames
+                    + (detail.isEmpty() ? "" : ":\n" + detail), t);
+        }
+
+        /** A free frame buffer to fill (waits while every buffer is still queued for the encoder). */
+        public ByteBuffer acquire() throws IOException, InterruptedException {
+            throwIfFailed();
+            ByteBuffer frame = freeFrames.take();
+            if (frame == END) throwIfFailed();
+            return frame;
+        }
+
+        /** Queues a filled buffer for the encoder (its position..limit, or the whole buffer). */
+        public void submit(ByteBuffer frame) throws IOException {
+            throwIfFailed();
+            queued.add(frame);
+        }
+
         /** Closes the input, waits for ffmpeg to finish the file, and throws if it reported a failure. */
         public void finish() throws IOException, InterruptedException {
+            if (writer != null) {
+                queued.add(END);
+                writer.join();
+                throwIfFailed();
+            }
             try {
                 channel.close();
             } catch (IOException ignored) {
@@ -671,6 +736,7 @@ public final class OpenGLFrameIO {
 
         /** Failure/cancel path: stop without waiting for a clean finish. */
         public void abort() {
+            if (writer != null) writer.interrupt();
             process.destroy();
             try {
                 channel.close();
