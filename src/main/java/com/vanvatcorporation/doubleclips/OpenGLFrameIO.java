@@ -131,6 +131,86 @@ public final class OpenGLFrameIO {
         }
     }
 
+    /** What the frames of a video stream are made of, read from ffmpeg's stream line: pixel format and colour space. */
+    static final class VideoColor {
+        final String pixelFormat;   // "yuv420p", "yuv420p10le", "rgb24"... ("" when unknown)
+        final String colorSpace;    // "bt709", "bt2020nc"... (null when the file doesn't say)
+
+        VideoColor(String pixelFormat, String colorSpace) {
+            this.pixelFormat = pixelFormat;
+            this.colorSpace = colorSpace;
+        }
+
+        /** 4:2:0 YUV without alpha: decoded as yuv420p it loses nothing, so the frames can travel as YUV (see YuvFrames). */
+        boolean isYuv420() {
+            return pixelFormat.matches("(yuvj?420p(9|1[0246])?(le|be)?|nv12|nv21|p0(10|12|16)(le|be)?)");
+        }
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, VideoColor> COLOR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The pixel format and colour space of the first video stream (one ffmpeg run per file, then cached). */
+    static VideoColor probeColor(String ffmpegPath, String path) {
+        File f = new File(path);
+        String key = f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified();
+        VideoColor cached = COLOR_CACHE.get(key);
+        if (cached != null) return cached;
+        VideoColor result = new VideoColor("", null);
+        try {
+            ProcessBuilder pb = new ProcessBuilder(ffmpegPath, "-hide_banner", "-nostdin", "-i", path);
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (result.pixelFormat.isEmpty() && line.contains("Video:") && !line.contains("attached pic")) {
+                        result = parseColor(line.substring(line.indexOf("Video:") + 6));
+                    }
+                }
+            }
+            process.waitFor(10, TimeUnit.SECONDS);
+            process.destroy();
+        } catch (IOException | RuntimeException e) {
+            return result;               // not cached: try again next time
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return result;
+        }
+        COLOR_CACHE.put(key, result);
+        return result;
+    }
+
+    /** " h264 (High) (avc1 / 0x..), yuv420p(tv, bt709, progressive), 1920x1080 ..." -> yuv420p + bt709. */
+    static VideoColor parseColor(String afterVideo) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0, start = 0;
+        for (int i = 0; i < afterVideo.length(); i++) {
+            char c = afterVideo.charAt(i);
+            if (c == '(') depth++;
+            else if (c == ')') depth = Math.max(0, depth - 1);
+            else if (c == ',' && depth == 0) {
+                parts.add(afterVideo.substring(start, i).trim());
+                start = i + 1;
+            }
+        }
+        parts.add(afterVideo.substring(start).trim());
+        if (parts.size() < 2) return new VideoColor("", null);
+        String token = parts.get(1);
+        int open = token.indexOf('(');
+        String format = (open < 0 ? token : token.substring(0, open)).trim();
+        String space = null;
+        if (open >= 0 && token.endsWith(")")) {
+            for (String word : token.substring(open + 1, token.length() - 1).split(",")) {
+                String w = word.trim();
+                if (w.equals("tv") || w.equals("pc") || w.isEmpty()) continue;
+                String first = w.split("/")[0];
+                if (first.startsWith("bt") || first.startsWith("smpte") || first.equals("fcc") || first.equals("gbr")) space = first;
+                break;
+            }
+        }
+        return new VideoColor(format.toLowerCase(Locale.ROOT), space);
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     //  Video in
     // ─────────────────────────────────────────────────────────────────────
@@ -167,6 +247,10 @@ public final class OpenGLFrameIO {
         private boolean previousValid = false;
 
         private final StderrTail stderr;
+        /** Bytes of one frame: RGBA (w*h*4), or yuv420p when {@link #yuv} is set. */
+        private final int frameBytes;
+        /** Non-null when the frames travel as YUV 4:2:0 (see YuvFrames): every buffer of this stream is registered with it. */
+        private final YuvFrames.Info yuv;
         private long framesRead = 0;
         private boolean ended = false;
         private boolean hasFrame = false;
@@ -217,9 +301,19 @@ public final class OpenGLFrameIO {
             // Seeking half a frame early keeps it despite timestamp rounding.
             this.baseFrame = Math.max(0L, (long) Math.floor(Math.max(0.0, firstTargetSec) * sourceFps + 1e-4));
 
-            int frameBytes = this.width * this.height * 4;
+            final boolean masked = maskPath != null && new File(maskPath).isFile();
+            // A 4:2:0 source travels as yuv420p (1.5 bytes a pixel instead of 4, and no RGB conversion on the CPU: the GPU does it).
+            // A cut-out (it gets an alpha) and anything that isn't 4:2:0 (RGB, 4:4:4, alpha video) stay RGBA, exactly as before.
+            VideoColor color = masked ? null : probeColor(ffmpegPath, inputPath);
+            this.yuv = color != null && color.isYuv420()
+                    ? new YuvFrames.Info(this.width, this.height, YuvFrames.matrixOf(color.colorSpace)) : null;
+            this.frameBytes = yuv != null ? yuv.frameBytes() : this.width * this.height * 4;
             this.current = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
             this.next = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
+            if (yuv != null) {
+                YuvFrames.register(current, yuv);
+                YuvFrames.register(next, yuv);
+            }
 
             List<String> command = new ArrayList<>();
             command.add(ffmpegPath);
@@ -231,7 +325,6 @@ public final class OpenGLFrameIO {
                 command.add("-hwaccel");
                 command.add("auto");
             }
-            final boolean masked = maskPath != null && new File(maskPath).isFile();
             if (this.baseFrame > 0) {
                 command.add("-ss");
                 command.add(String.format(Locale.US, "%.6f", (this.baseFrame - 0.5) / sourceFps));
@@ -268,7 +361,7 @@ public final class OpenGLFrameIO {
                 command.add(String.format(Locale.US, "scale=%d:%d,settb=1/1000000,setpts=PTS+500,fps=fps=%.5f:round=down", this.width, this.height, sourceFps));
             }
             command.add("-pix_fmt");
-            command.add("rgba");
+            command.add(yuv != null ? "yuv420p" : "rgba");   // yuv420p: limited range, the source's own matrix (see YuvFrames)
             command.add("-f");
             command.add("rawvideo");
             command.add("pipe:1");
@@ -332,7 +425,8 @@ public final class OpenGLFrameIO {
          */
         public void keepPrevious() {
             if (previous == null) {
-                previous = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+                previous = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
+                if (yuv != null) YuvFrames.register(previous, yuv);
                 previousValid = false;
             }
         }
@@ -347,7 +441,7 @@ public final class OpenGLFrameIO {
             return previous != null && previousValid;
         }
 
-        /** The frame before {@link #frame()}: width*height*4 bytes of RGBA, top row first. Valid until the next advanceToTime(). */
+        /** The frame before {@link #frame()}, in the stream's format (see {@link #frame()}). Valid until the next advanceToTime(). */
         public ByteBuffer previousFrame() {
             previous.clear();
             return previous;
@@ -358,7 +452,10 @@ public final class OpenGLFrameIO {
             return changed;
         }
 
-        /** The frame to draw: width*height*4 bytes of RGBA, top row first. Valid until the next advanceToTime(). */
+        /**
+         * The frame to draw, top row first: width*height*4 bytes of RGBA, or - when {@code YuvFrames.info(frame)} says so - a
+         * yuv420p frame. Valid until the next advanceToTime().
+         */
         public ByteBuffer frame() {
             current.clear();
             return current;
@@ -389,6 +486,9 @@ public final class OpenGLFrameIO {
                 channel.close();
             } catch (IOException ignored) {
             }
+            YuvFrames.unregister(current);
+            YuvFrames.unregister(next);
+            YuvFrames.unregister(previous);
         }
     }
 
@@ -449,7 +549,29 @@ public final class OpenGLFrameIO {
 
         public VideoEncoder(String ffmpegPath, int width, int height, int frameRate,
                             String encoderArgs, String outputPath) throws IOException {
-            List<String> command = new ArrayList<>(List.of(
+            this(ffmpegPath, width, height, frameRate, encoderArgs, outputPath, false);
+        }
+
+        /**
+         * {@code yuvInput}: the frames are already yuv420p, BT.709 limited range, top row first (converted and flipped on the GPU,
+         * see GlYuv.Reader), so ffmpeg only encodes them; the file is tagged BT.709. Otherwise RGBA bottom-first frames, flipped
+         * and converted by ffmpeg as before.
+         */
+        public VideoEncoder(String ffmpegPath, int width, int height, int frameRate,
+                            String encoderArgs, String outputPath, boolean yuvInput) throws IOException {
+            List<String> command = new ArrayList<>(yuvInput ? List.of(
+                    ffmpegPath,
+                    "-hide_banner", "-loglevel", "error", "-nostats",
+                    "-f", "rawvideo",
+                    "-pix_fmt", "yuv420p",
+                    "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    "-video_size", width + "x" + height,
+                    "-framerate", String.valueOf(frameRate),
+                    "-i", "pipe:0",
+                    "-an",
+                    "-pix_fmt", "yuv420p",
+                    "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"
+            ) : List.of(
                     ffmpegPath,
                     "-hide_banner", "-loglevel", "error", "-nostats",
                     "-f", "rawvideo",
@@ -480,8 +602,13 @@ public final class OpenGLFrameIO {
 
         /** Writes one whole frame (the buffer's full capacity). Its position/limit are left untouched. */
         public void writeFrame(ByteBuffer frame) throws IOException {
+            writeFrame(frame, frame.capacity());
+        }
+
+        /** Writes the first {@code length} bytes of {@code frame}. Its position/limit are left untouched. */
+        public void writeFrame(ByteBuffer frame, int length) throws IOException {
             ByteBuffer view = frame.duplicate();
-            view.clear();
+            view.clear().limit(length);
             while (view.hasRemaining()) {
                 channel.write(view);
             }

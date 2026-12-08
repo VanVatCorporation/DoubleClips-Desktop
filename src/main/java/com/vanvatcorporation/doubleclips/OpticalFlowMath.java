@@ -79,6 +79,8 @@ public final class OpticalFlowMath {
      * cut should do, so the limits are on the cautious side.
      */
     public static boolean isSceneCut(ByteBuffer a, ByteBuffer b, int width, int height) {
+        // YUV frames (see YuvFrames): the brightness is the Y plane itself, limited range.
+        final boolean yuv = YuvFrames.info(a) != null && YuvFrames.info(b) != null;
         final int cols = 32, rows = 18, sub = 4;
         if (width < cols || height < rows) return false;
         double total = 0;
@@ -92,8 +94,16 @@ public final class OpticalFlowMath {
                     for (int sx = 0; sx < sub; sx++) {
                         int x = (int) ((cx + (sx + 0.5) / sub) * width / cols);
                         int y = (int) ((cy + (sy + 0.5) / sub) * height / rows);
-                        int at = (y * width + x) * 4;
-                        double la = luma(pa, at), lb = luma(pb, at);
+                        double la, lb;
+                        if (yuv) {
+                            int at = y * width + x;
+                            la = yLuma(pa, at);
+                            lb = yLuma(pb, at);
+                        } else {
+                            int at = (y * width + x) * 4;
+                            la = luma(pa, at);
+                            lb = luma(pb, at);
+                        }
                         sa += la;
                         sb += lb;
                         ha[Math.min(bins - 1, (int) (la * bins))]++;
@@ -107,6 +117,11 @@ public final class OpticalFlowMath {
         double histogram = 0, n = (double) cols * rows * sub * sub;
         for (int i = 0; i < bins; i++) histogram += Math.abs(ha[i] - hb[i]) / n;
         return histogram / 2 > SCENE_CUT_HISTOGRAM;
+    }
+
+    private static double yLuma(ByteBuffer yuv, int at) {
+        double y = ((yuv.get(at) & 0xFF) - 16) / 219.0;
+        return Math.min(1.0, Math.max(0.0, y));
     }
 
     private static double luma(ByteBuffer rgba, int at) {

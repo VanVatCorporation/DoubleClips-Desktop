@@ -1,0 +1,343 @@
+package com.vanvatcorporation.doubleclips;
+
+import java.nio.ByteBuffer;
+
+import static org.lwjgl.opengl.GL33.*;
+
+/**
+ * The GPU half of {@link YuvFrames}: YUV 4:2:0 frames become RGBA textures on the GPU, and the finished canvas becomes YUV 4:2:0
+ * on the GPU before it is read back for the encoder. Both used to be done per pixel on the CPU by ffmpeg (and the canvas had to be
+ * flipped by ffmpeg too). Must only be used on the thread that owns the current GL context (one per worker process).
+ */
+final class GlYuv {
+
+    private GlYuv() {}
+
+    private static final String VERTEX =
+            "#version 330 core\n" +
+            "void main() {\n" +
+            "    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);\n" +   // one triangle over the target
+            "    gl_Position = vec4(p, 0.0, 1.0);\n" +
+            "}\n";
+
+    /** YUV 4:2:0 limited range -> RGB, the same formula ffmpeg's swscale uses (Kr / Kb of the source's matrix). */
+    private static final String TO_RGB =
+            "#version 330 core\n" +
+            "uniform sampler2D uY, uU, uV;\n" +
+            "uniform vec2 uK;\n" +             // Kr, Kb
+            "out vec4 fragColor;\n" +
+            "void main() {\n" +
+            "    ivec2 p = ivec2(gl_FragCoord.xy);\n" +
+            "    ivec2 c = p / 2;\n" +              // each chroma sample covers its 2 x 2 pixels, as ffmpeg's yuv420p -> rgba does
+            "    float y = (texelFetch(uY, p, 0).r * 255.0 - 16.0) / 219.0;\n" +
+            "    float cb = (texelFetch(uU, c, 0).r * 255.0 - 128.0) / 224.0;\n" +
+            "    float cr = (texelFetch(uV, c, 0).r * 255.0 - 128.0) / 224.0;\n" +
+            "    float kr = uK.x, kb = uK.y, kg = 1.0 - kr - kb;\n" +
+            "    float r = y + 2.0 * (1.0 - kr) * cr;\n" +
+            "    float b = y + 2.0 * (1.0 - kb) * cb;\n" +
+            "    float g = (y - kr * r - kb * b) / kg;\n" +
+            "    fragColor = vec4(clamp(vec3(r, g, b), 0.0, 1.0), 1.0);\n" +
+            "}\n";
+
+    /**
+     * Canvas -> one plane of YUV 4:2:0, BT.709 limited range, top row first (the canvas texture is bottom-up, glReadPixels reads
+     * bottom-up: the flip happens here). A chroma sample is the average of its 2 x 2 pixels (one bilinear tap on their shared corner).
+     */
+    private static final String TO_YUV =
+            "#version 330 core\n" +
+            "uniform sampler2D uSrc;\n" +
+            "uniform vec2 uSrcSize;\n" +
+            "uniform int uPlane;\n" +          // 0 = Y, 1 = U (Cb), 2 = V (Cr)
+            "out vec4 fragColor;\n" +
+            "const vec3 K = vec3(0.2126, 0.7152, 0.0722);\n" +
+            "void main() {\n" +
+            "    vec2 p = uPlane == 0 ? gl_FragCoord.xy : floor(gl_FragCoord.xy) * 2.0 + 1.0;\n" +
+            "    vec2 src = vec2(p.x, uSrcSize.y - p.y) / uSrcSize;\n" +
+            "    vec3 rgb = clamp(texture(uSrc, src).rgb, 0.0, 1.0);\n" +
+            "    float y = dot(rgb, K);\n" +
+            "    float v;\n" +
+            "    if (uPlane == 0) v = 16.0 + 219.0 * y;\n" +
+            "    else if (uPlane == 1) v = 128.0 + 224.0 * (rgb.b - y) / 1.8556;\n" +
+            "    else v = 128.0 + 224.0 * (rgb.r - y) / 1.5748;\n" +
+            "    fragColor = vec4(v / 255.0, 0.0, 0.0, 1.0);\n" +
+            "}\n";
+
+    // ---- shared GL objects (one context per process) ------------------------------------------------
+
+    private static int toRgbProgram = 0, uY, uU, uV, uK;
+    private static int toYuvProgram = 0, uSrc, uSrcSize, uPlane;
+    private static int emptyVao = 0, uploadFbo = 0;
+    private static int planeW = -1, planeH = -1;
+    private static final int[] planes = new int[3];
+    private static boolean broken = false;
+
+    private static int program(String fragment) {
+        int vs = compile(GL_VERTEX_SHADER, VERTEX), fs = compile(GL_FRAGMENT_SHADER, fragment);
+        int prog = glCreateProgram();
+        glAttachShader(prog, vs);
+        glAttachShader(prog, fs);
+        glLinkProgram(prog);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        if (glGetProgrami(prog, GL_LINK_STATUS) == GL_FALSE) {
+            String log = glGetProgramInfoLog(prog);
+            glDeleteProgram(prog);
+            throw new RuntimeException("YUV program link failed: " + log);
+        }
+        return prog;
+    }
+
+    private static int compile(int type, String src) {
+        int s = glCreateShader(type);
+        glShaderSource(s, src);
+        glCompileShader(s);
+        if (glGetShaderi(s, GL_COMPILE_STATUS) == GL_FALSE) {
+            String log = glGetShaderInfoLog(s);
+            glDeleteShader(s);
+            throw new RuntimeException("YUV shader compile failed: " + log);
+        }
+        return s;
+    }
+
+    private static int planeTexture(int w, int h) {
+        int tex = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return tex;
+    }
+
+    /** The state a pass changes, put back afterwards so callers (compositor, optical flow) see nothing. */
+    private static final class Saved {
+        final int drawFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), readFbo = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        final int program = glGetInteger(GL_CURRENT_PROGRAM), vao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
+        final int activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
+        final int[] textures = new int[3];
+        final int[] viewport = new int[4];
+        final boolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
+        final int packBuffer = glGetInteger(GL_PIXEL_PACK_BUFFER_BINDING), unpackBuffer = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+
+        Saved() {
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            for (int i = 0; i < 3; i++) {
+                glActiveTexture(GL_TEXTURE0 + i);
+                textures[i] = glGetInteger(GL_TEXTURE_BINDING_2D);
+            }
+        }
+
+        void restore() {
+            for (int i = 0; i < 3; i++) {
+                glActiveTexture(GL_TEXTURE0 + i);
+                glBindTexture(GL_TEXTURE_2D, textures[i]);
+            }
+            glActiveTexture(activeTexture);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+            glUseProgram(program);
+            glBindVertexArray(vao);
+            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+            if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, packBuffer);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
+        }
+    }
+
+    // ---- frames in --------------------------------------------------------------------------------
+
+    /**
+     * When {@code frame} is a YUV frame (see {@link YuvFrames}), makes {@code target} (an RGBA texture of the frame's size) hold it
+     * as RGB and returns true. Returns false for an RGBA frame (the caller uploads it as before) or when this GPU can't do the
+     * pass, in which case the frame is drawn as grey: never expected on a GL 3.3 driver.
+     */
+    static boolean upload(int target, ByteBuffer frame) {
+        YuvFrames.Info info = YuvFrames.info(frame);
+        if (info == null) return false;
+        if (broken) return true;
+        Saved saved = new Saved();
+        try {
+            if (toRgbProgram == 0) {
+                toRgbProgram = program(TO_RGB);
+                uY = glGetUniformLocation(toRgbProgram, "uY");
+                uU = glGetUniformLocation(toRgbProgram, "uU");
+                uV = glGetUniformLocation(toRgbProgram, "uV");
+                uK = glGetUniformLocation(toRgbProgram, "uK");
+            }
+            if (emptyVao == 0) emptyVao = glGenVertexArrays();
+            if (uploadFbo == 0) uploadFbo = glGenFramebuffers();
+            int w = info.width, h = info.height, cw = info.chromaWidth(), ch = info.chromaHeight();
+            if (planeW != w || planeH != h) {
+                for (int i = 0; i < 3; i++) if (planes[i] != 0) glDeleteTextures(planes[i]);
+                planes[0] = planeTexture(w, h);
+                planes[1] = planeTexture(cw, ch);
+                planes[2] = planeTexture(cw, ch);
+                planeW = w;
+                planeH = h;
+            }
+
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            ByteBuffer view = frame.duplicate();
+            int[] offsets = {0, info.lumaBytes(), info.lumaBytes() + info.chromaBytes()};
+            int[] sizes = {info.lumaBytes(), info.chromaBytes(), info.chromaBytes()};
+            for (int i = 0; i < 3; i++) {
+                view.limit(offsets[i] + sizes[i]).position(offsets[i]);
+                glActiveTexture(GL_TEXTURE0 + i);
+                glBindTexture(GL_TEXTURE_2D, planes[i]);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, i == 0 ? w : cw, i == 0 ? h : ch, GL_RED, GL_UNSIGNED_BYTE, view.slice());
+            }
+
+            glBindFramebuffer(GL_FRAMEBUFFER, uploadFbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+            glViewport(0, 0, w, h);
+            glDisable(GL_BLEND);
+            glDisable(GL_SCISSOR_TEST);
+            glUseProgram(toRgbProgram);
+            glUniform1i(uY, 0);
+            glUniform1i(uU, 1);
+            glUniform1i(uV, 2);
+            glUniform2f(uK, (float) info.matrix.kr, (float) info.matrix.kb);
+            glBindVertexArray(emptyVao);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        } catch (RuntimeException e) {
+            broken = true;
+            System.err.println("LOG YUV upload unavailable on this GPU: " + e.getMessage());
+        } finally {
+            saved.restore();
+        }
+        return true;
+    }
+
+    // ---- canvas out --------------------------------------------------------------------------------
+
+    /**
+     * Reads the canvas back as yuv420p (BT.709, limited range, top row first) through two pixel buffers: {@link #submit} queues
+     * the conversion and the read and returns at once; {@link #collect} hands over the OLDEST queued frame, waiting only if the
+     * GPU hasn't finished it. So the GPU draws frame N + 1 while frame N is copied out and encoded.
+     */
+    static final class Reader {
+        private final int width, height, cw, ch, bytes;
+        private final int[] planeTex = new int[3], planeFbo = new int[3];
+        private final int[] pbo = new int[2];
+        private final long[] fence = new long[2];
+        private int next = 0, pending = 0;
+
+        Reader(int width, int height) {
+            if (toYuvProgram == 0) {
+                toYuvProgram = program(TO_YUV);
+                uSrc = glGetUniformLocation(toYuvProgram, "uSrc");
+                uSrcSize = glGetUniformLocation(toYuvProgram, "uSrcSize");
+                uPlane = glGetUniformLocation(toYuvProgram, "uPlane");
+            }
+            if (emptyVao == 0) emptyVao = glGenVertexArrays();
+            this.width = width;
+            this.height = height;
+            this.cw = (width + 1) / 2;
+            this.ch = (height + 1) / 2;
+            this.bytes = YuvFrames.frameBytes(width, height);
+            Saved saved = new Saved();
+            try {
+                for (int i = 0; i < 3; i++) {
+                    planeTex[i] = planeTexture(i == 0 ? width : cw, i == 0 ? height : ch);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                    planeFbo[i] = glGenFramebuffers();
+                    glBindFramebuffer(GL_FRAMEBUFFER, planeFbo[i]);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, planeTex[i], 0);
+                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                        throw new RuntimeException("YUV plane framebuffer incomplete");
+                    }
+                }
+                for (int i = 0; i < 2; i++) {
+                    pbo[i] = glGenBuffers();
+                    glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo[i]);
+                    glBufferData(GL_PIXEL_PACK_BUFFER, bytes, GL_STREAM_READ);
+                }
+            } finally {
+                saved.restore();
+            }
+        }
+
+        int frameBytes() { return bytes; }
+
+        int pending() { return pending; }
+
+        /** Converts {@code canvasTexture} (width x height, bottom-up RGBA) and starts reading it into the next free buffer. */
+        void submit(int canvasTexture) {
+            if (pending >= 2) throw new IllegalStateException("collect before submitting a third frame");
+            Saved saved = new Saved();
+            try {
+                glDisable(GL_BLEND);
+                glDisable(GL_SCISSOR_TEST);
+                glUseProgram(toYuvProgram);
+                glBindVertexArray(emptyVao);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, canvasTexture);
+                glUniform1i(uSrc, 0);
+                glUniform2f(uSrcSize, width, height);
+                for (int i = 0; i < 3; i++) {
+                    glBindFramebuffer(GL_FRAMEBUFFER, planeFbo[i]);
+                    glViewport(0, 0, i == 0 ? width : cw, i == 0 ? height : ch);
+                    glUniform1i(uPlane, i);
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                }
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo[next]);
+                long offset = 0;
+                for (int i = 0; i < 3; i++) {
+                    int pw = i == 0 ? width : cw, ph = i == 0 ? height : ch;
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, planeFbo[i]);
+                    glReadPixels(0, 0, pw, ph, GL_RED, GL_UNSIGNED_BYTE, offset);
+                    offset += (long) pw * ph;
+                }
+                fence[next] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                glFlush();
+            } finally {
+                saved.restore();
+            }
+            next ^= 1;
+            pending++;
+        }
+
+        /** Copies the oldest submitted frame into {@code out} (capacity >= {@link #frameBytes()}); position 0, limit = the frame. */
+        void collect(ByteBuffer out) {
+            if (pending == 0) throw new IllegalStateException("nothing submitted");
+            int slot = (next + 2 - pending) & 1;
+            while (true) {
+                int r = glClientWaitSync(fence[slot], GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
+                if (r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED) break;
+                if (r == GL_WAIT_FAILED) throw new RuntimeException("glClientWaitSync failed");
+            }
+            glDeleteSync(fence[slot]);
+            fence[slot] = 0;
+            int packBefore = glGetInteger(GL_PIXEL_PACK_BUFFER_BINDING);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo[slot]);
+            ByteBuffer mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT);
+            if (mapped == null) {
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, packBefore);
+                throw new RuntimeException("glMapBufferRange failed");
+            }
+            out.clear();
+            out.put(mapped);
+            out.flip();
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, packBefore);
+            pending--;
+        }
+
+        void close() {
+            for (int i = 0; i < 2; i++) {
+                if (fence[i] != 0) glDeleteSync(fence[i]);
+                glDeleteBuffers(pbo[i]);
+            }
+            for (int i = 0; i < 3; i++) {
+                glDeleteFramebuffers(planeFbo[i]);
+                glDeleteTextures(planeTex[i]);
+            }
+        }
+    }
+}
