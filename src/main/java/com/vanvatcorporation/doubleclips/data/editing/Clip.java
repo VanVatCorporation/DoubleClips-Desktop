@@ -556,12 +556,22 @@ public class Clip implements Serializable, UnknownKeysHolder {
     }
 
     /**
+     * The clip's media name as a single flat file-name part for the files in Cutouts: no extension and no folder part (a clip name
+     * can carry one, e.g. {@code EditResources/pic.png}; used as it is it would point into a Cutouts subfolder that does not exist).
+     */
+    public String getCutoutBase() {
+        String name = clipName.replace('\\', '/');
+        String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        return base.replace('/', '_').replace(':', '_');
+    }
+
+    /**
      * Where this clip's cut-out (Remove Background) lives: a PNG with transparency for a picture; for a video a ProRes 4444 movie
      * with transparency, whose black-and-white mask video sits next to it as {@code <this path>.mp4} (the FFmpeg export joins the
      * mask to the video itself). Same layout as Android.
      */
     public String getCutoutPath(String projectPath) {
-        String base = clipName.contains(".") ? clipName.substring(0, clipName.lastIndexOf('.')) : clipName;
+        String base = getCutoutBase();
         String extension = type == ClipType.VIDEO ? ".mov" : ".png"; // a video's ".mov" is only a name: its cut-out is the mask video next to it (+ ".mp4")
         return IOHelper.CombinePath(projectPath, "Cutouts", base + "_cutout_" + getCutoutKey() + extension);
     }
