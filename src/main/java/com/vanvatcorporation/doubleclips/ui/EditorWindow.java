@@ -4507,7 +4507,13 @@ public class EditorWindow extends Stage implements PropertyContext {
         MenuItem join = new MenuItem(I18n.t("Join clips"));
         join.setDisable(selectedClips.size() != 2);
         join.setOnAction(e -> handleJoinSelection());
-        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join);
+        MenuItem exportClip = new MenuItem(I18n.t("Export clip..."));
+        exportClip.setDisable(selectedClips.isEmpty());
+        exportClip.setOnAction(e -> exportClipsToFile());
+        MenuItem importClip = new MenuItem(I18n.t("Import clip..."));
+        importClip.setOnAction(e -> importClipsFromFile());
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join,
+                new SeparatorMenuItem(), exportClip, importClip);
         menu.show(anchor, screenX, screenY);
     }
 
@@ -5351,6 +5357,58 @@ public class EditorWindow extends Stage implements PropertyContext {
         selectClips(group);
     }
 
+    /**
+     * "Export clip...": the selected clip as a JSON file, in the project file's layout (what Android's Export clip writes, so
+     * either app can import it). Several selected clips are written as a JSON array (Desktop and iOS read that; Android reads one clip).
+     */
+    private void exportClipsToFile() {
+        List<Clip> clips = orderedSelection();
+        if (clips.isEmpty()) return;
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(I18n.t("Export clip..."));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.setInitialFileName("export_clip_" + (clips.size() == 1 ? String.valueOf(clips.get(0).getClipName()).replaceAll("[\\\\/:*?\"<>|]", "_") : "selection") + ".json");   // Android's name
+        File file = chooser.showSaveDialog(this);
+        if (file == null) return;
+        try (Writer writer = new java.io.OutputStreamWriter(new java.io.FileOutputStream(file), java.nio.charset.StandardCharsets.UTF_8)) {
+            Gson pretty = com.vanvatcorporation.doubleclips.ProjectGson.forSavePretty();
+            if (clips.size() == 1) pretty.toJson(clips.get(0), writer);
+            else pretty.toJson(clips.toArray(new Clip[0]), writer);
+        } catch (Exception e) {
+            new Alert(Alert.AlertType.ERROR, I18n.t("The clip could not be saved.") + "\n\n" + e.getMessage()).show();
+        }
+    }
+
+    /**
+     * "Import clip...": a clip file goes in like a paste (its earliest clip at the playhead, on the selected track), one undo step.
+     * Its clip names a file of the project it came from: a file missing here shows as missing media.
+     */
+    private void importClipsFromFile() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(I18n.t("Import clip..."));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        File file = chooser.showOpenDialog(this);
+        if (file == null) return;
+        try {
+            String json = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            JsonElement root = new JsonParser().parse(json);
+            List<Clip> imported = new ArrayList<>();
+            if (root.isJsonArray()) {
+                for (JsonElement el : root.getAsJsonArray()) {
+                    Clip c = parseClipFromJson(el);
+                    if (c != null) imported.add(c);
+                }
+            } else {
+                Clip c = parseClipFromJson(root);
+                if (c != null) imported.add(c);
+            }
+            if (imported.isEmpty()) throw new JsonSyntaxException(I18n.t("This file is not a clip."));
+            pasteClips(imported);
+        } catch (Exception e) {
+            new Alert(Alert.AlertType.ERROR, I18n.t("The clip could not be imported.") + "\n\n" + e.getMessage()).show();
+        }
+    }
+
     /** "Export track...": the track as a JSON file, in the project file's layout (what Android's Export track writes). */
     private void exportTrackToFile(Track track) {
         if (track == null) return;
@@ -5488,6 +5546,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         @Override public void pasteHere() { handlePaste(); }
         @Override public void exportTrack(Track track) { exportTrackToFile(track); }
         @Override public void importTrack() { importTrackFromFile(); }
+        @Override public void importClip() { importClipsFromFile(); }
         @Override public void splitHere() { handleSplit(); }
     });
 
