@@ -95,6 +95,14 @@ public final class BackgroundCutout {
         return key;
     }
 
+    /**
+     * True when the cut-out is the clip's own brush work (Manual Remove Background): no model is involved, everything is kept except
+     * where the strokes erase. A clip with brush strokes is manual; one without, with the cut-out on, is automatic.
+     */
+    public static boolean isManual(Clip clip) {
+        return clip.removeBackgroundStrokes != null && !clip.removeBackgroundStrokes.isEmpty();
+    }
+
     public static boolean rawExists(Clip clip, ProjectData project) {
         File raw = rawOf(clip, project);
         return clip.type == ClipType.VIDEO ? new File(raw, "info.txt").isFile() : raw.isFile();
@@ -115,6 +123,10 @@ public final class BackgroundCutout {
         if (clip.type != ClipType.IMAGE && clip.type != ClipType.VIDEO) throw new IOException("Only pictures and videos can be cut out");
         File folder = folderOf(clip, project);
         folder.mkdirs();
+        if (isManual(clip)) {
+            finish(clip, project, progress); // the brush alone: no model, nothing to download
+            return;
+        }
         boolean needsRaw = clip.type == ClipType.IMAGE ? !rawExists(clip, project) : !rawComplete(clip, project);
         if (!needsRaw) {
             finish(clip, project, progress);
@@ -316,11 +328,24 @@ public final class BackgroundCutout {
     private static void finishImage(Clip clip, ProjectData project, File out, int[] strokes, int sw, int sh) throws Exception {
         BufferedImage picture = decodeStill(clip.getAbsolutePath(project));
         int w = picture.getWidth(), h = picture.getHeight();
-        BufferedImage raw = ImageIO.read(rawOf(clip, project));
-        if (raw == null) throw new IOException("The raw mask is unreadable");
-        int rw = raw.getWidth(), rh = raw.getHeight();
-        float[] mask = readGray(raw);
-        int[] fitted = strokes == null ? null : MaskEdge.fitStrokes(strokes, sw, sh, rw, rh);
+        int rw, rh;
+        float[] mask;
+        int[] fitted;
+        if (isManual(clip) && strokes != null) {
+            // Manual: everything is kept (a white mask as large as the strokes' picture); the brush erases what it marked
+            rw = sw;
+            rh = sh;
+            mask = new float[rw * rh];
+            java.util.Arrays.fill(mask, 1f);
+            fitted = strokes;
+        } else {
+            BufferedImage raw = ImageIO.read(rawOf(clip, project));
+            if (raw == null) throw new IOException("The raw mask is unreadable");
+            rw = raw.getWidth();
+            rh = raw.getHeight();
+            mask = readGray(raw);
+            fitted = strokes == null ? null : MaskEdge.fitStrokes(strokes, sw, sh, rw, rh);
+        }
         mask = MaskEdge.apply(mask, rw, rh, clip.removeBackgroundFeather, clip.removeBackgroundShift, clip.removeBackgroundSharpness, fitted);
         float[] alpha = MaskEdge.resize(mask, rw, rh, w, h);
         int[] argb = picture.getRGB(0, 0, w, h, null, 0, w);
@@ -333,7 +358,59 @@ public final class BackgroundCutout {
         if (!ImageIO.write(cut, "png", out)) throw new IOException("Could not write the cut-out");
     }
 
+    /** Manual Remove Background of a video: one still mask (everything kept except the strokes), held for the whole length of the file. */
+    private static void finishManualVideo(Clip clip, ProjectData project, File out, int[] strokes, int sw, int sh) throws Exception {
+        String source = clip.getAbsolutePath(project);
+        BufferedImage first = decodeStill(source);
+        int width = first.getWidth(), height = first.getHeight();
+        double fps = readFps(source);
+        double duration = clip.originalDuration > 0 ? clip.originalDuration : readDuration(source);
+        float[] mask = new float[sw * sh];
+        java.util.Arrays.fill(mask, 1f);
+        mask = MaskEdge.apply(mask, sw, sh, clip.removeBackgroundFeather, clip.removeBackgroundShift, clip.removeBackgroundSharpness, strokes);
+        File work = new File(folderOf(clip, project), baseOf(clip) + "_cutout_manual_" + Long.toHexString(System.nanoTime()));
+        if (!work.mkdirs()) throw new IOException("Could not create " + work);
+        try {
+            File still = new File(work, "mask.png");
+            writeGray(mask, sw, sh, still);
+            File mp4 = new File(out.getPath() + ".mp4");
+            File part = new File(mp4.getPath() + ".part.mp4");
+            List<String> args = new ArrayList<>(List.of("-y", "-loop", "1", "-framerate", String.valueOf(fps), "-t",
+                    String.format(java.util.Locale.US, "%.3f", duration + 1.0), "-i", still.getPath(), "-vf",
+                    "format=gray,scale=" + width + ":" + height + ":flags=bicubic:in_range=full:out_range=full,fps=" + fps + ",format=yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-color_range", "pc", part.getPath()));
+            ffmpeg(args);
+            Files.move(part.toPath(), mp4.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            deleteFolder(work);
+        }
+    }
+
+    /** The video's length in seconds (0 when unknown). */
+    static double readDuration(String source) {
+        try {
+            List<String> command = new ArrayList<>(List.of(FFmpegEditNative.getFfmpegPath(), "-hide_banner", "-i", source));
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            StringBuilder text = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) text.append(line).append('\n');
+            }
+            process.waitFor();
+            Matcher m = Pattern.compile("Duration: (\\d+):(\\d+):(\\d+(?:\\.\\d+)?)").matcher(text);
+            if (m.find()) return Integer.parseInt(m.group(1)) * 3600.0 + Integer.parseInt(m.group(2)) * 60.0 + Double.parseDouble(m.group(3));
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
+            // unknown
+        }
+        return 0.0;
+    }
+
     private static void finishVideo(Clip clip, ProjectData project, File out, int[] strokes, int sw, int sh, DoubleConsumer progress) throws Exception {
+        if (isManual(clip) && strokes != null) {
+            finishManualVideo(clip, project, out, strokes, sw, sh);
+            progress.accept(1.0);
+            return;
+        }
         File rawDir = rawOf(clip, project);
         RawInfo info = readInfo(rawDir);
         if (info == null) throw new IOException("The raw mask is missing");

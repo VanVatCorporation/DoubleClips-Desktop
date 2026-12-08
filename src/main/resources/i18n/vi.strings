@@ -906,3 +906,7 @@
 "Could not save the strokes" = "Không lưu được nét cọ";
 "Cut out the whole original" = "Tách nền toàn bộ video gốc";
 "On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)." = "Bật: tách nền cả tệp một lần, mọi clip dùng cùng tệp này đều dùng lại được. Tắt: chỉ xử lý đoạn clip này đang dùng (phần đã xử lý cho clip khác sẽ được tái sử dụng).";
+"Auto Remove Background" = "Tự động tách nền";
+"Manual Remove Background" = "Tách nền thủ công";
+"The background could not be removed" = "Không thể tách nền";
+"Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round." = "Tô đỏ vào phần cần xóa và tô xanh vào phần cần giữ. Với video, nét cọ áp dụng cho mọi khung hình. Dùng cọ sẽ thay thế Tự động tách nền, và ngược lại.";
