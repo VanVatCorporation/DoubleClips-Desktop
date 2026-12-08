@@ -54,15 +54,20 @@ final class BackgroundSection {
      * progress shows as "Applying Remove background..." over the preview; a failure turns the switch back off.
      */
     private void startCutout(Clip clip, ToggleButton toggle) {
+        startCutout(clip, toggle, false);
+    }
+
+    /** {@code force}: finish it again even though it exists (the Edge sliders or the brush strokes changed). */
+    private void startCutout(Clip clip, ToggleButton toggle, boolean force) {
         final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
         if (project == null || (clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE
                 && clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO)) return;
-        if (com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, project)) return;
+        if (!force && com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, project)) return;
         final com.vanvatcorporation.doubleclips.ClipProcessingTracker.Job job = com.vanvatcorporation.doubleclips.ClipProcessingTracker.get()
                 .begin(clip, com.vanvatcorporation.doubleclips.ClipProcessingTracker.REMOVE_BACKGROUND);
         Thread worker = new Thread(() -> {
             try {
-                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.make(clip, project, job::progress);
+                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, project, job::progress);
                 job.finish();
                 javafx.application.Platform.runLater(context::refreshTimelineUI);
             } catch (Exception e) {
@@ -77,6 +82,75 @@ final class BackgroundSection {
         }, "remove-background");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /** Feather / Edge / Sharpness sliders and the brush button of the cut-out. Each change is one undo step and finishes the cut-out again. */
+    private VBox edgeControls(Clip clip, ToggleButton toggle) {
+        VBox box = new VBox(8);
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Feather"), 0, 100, () -> clip.removeBackgroundFeather, v -> clip.removeBackgroundFeather = v));
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Edge"), -100, 100, () -> clip.removeBackgroundShift, v -> clip.removeBackgroundShift = v));
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Sharpness"), 0, 100, () -> clip.removeBackgroundSharpness, v -> clip.removeBackgroundSharpness = v));
+        Button brush = new Button(I18n.t("Brush…"));
+        brush.getStyleClass().add("tool-button");
+        brush.setOnAction(e -> {
+            final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
+            if (project == null) return;
+            double inSource = Math.max(0.0, clip.startClipTrim + (context.getCurrentTime() - clip.startTime));
+            javafx.stage.Window owner = brush.getScene() == null ? null : brush.getScene().getWindow();
+            BackgroundBrushWindow.show(owner, clip, project, inSource, changed -> {
+                if (changed && clip.removeBackground) startCutout(clip, toggle, true);
+            });
+        });
+        box.getChildren().addAll(brush, note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame."));
+        return box;
+    }
+
+    private VBox edgeSlider(Clip clip, ToggleButton toggle, String title, double min, double max,
+                            java.util.function.Supplier<Float> getter, java.util.function.Consumer<Float> setter) {
+        Label label = new Label(title);
+        label.getStyleClass().add("text-muted");
+        label.setStyle("-fx-font-size: 11px;");
+        Label number = new Label(String.valueOf(Math.round(getter.get())));
+        number.setStyle("-fx-font-size: 11px;");
+        number.setMinWidth(30);
+        number.setAlignment(Pos.CENTER_RIGHT);
+        Slider slider = new Slider(min, max, getter.get());
+        slider.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        final boolean[] fromCode = {false};
+        Runnable commit = () -> {
+            final float old = getter.get();
+            final float now = Math.round((float) slider.getValue());
+            if (Math.abs(now - old) < 0.5f) return;
+            context.executePropertyChange("Change Remove Background " + title, () -> {
+                setter.accept(now);
+                fromCode[0] = true;
+                slider.setValue(now);
+                number.setText(String.valueOf(Math.round(now)));
+                fromCode[0] = false;
+                startCutout(clip, toggle, true);
+                context.saveProject();
+            }, () -> {
+                setter.accept(old);
+                fromCode[0] = true;
+                slider.setValue(old);
+                number.setText(String.valueOf(Math.round(old)));
+                fromCode[0] = false;
+                startCutout(clip, toggle, true);
+                context.saveProject();
+            });
+        };
+        slider.valueProperty().addListener((o, was, now) -> {
+            number.setText(String.valueOf(Math.round(now.floatValue())));
+            if (!fromCode[0] && !slider.isValueChanging()) commit.run();
+        });
+        slider.valueChangingProperty().addListener((o, was, changing) -> {
+            if (!changing) commit.run();
+        });
+        HBox row = new HBox(8, label, slider, number);
+        row.setAlignment(Pos.CENTER_LEFT);
+        label.setMinWidth(62);
+        return new VBox(row);
     }
 
     VBox build(Clip clip) {
@@ -111,6 +185,16 @@ final class BackgroundSection {
         });
         cutout.getChildren().addAll(cutoutLabel, spacer, toggle);
         box.getChildren().add(cutout);
+
+        // ---- the Edge controls and the brush, while the cut-out is on
+        VBox edge = edgeControls(clip, toggle);
+        edge.setVisible(clip.removeBackground);
+        edge.setManaged(clip.removeBackground);
+        toggle.selectedProperty().addListener((o, was, now) -> {
+            edge.setVisible(now);
+            edge.setManaged(now);
+        });
+        box.getChildren().add(edge);
 
         // ---- the chroma keys
         List<ChromaKey> keys = clip.chromaKeys == null ? new ArrayList<>() : clip.chromaKeys;
