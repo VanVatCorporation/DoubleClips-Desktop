@@ -837,7 +837,8 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, gl.texture);
-        if (newPixels != null) {
+        // A YUV frame is turned into RGB on the GPU right into the layer (GlYuv); an RGBA one is uploaded as it is.
+        if (newPixels != null && !GlYuv.upload(gl.texture, newPixels)) {
             ByteBuffer view = newPixels.duplicate();
             view.clear();
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gl.width, gl.height, GL_RGBA, GL_UNSIGNED_BYTE, view);
@@ -1640,6 +1641,30 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         useStraightBlend();
     }
 
+    private GlYuv.Reader yuvReader;
+    private boolean yuvReaderBroken = false;
+
+    @Override
+    public OpenGLTimelineExporter.YuvReadback yuvReadback() {
+        if (yuvReaderBroken) return null;
+        if (yuvReader == null) {
+            try {
+                yuvReader = new GlYuv.Reader(width, height);
+            } catch (RuntimeException e) {
+                yuvReaderBroken = true;
+                System.err.println("LOG GPU YUV readback unavailable, the encoder converts the frames: " + e.getMessage());
+                return null;
+            }
+        }
+        final GlYuv.Reader reader = yuvReader;
+        return new OpenGLTimelineExporter.YuvReadback() {
+            @Override public int frameBytes() { return reader.frameBytes(); }
+            @Override public int pending() { return reader.pending(); }
+            @Override public void submit() { reader.submit(colorTex); }
+            @Override public void collect(ByteBuffer out) { reader.collect(out); }
+        };
+    }
+
     @Override
     public void readFrame(ByteBuffer out) {
         out.clear();
@@ -1648,6 +1673,10 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     }
 
     void close() {
+        if (yuvReader != null) {
+            yuvReader.close();
+            yuvReader = null;
+        }
         for (GlTarget t : scratch) {
             if (t != null) {
                 glDeleteTextures(t.texture);

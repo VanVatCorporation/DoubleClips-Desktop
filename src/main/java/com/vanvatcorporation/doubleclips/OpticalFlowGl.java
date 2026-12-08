@@ -294,9 +294,12 @@ final class OpticalFlowGl {
             // one of the two frames as it is
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, s.layerTexture);
-            ByteBuffer view = (mode == OpticalFlowMath.Mode.FIRST ? prev : next).duplicate();
-            view.clear();
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, view);
+            ByteBuffer frame = mode == OpticalFlowMath.Mode.FIRST ? prev : next;
+            if (!GlYuv.upload(s.layerTexture, frame)) {          // a YUV frame is converted on the GPU (GlYuv)
+                ByteBuffer view = frame.duplicate();
+                view.clear();
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, view);
+            }
         } else {
             if (s.uploadedPair != pairId) {
                 upload(s.texA, s, prev);
@@ -531,6 +534,7 @@ final class OpticalFlowGl {
     private static void upload(int texture, State s, ByteBuffer pixels) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture);
+        if (GlYuv.upload(texture, pixels)) return;            // a YUV frame is converted on the GPU (GlYuv)
         ByteBuffer view = pixels.duplicate();
         view.clear();
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, view);

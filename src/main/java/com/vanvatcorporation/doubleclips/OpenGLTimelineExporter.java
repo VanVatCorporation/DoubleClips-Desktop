@@ -179,6 +179,36 @@ public final class OpenGLTimelineExporter {
 
         /** Reads the finished canvas back: RGBA, rows BOTTOM-first (glReadPixels order). */
         void readFrame(ByteBuffer out);
+
+        /** Reading the canvas back as yuv420p, converted on the GPU and read asynchronously; null when this compositor can't. */
+        default YuvReadback yuvReadback() {
+            return null;
+        }
+    }
+
+    /**
+     * The finished canvas as yuv420p (BT.709 limited range, top row first), ready for the encoder as it is. Two frames can be in
+     * flight: {@link #submit} after drawing a frame, {@link #collect} to take the OLDEST one out.
+     */
+    public interface YuvReadback {
+        int frameBytes();
+
+        int pending();
+
+        void submit();
+
+        void collect(ByteBuffer out);
+    }
+
+    private static void writeEncoded(OpenGLFrameIO.VideoEncoder encoder, ByteBuffer frame, int frameIndex) throws IOException {
+        try {
+            encoder.writeFrame(frame, frame.capacity());
+        } catch (IOException e) {
+            // The pipe closing means the encoder died; its own stderr says why.
+            String detail = encoder.errorTail();
+            throw new IOException("Encoder stopped accepting frames at frame " + frameIndex
+                    + (detail.isEmpty() ? "" : ":\n" + detail), e);
+        }
     }
 
     /** Draws one clip's DrawCommand into whatever the compositor is pointed at; true if something was drawn. */
@@ -378,9 +408,14 @@ public final class OpenGLTimelineExporter {
 
         prepareClipAnimations(timeline, listener);
 
+        // The canvas goes to the encoder as yuv420p made on the GPU (read asynchronously, so the GPU draws the next frame while
+        // this one is encoded); only a compositor that can't do that falls back to RGBA converted and flipped by ffmpeg.
+        YuvReadback yuv = compositor.yuvReadback();
         OpenGLFrameIO.VideoEncoder encoder = new OpenGLFrameIO.VideoEncoder(
-                ffmpegPath, width, height, frameRate, encoderArgs, outputPath);
-        ByteBuffer pixelBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+                ffmpegPath, width, height, frameRate, encoderArgs, outputPath, yuv != null);
+        ByteBuffer pixelBuffer = ByteBuffer.allocateDirect(yuv != null ? yuv.frameBytes() : width * height * 4).order(ByteOrder.nativeOrder());
+        log(listener, yuv != null ? "Canvas read back as YUV on the GPU" : "Canvas read back as RGBA");
+        int written = 0;
 
         int frameIndex = 0;
         boolean completed = false;
@@ -413,14 +448,15 @@ public final class OpenGLTimelineExporter {
 
                 drawFrameLayers(compositor, layers, outputTimeSeconds, 1f, renderer::render);
 
-                compositor.readFrame(pixelBuffer);
-                try {
-                    encoder.writeFrame(pixelBuffer);
-                } catch (IOException e) {
-                    // The pipe closing means the encoder died; its own stderr says why.
-                    String detail = encoder.errorTail();
-                    throw new IOException("Encoder stopped accepting frames at frame " + frameIndex
-                            + (detail.isEmpty() ? "" : ":\n" + detail), e);
+                if (yuv != null) {
+                    yuv.submit();
+                    if (yuv.pending() > 1) {
+                        yuv.collect(pixelBuffer);
+                        writeEncoded(encoder, pixelBuffer, written++);
+                    }
+                } else {
+                    compositor.readFrame(pixelBuffer);
+                    writeEncoded(encoder, pixelBuffer, written++);
                 }
 
                 if (listener != null) {
@@ -429,6 +465,11 @@ public final class OpenGLTimelineExporter {
                         log(listener, String.format(Locale.US, "frame %d/%d (t=%.2fs)", frameIndex, totalFrames, outputTimeSeconds));
                     }
                 }
+            }
+            // The frames still on their way back from the GPU.
+            while (yuv != null && yuv.pending() > 0) {
+                yuv.collect(pixelBuffer);
+                writeEncoded(encoder, pixelBuffer, written++);
             }
             completed = frameIndex >= totalFrames;
             if (listener != null) listener.onProgress(frameIndex, totalFrames);
