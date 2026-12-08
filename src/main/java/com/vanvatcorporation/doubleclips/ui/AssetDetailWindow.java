@@ -81,14 +81,42 @@ public final class AssetDetailWindow {
         this.asset = asset;
         this.target = target;
 
-        VBox root = new VBox(12);
-        root.setPadding(new Insets(20));
-        root.getChildren().addAll(buildPreviewArea(), buildDetails(), buildTree(), buildActions(), notice, buildDisclaimer());
+        Region previewArea = buildPreviewArea();
+        Region details = buildDetails();
+        Region tree = buildTree();
         stage.setOnHidden(e -> { previewGen++; disposePlayer(); });
 
-        ScrollPane scroll = new ScrollPane(root);
-        scroll.setFitToWidth(true);
-        scroll.setStyle("-fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent;");
+        final String clear = "-fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent;";
+        javafx.scene.Parent sceneRoot;
+        boolean folder = asset.kind.isFolder();
+        if (folder) {
+            // A folder: the preview on the LEFT and the details, the outline of files and the actions on the RIGHT, so a file can be
+            // picked and watched side by side without scrolling up and down.
+            VBox left = new VBox(previewArea);
+            left.setAlignment(Pos.TOP_CENTER);
+            left.setPadding(new Insets(20));
+            left.setPrefWidth(PREVIEW_W + 40);
+            left.setMinWidth(PREVIEW_W + 40);
+            left.setMaxWidth(PREVIEW_W + 40);
+            VBox right = new VBox(12, details, tree, buildActions(), notice, buildDisclaimer());
+            right.setPadding(new Insets(20, 20, 20, 0));
+            VBox.setVgrow(tree, Priority.ALWAYS);                   // the outline takes the height the window has
+            ScrollPane rightScroll = new ScrollPane(right);
+            rightScroll.setFitToWidth(true);
+            rightScroll.setFitToHeight(true);
+            rightScroll.setStyle(clear);
+            HBox split = new HBox(left, rightScroll);
+            HBox.setHgrow(rightScroll, Priority.ALWAYS);
+            sceneRoot = split;
+        } else {
+            VBox root = new VBox(12);
+            root.setPadding(new Insets(20));
+            root.getChildren().addAll(previewArea, details, tree, buildActions(), notice, buildDisclaimer());
+            ScrollPane scroll = new ScrollPane(root);
+            scroll.setFitToWidth(true);
+            scroll.setStyle(clear);
+            sceneRoot = scroll;
+        }
 
         notice.setWrapText(true);
         notice.setManaged(false);
@@ -96,7 +124,7 @@ public final class AssetDetailWindow {
 
         stage.setTitle(I18n.t(asset.kind.singular) + " - " + asset.title);
         if (owner != null) stage.initOwner(owner);
-        Scene scene = new Scene(scroll, 540, 660);
+        Scene scene = folder ? new Scene(sceneRoot, 1160, 700) : new Scene(sceneRoot, 540, 660);
         AppUi.applyAppStyles(scene);
         stage.setScene(scene);
     }
@@ -340,6 +368,7 @@ public final class AssetDetailWindow {
         javafx.scene.control.TreeView<AssetsClient.FolderEntry> tree = new javafx.scene.control.TreeView<>();
         tree.setPrefHeight(220);
         tree.setMinHeight(220);
+        VBox.setVgrow(tree, Priority.ALWAYS);
         tree.setCellFactory(v -> new javafx.scene.control.TreeCell<AssetsClient.FolderEntry>() {
             @Override protected void updateItem(AssetsClient.FolderEntry entry, boolean empty) {
                 super.updateItem(entry, empty);
