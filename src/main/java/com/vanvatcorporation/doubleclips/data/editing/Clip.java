@@ -187,6 +187,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Noise reduction by {@code audioDenoiseDb} dB (see AudioDenoise). Same keys as iOS / Android. */
     @Expose public boolean audioDenoise = false;
     @Expose public float audioDenoiseDb = 12f;
+    /** Voice clean-up of an audio clip: "echo", "enhance" or null = off (see VoiceCleanup). Same key on iOS / Android. */
+    @Expose public String voiceCleanup;
     /** Pitch shift in semitones (-12 ... 12), the duration kept. */
     @Expose public float audioPitchSemitones = 0f;
     /**
@@ -282,6 +284,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioDuck = other.audioDuck;
         this.audioDuckDb = other.audioDuckDb;
         this.audioDenoise = other.audioDenoise;
+        this.voiceCleanup = other.voiceCleanup;
         this.audioDenoiseDb = other.audioDenoiseDb;
         this.audioPitchSemitones = other.audioPitchSemitones;
         this.audioAdjustPitch = other.audioAdjustPitch;
