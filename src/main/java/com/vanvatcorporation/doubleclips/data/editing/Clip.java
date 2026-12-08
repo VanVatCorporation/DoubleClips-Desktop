@@ -541,8 +541,24 @@ public class Clip implements Serializable, UnknownKeysHolder {
         return IOHelper.CombinePath(data.getProjectPath(), "PreviewClips", baseName + extension);
     }
 
+    /**
+     * Where this clip's cut-out (Remove Background) lives: a PNG with transparency for a picture; for a video a ProRes 4444 movie
+     * with transparency, whose black-and-white mask video sits next to it as {@code <this path>.mp4} (the FFmpeg export joins the
+     * mask to the video itself). Same layout as Android.
+     */
     public String getCutoutPath(String projectPath) {
-        return IOHelper.CombinePath(projectPath, "Cutouts", clipName);
+        String base = clipName.contains(".") ? clipName.substring(0, clipName.lastIndexOf('.')) : clipName;
+        String extension = type == ClipType.VIDEO ? ".mov" : ".png";
+        return IOHelper.CombinePath(projectPath, "Cutouts", base + "_cutout" + extension);
+    }
+
+    /** The file to show or decode for this clip: its cut-out when Remove Background is on and the cut-out is made, else its own file. */
+    public String getCutoutAwarePath(ProjectData data) {
+        if (data != null && removeBackground && (type == ClipType.IMAGE || type == ClipType.VIDEO)) {
+            String cutout = getCutoutPath(data.getProjectPath());
+            if (new java.io.File(cutout).isFile()) return cutout;
+        }
+        return getAbsolutePath(data);
     }
 
     public boolean isClipTransitionAvailable() {

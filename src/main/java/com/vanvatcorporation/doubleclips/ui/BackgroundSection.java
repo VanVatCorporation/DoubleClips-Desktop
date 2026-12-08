@@ -49,6 +49,36 @@ final class BackgroundSection {
         this.context = context;
     }
 
+    /**
+     * Makes the clip's cut-out in the background when it isn't made yet (the model is downloaded first on the very first use). The
+     * progress shows as "Applying Remove background..." over the preview; a failure turns the switch back off.
+     */
+    private void startCutout(Clip clip, ToggleButton toggle) {
+        final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
+        if (project == null || (clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE
+                && clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO)) return;
+        if (com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, project)) return;
+        final com.vanvatcorporation.doubleclips.ClipProcessingTracker.Job job = com.vanvatcorporation.doubleclips.ClipProcessingTracker.get()
+                .begin(clip, com.vanvatcorporation.doubleclips.ClipProcessingTracker.REMOVE_BACKGROUND);
+        Thread worker = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.make(clip, project, job::progress);
+                job.finish();
+                javafx.application.Platform.runLater(context::refreshTimelineUI);
+            } catch (Exception e) {
+                job.fail(e.getMessage() == null ? e.toString() : e.getMessage());
+                javafx.application.Platform.runLater(() -> {
+                    clip.removeBackground = false;
+                    toggle.setSelected(false);
+                    context.refreshTimelineUI();
+                    context.saveProject();
+                });
+            }
+        }, "remove-background");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
     VBox build(Clip clip) {
         context.cancelColorPick(); // a pick left waiting by the panel that this one replaces
         VBox box = new VBox(12);
@@ -70,6 +100,7 @@ final class BackgroundSection {
             if (newValue == oldVal) return;
             context.executePropertyChange("Toggle Remove Background", () -> {
                 clip.removeBackground = newValue;
+                if (newValue) startCutout(clip, toggle);
                 context.refreshTimelineUI();
                 context.saveProject();
             }, () -> {

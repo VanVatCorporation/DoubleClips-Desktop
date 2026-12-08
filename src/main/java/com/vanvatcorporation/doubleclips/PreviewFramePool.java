@@ -540,7 +540,7 @@ final class PreviewFramePool {
                 if (clip == null || clip.type != ClipType.IMAGE) continue;
                 if (clip.startTime >= to || clip.startTime + clip.duration <= fromSeconds) continue;
                 int[] size = decodeSize(clip);
-                String path = clip.getAbsolutePath(project);
+                String path = clip.getCutoutAwarePath(project);
                 String key = imageKey(path, size);
                 if (!images.containsKey(key)) startImageDecode(path, size, key);
             }
@@ -549,7 +549,7 @@ final class PreviewFramePool {
 
     private boolean drawImage(Clip clip, OpenGLEdit.DrawCommand cmd) {
         int[] size = decodeSize(clip);
-        String path = clip.getAbsolutePath(project);
+        String path = clip.getCutoutAwarePath(project);
         String key = imageKey(path, size);
         ImageEntry image = images.get(key);
         if (image == null) {
