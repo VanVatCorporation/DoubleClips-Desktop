@@ -218,6 +218,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
      */
     @Expose public String reversedCopy;
     @Expose public boolean removeBackground;
+    /** Remove Background's Edge controls (see MaskEdge): feather 0...100, shift -100...100 (shrink / grow), sharpness 0...100. */
+    @Expose public float removeBackgroundFeather, removeBackgroundShift, removeBackgroundSharpness;
     /**
      * Colours removed from this clip's picture (the "Background" tab), see {@link ChromaKey}: up to
      * {@link ChromaKey#MAX_KEYS}, a pixel matching any of them goes transparent. null / empty = none. Desktop only.
@@ -322,6 +324,9 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.isReverse = other.isReverse;
         this.reversedCopy = other.reversedCopy;
         this.removeBackground = other.removeBackground;
+        this.removeBackgroundFeather = other.removeBackgroundFeather;
+        this.removeBackgroundShift = other.removeBackgroundShift;
+        this.removeBackgroundSharpness = other.removeBackgroundSharpness;
         this.chromaKeys = ChromaKey.copyAll(other.chromaKeys);
         this.opticalFlow = other.opticalFlow == null ? null : new ClipOpticalFlow(other.opticalFlow);
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
