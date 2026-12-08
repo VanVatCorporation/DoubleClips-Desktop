@@ -586,8 +586,10 @@ public final class OpenGLTimelineExporter {
                     if (copyLength > 0) timeOffset = ReverseMap.copyTime(copyLength, clip.originalDuration, clip.endClipTrim, 0.0);
                 }
                 try {
+                    // Remove Background: the mask video is joined to the picture while decoding (not for a reversed copy)
+                    String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
                     OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
-                            ffmpegPath, path, clip.width, clip.height, Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate);
+                            ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate, false, false);
                     if ((clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow()) {
                         source.keepPrevious(); // optical flow draws between this frame and the one before, motion blur smears along the motion since it
                     }

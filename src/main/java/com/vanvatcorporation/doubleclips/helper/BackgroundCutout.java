@@ -24,16 +24,21 @@ import java.util.regex.Pattern;
 /**
  * Makes the cut-out of a clip (Remove Background) in two steps, so the Edge sliders and the brush are quick to change:
  * <ol>
- *   <li><b>The model</b> (slow, once): the model is downloaded on first use, then finds the subject. What it found is kept as the
- *       RAW mask: a grey picture for a still ({@code <name>_cutout_raw.png}), a folder of grey frames for a video
- *       ({@code <name>_cutout_raw/}).</li>
+ *   <li><b>The model</b> (slow, kept): the model is downloaded on first use, then finds the subject. What it found is kept as the
+ *       RAW mask of the MEDIA FILE (shared by every clip of it): a grey picture for a still ({@code <name>_cutout_raw.png}), a
+ *       folder of grey frames for a video ({@code <name>_cutout_raw/}, frame {@code frame_<n>.png} is the picture at
+ *       {@code (n - 1) / maskFps} seconds). A video is only worked out where a clip needs it: the part of the file the clip shows
+ *       (or the whole file, {@link Clip#removeBackgroundWhole}); frames that exist are never worked out again, so a second clip of the
+ *       same media, or the same clip made longer, only pays for what is new.</li>
  *   <li><b>The finish</b> (quick, as often as needed): the raw mask goes through {@link MaskEdge} (the clip's Feather / Edge /
- *       Sharpness and the brush strokes of {@link #strokesFile}) and becomes the cut-out itself:
+ *       Sharpness and its brush strokes) and becomes the cut-out itself, named after what it was made from
+ *       ({@link Clip#getCutoutKey}):
  *       <ul>
  *         <li>a picture becomes a PNG with its background transparent ({@link Clip#getCutoutPath});</li>
- *         <li>a video becomes a black-and-white MASK video (white = keep) next to it, {@code <cutout path>.mp4}, which the FFmpeg
- *             export joins to the picture with {@code alphamerge}, plus a ProRes 4444 copy WITH transparency at the cut-out path
- *             itself, which the preview and the OpenGL export decode.</li>
+ *         <li>a video becomes a black-and-white MASK video (white = keep) next to it, {@code <cutout path>.mp4}, as long as the file
+ *             is (black where nothing was cut out, which costs next to nothing) so it lines up with the file's own time. The
+ *             FFmpeg export joins it to the picture with {@code alphamerge}, the preview and the OpenGL export do the same while
+ *             decoding (see {@code OpenGLFrameIO.ClipFrameSource}).</li>
  *       </ul></li>
  * </ol>
  * A video is cut out at {@link #MASK_FPS} frames a second at most and at a reduced size (the model sees 320x320 anyway); the mask
@@ -50,25 +55,44 @@ public final class BackgroundCutout {
     /** The longest side of the picture the model looks at, for a still. */
     static final int STILL_EDGE = 1024;
 
-    private static String stem(File cutout) {
-        String name = cutout.getName();
+    private static String baseOf(Clip clip) {
+        String name = clip.getClipName();
         return name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
     }
 
+    private static File folderOf(Clip clip, ProjectData project) {
+        return new File(project.getProjectPath(), "Cutouts");
+    }
+
+    /** The finished cut-out (a picture's PNG; for a video the mask video is this path + ".mp4"). */
     private static File cutoutOf(Clip clip, ProjectData project) {
         return new File(clip.getCutoutPath(project.getProjectPath()));
     }
 
-    /** The raw mask: a file for a still, a folder for a video. */
+    /** The raw mask of the media file: a file for a still, a folder for a video. Shared by every clip of the media. */
     public static File rawOf(Clip clip, ProjectData project) {
-        File out = cutoutOf(clip, project);
-        return new File(out.getParentFile(), stem(out) + (clip.type == ClipType.VIDEO ? "_raw" : "_raw.png"));
+        return new File(folderOf(clip, project), baseOf(clip) + (clip.type == ClipType.VIDEO ? "_cutout_raw" : "_cutout_raw.png"));
     }
 
-    /** The brush strokes of the clip: a PNG, red = erase, green = keep, the alpha is the strength; drawn on the clip's own picture. */
+    /** The clip's brush strokes: a PNG, red = erase, green = keep, the alpha is the strength; drawn on the clip's own picture. null = none. */
     public static File strokesFile(Clip clip, ProjectData project) {
-        File out = cutoutOf(clip, project);
-        return new File(out.getParentFile(), stem(out) + "_strokes.png");
+        if (clip.removeBackgroundStrokes == null || clip.removeBackgroundStrokes.isEmpty()) return null;
+        return new File(folderOf(clip, project), baseOf(clip) + "_strokes_" + clip.removeBackgroundStrokes + ".png");
+    }
+
+    /**
+     * Saves brush strokes (PNG bytes) under a name made from their content, so they are never overwritten (an undo just points the
+     * clip at the old key again). Returns the key to put in {@link Clip#removeBackgroundStrokes}.
+     */
+    public static String saveStrokes(Clip clip, ProjectData project, byte[] png) throws IOException {
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(png);
+        String key = String.format(java.util.Locale.US, "%08x%x", crc.getValue(), png.length);
+        File folder = folderOf(clip, project);
+        folder.mkdirs();
+        File file = new File(folder, baseOf(clip) + "_strokes_" + key + ".png");
+        if (!file.isFile()) Files.write(file.toPath(), png);
+        return key;
     }
 
     public static boolean rawExists(Clip clip, ProjectData project) {
@@ -76,10 +100,10 @@ public final class BackgroundCutout {
         return clip.type == ClipType.VIDEO ? new File(raw, "info.txt").isFile() : raw.isFile();
     }
 
-    /** True when this clip's cut-out is already made. */
+    /** True when this clip's cut-out is already made (for what it is now: its settings, strokes and, for a video, its part of the file). */
     public static boolean exists(Clip clip, ProjectData project) {
         File out = cutoutOf(clip, project);
-        if (clip.type == ClipType.VIDEO) return out.isFile() && new File(out.getPath() + ".mp4").isFile();
+        if (clip.type == ClipType.VIDEO) return new File(out.getPath() + ".mp4").isFile();
         return out.isFile();
     }
 
@@ -89,9 +113,10 @@ public final class BackgroundCutout {
      */
     public static void run(Clip clip, ProjectData project, DoubleConsumer progress) throws Exception {
         if (clip.type != ClipType.IMAGE && clip.type != ClipType.VIDEO) throw new IOException("Only pictures and videos can be cut out");
-        File folder = cutoutOf(clip, project).getParentFile();
-        if (folder != null) folder.mkdirs();
-        if (rawExists(clip, project)) {
+        File folder = folderOf(clip, project);
+        folder.mkdirs();
+        boolean needsRaw = clip.type == ClipType.IMAGE ? !rawExists(clip, project) : !rawComplete(clip, project);
+        if (!needsRaw) {
             finish(clip, project, progress);
             return;
         }
@@ -105,7 +130,7 @@ public final class BackgroundCutout {
             if (clip.type == ClipType.IMAGE) {
                 rawImage(clip.getAbsolutePath(project), rawOf(clip, project), segmenter, scaled);
             } else {
-                rawVideo(clip.getAbsolutePath(project), rawOf(clip, project), segmenter, scaled);
+                rawVideo(clip, project, segmenter, scaled);
             }
         }
         finish(clip, project, f -> progress.accept(1.0 - finishShare + f * finishShare));
@@ -129,40 +154,143 @@ public final class BackgroundCutout {
         progress.accept(1.0);
     }
 
-    private static void rawVideo(String source, File rawDir, BackgroundSegmenter segmenter, DoubleConsumer progress) throws Exception {
-        File work = new File(rawDir.getParentFile(), rawDir.getName() + "_work");
-        deleteFolder(work);
-        deleteFolder(rawDir);
-        if (!work.mkdirs()) throw new IOException("Could not create " + work);
+    /** What a video's raw mask folder says about itself ({@code info.txt}). */
+    private static final class RawInfo {
+        int width, height;            // the video's own size, upright
+        double sourceFps, maskFps;
+        int workW, workH;             // the size of the frames the model saw
+    }
+
+    private static RawInfo readInfo(File rawDir) {
         try {
+            String[] t = Files.readString(new File(rawDir, "info.txt").toPath()).trim().split("\\s+");
+            RawInfo info = new RawInfo();
+            info.width = Integer.parseInt(t[0]);
+            info.height = Integer.parseInt(t[1]);
+            info.sourceFps = Double.parseDouble(t[2]);
+            info.maskFps = Double.parseDouble(t[3]);
+            info.workW = Integer.parseInt(t[4]);
+            info.workH = Integer.parseInt(t[5]);
+            return info;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static File rawFrame(File rawDir, long index) {
+        return new File(rawDir, String.format(java.util.Locale.US, "frame_%05d.png", index));
+    }
+
+    /**
+     * The numbers of the raw frames the clip's cut-out needs: {@code [first, last]}; frame n is the picture at (n - 1) / maskFps. last is
+     * Long.MAX_VALUE when the clip needs the file to its end and its length isn't known.
+     */
+    private static long[] neededFrames(Clip clip, double maskFps) {
+        double[] range = clip.getCutoutRange();
+        if (range == null) {
+            long last = clip.originalDuration > 0 ? (long) Math.ceil(clip.originalDuration * maskFps) : Long.MAX_VALUE;
+            return new long[]{1, last};
+        }
+        return new long[]{(long) Math.floor(range[0] * maskFps) + 1, (long) Math.ceil(range[1] * maskFps)};
+    }
+
+    /** True when every raw frame the clip's cut-out needs exists (so only the finish step has to run). */
+    private static boolean rawComplete(Clip clip, ProjectData project) {
+        File rawDir = rawOf(clip, project);
+        RawInfo info = readInfo(rawDir);
+        if (info == null) return false;
+        long[] need = neededFrames(clip, info.maskFps);
+        if (need[1] == Long.MAX_VALUE) return false; // the end isn't known: ask the extraction, it stops where the file stops
+        for (long n = need[0]; n <= need[1]; n++) {
+            if (!rawFrame(rawDir, n).isFile()) {
+                // a file that ends before the clip's wanted last frame (the range is rounded up) is complete up to its end
+                return n > need[0] && clip.originalDuration > 0 && (n - 1) / info.maskFps >= clip.originalDuration - 1.5 / info.maskFps;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Works the model over the raw frames the clip needs and that don't exist yet; the others are left as they are. The extraction runs
+     * once over the stretch from the first missing frame to the last missing one.
+     */
+    private static void rawVideo(Clip clip, ProjectData project, BackgroundSegmenter segmenter, DoubleConsumer progress) throws Exception {
+        String source = clip.getAbsolutePath(project);
+        File rawDir = rawOf(clip, project);
+        rawDir.mkdirs();
+        RawInfo info = readInfo(rawDir);
+        if (info == null) {
             // The size the finished mask must have: what ffmpeg decodes the video to (turned upright, like the editor sees it)
             BufferedImage firstFrame = decodeStill(source);
-            int width = firstFrame.getWidth(), height = firstFrame.getHeight();
-            double sourceFps = readFps(source);
-            double maskFps = Math.min(sourceFps, MASK_FPS);
+            info = new RawInfo();
+            info.width = firstFrame.getWidth();
+            info.height = firstFrame.getHeight();
+            info.sourceFps = readFps(source);
+            info.maskFps = Math.min(info.sourceFps, MASK_FPS);
+            double scale = Math.min(1.0, WORK_EDGE / (double) Math.max(info.width, info.height));
+            info.workW = Math.max(2, (int) Math.round(info.width * scale) / 2 * 2);
+            info.workH = Math.max(2, (int) Math.round(info.height * scale) / 2 * 2);
+            Files.writeString(new File(rawDir, "info.txt").toPath(), info.width + " " + info.height + " " + info.sourceFps + " "
+                    + info.maskFps + " " + info.workW + " " + info.workH + "\n");
+        }
+        long[] need = neededFrames(clip, info.maskFps);
+        long firstMissing = -1, lastMissing = -1;
+        long count = 0;
+        long scanLast = need[1] == Long.MAX_VALUE ? need[0] : need[1];
+        for (long n = need[0]; n <= scanLast; n++) {
+            if (rawFrame(rawDir, n).isFile()) continue;
+            if (firstMissing < 0) firstMissing = n;
+            lastMissing = n;
+            count++;
+        }
+        if (need[1] == Long.MAX_VALUE) {
+            // length unknown: from the first frame that doesn't exist to the end of the file
+            while (rawFrame(rawDir, scanLast).isFile()) scanLast++;
+            firstMissing = scanLast;
+            lastMissing = Long.MAX_VALUE;
+            count = 0;
+        }
+        if (firstMissing < 0) return; // everything is there
 
-            // The frames the model looks at
-            double scale = Math.min(1.0, WORK_EDGE / (double) Math.max(width, height));
-            int workW = Math.max(2, (int) Math.round(width * scale) / 2 * 2);
-            int workH = Math.max(2, (int) Math.round(height * scale) / 2 * 2);
-            ffmpeg(List.of("-y", "-i", source, "-vf", "fps=" + maskFps + ",scale=" + workW + ":" + workH + ":flags=area",
-                    new File(work, "frame_%05d.png").getPath()));
-            File[] files = work.listFiles((d, name) -> name.endsWith(".png"));
-            if (files == null || files.length == 0) throw new IOException("No frames could be read from the video");
-            Arrays.sort(files);
-
-            File out = new File(rawDir.getPath() + "_tmp");
-            deleteFolder(out);
-            out.mkdirs();
-            for (int i = 0; i < files.length; i++) {
-                BufferedImage frame = ImageIO.read(files[i]);
-                if (frame == null) throw new IOException("Could not read " + files[i].getName());
-                int w = frame.getWidth(), h = frame.getHeight();
-                writeGray(segmenter.mask(frame.getRGB(0, 0, w, h, null, 0, w), w, h), w, h, new File(out, files[i].getName()));
-                progress.accept((i + 1) / (double) files.length);
+        File work = new File(rawDir.getParentFile(), rawDir.getName() + "_work");
+        deleteFolder(work);
+        if (!work.mkdirs()) throw new IOException("Could not create " + work);
+        try {
+            List<String> args = new ArrayList<>();
+            args.add("-y");
+            args.add("-ss");
+            args.add(String.format(java.util.Locale.US, "%.6f", (firstMissing - 1) / info.maskFps));
+            if (lastMissing != Long.MAX_VALUE) {
+                args.add("-t");
+                args.add(String.format(java.util.Locale.US, "%.6f", (lastMissing - firstMissing + 1) / info.maskFps));
             }
-            Files.writeString(new File(out, "info.txt").toPath(), width + " " + height + " " + sourceFps + " " + maskFps + " " + workW + " " + workH + "\n");
-            if (!out.renameTo(rawDir)) throw new IOException("Could not save the raw mask");
+            args.add("-i");
+            args.add(source);
+            args.add("-vf");
+            args.add("fps=" + info.maskFps + ",scale=" + info.workW + ":" + info.workH + ":flags=area");
+            args.add("-start_number");
+            args.add(String.valueOf(firstMissing));
+            args.add(new File(work, "frame_%05d.png").getPath());
+            ffmpeg(args);
+            File[] files = work.listFiles((d, name) -> name.endsWith(".png"));
+            if (files == null || files.length == 0) {
+                if (rawFrame(rawDir, firstMissing - 1).isFile() || firstMissing > need[0]) return; // the file ended before this frame
+                throw new IOException("No frames could be read from the video");
+            }
+            Arrays.sort(files);
+            long total = count > 0 ? count : files.length;
+            long done = 0;
+            for (File file : files) {
+                File target = new File(rawDir, file.getName());
+                if (target.isFile()) continue;
+                BufferedImage frame = ImageIO.read(file);
+                if (frame == null) throw new IOException("Could not read " + file.getName());
+                int w = frame.getWidth(), h = frame.getHeight();
+                File temp = new File(rawDir, file.getName() + ".part");
+                writeGray(segmenter.mask(frame.getRGB(0, 0, w, h, null, 0, w), w, h), w, h, temp);
+                if (!temp.renameTo(target)) throw new IOException("Could not save the raw mask");
+                progress.accept(Math.min(1.0, ++done / (double) total));
+            }
         } finally {
             deleteFolder(work);
         }
@@ -174,7 +302,7 @@ public final class BackgroundCutout {
     public static void finish(Clip clip, ProjectData project, DoubleConsumer progress) throws Exception {
         File out = cutoutOf(clip, project);
         File strokesPng = strokesFile(clip, project);
-        BufferedImage strokesImage = strokesPng.isFile() ? ImageIO.read(strokesPng) : null;
+        BufferedImage strokesImage = strokesPng != null && strokesPng.isFile() ? ImageIO.read(strokesPng) : null;
         int[] strokes = strokesImage == null ? null : strokesImage.getRGB(0, 0, strokesImage.getWidth(), strokesImage.getHeight(), null, 0, strokesImage.getWidth());
         int sw = strokesImage == null ? 0 : strokesImage.getWidth(), sh = strokesImage == null ? 0 : strokesImage.getHeight();
         if (clip.type == ClipType.IMAGE) {
@@ -207,40 +335,82 @@ public final class BackgroundCutout {
 
     private static void finishVideo(Clip clip, ProjectData project, File out, int[] strokes, int sw, int sh, DoubleConsumer progress) throws Exception {
         File rawDir = rawOf(clip, project);
-        String[] info = Files.readString(new File(rawDir, "info.txt").toPath()).trim().split("\\s+");
-        int width = Integer.parseInt(info[0]), height = Integer.parseInt(info[1]);
-        double sourceFps = Double.parseDouble(info[2]), maskFps = Double.parseDouble(info[3]);
-        File[] files = rawDir.listFiles((d, name) -> name.startsWith("frame_") && name.endsWith(".png"));
-        if (files == null || files.length == 0) throw new IOException("The raw mask has no frames");
-        Arrays.sort(files);
-        File work = new File(rawDir.getParentFile(), rawDir.getName() + "_finish");
+        RawInfo info = readInfo(rawDir);
+        if (info == null) throw new IOException("The raw mask is missing");
+        long[] need = neededFrames(clip, info.maskFps);
+        // The frames that exist from the first needed one on, up to the last needed one (a file's end may come sooner)
+        List<File> frames = new ArrayList<>();
+        for (long n = need[0]; n <= need[1]; n++) {
+            File f = rawFrame(rawDir, n);
+            if (!f.isFile()) break;
+            frames.add(f);
+        }
+        if (frames.isEmpty()) throw new IOException("The raw mask has no frames for this clip");
+        File work = new File(rawDir.getParentFile(), rawDir.getName() + "_finish_" + Long.toHexString(System.nanoTime()));
         deleteFolder(work);
         if (!work.mkdirs()) throw new IOException("Could not create " + work);
         try {
             int[] fitted = null;
-            for (int i = 0; i < files.length; i++) {
-                BufferedImage raw = ImageIO.read(files[i]);
-                if (raw == null) throw new IOException("Could not read " + files[i].getName());
-                int w = raw.getWidth(), h = raw.getHeight();
+            int w = 0, h = 0;
+            for (int i = 0; i < frames.size(); i++) {
+                BufferedImage raw = ImageIO.read(frames.get(i));
+                if (raw == null) throw new IOException("Could not read " + frames.get(i).getName());
+                w = raw.getWidth();
+                h = raw.getHeight();
                 if (strokes != null && fitted == null) fitted = MaskEdge.fitStrokes(strokes, sw, sh, w, h);
                 float[] mask = MaskEdge.apply(readGray(raw), w, h, clip.removeBackgroundFeather, clip.removeBackgroundShift,
                         clip.removeBackgroundSharpness, fitted);
-                writeGray(mask, w, h, new File(work, files[i].getName()));
-                progress.accept(0.7 * (i + 1) / files.length);
+                writeGray(mask, w, h, new File(work, String.format(java.util.Locale.US, "frame_%05d.png", i + 1)));
+                progress.accept(0.7 * (i + 1) / frames.size());
             }
-            // The mask video: the video's own size and frame rate; the mask's grey is stored as it is (full range, no squeeze to 16...235)
+            // Before the first frame the mask is black (nothing kept): the video is as long as the file, so it lines up with the
+            // file's own time. A black picture looped for that long costs next to nothing.
+            double padSeconds = (need[0] - 1) / info.maskFps;
+            List<String> args = new ArrayList<>();
+            args.add("-y");
+            String chain = "scale=" + info.width + ":" + info.height + ":flags=bicubic:in_range=full:out_range=full,fps=" + info.sourceFps + ",format=yuv420p";
+            if (padSeconds > 0) {
+                File black = new File(work, "black.png");
+                writeGray(new float[w * h], w, h, black);
+                args.addAll(List.of("-loop", "1", "-framerate", String.valueOf(info.maskFps), "-t", String.format(java.util.Locale.US, "%.6f", padSeconds),
+                        "-i", black.getPath()));
+            }
+            args.addAll(List.of("-framerate", String.valueOf(info.maskFps), "-i", new File(work, "frame_%05d.png").getPath()));
+            if (padSeconds > 0) {
+                args.addAll(List.of("-filter_complex", "[0:v]format=gray[a];[1:v]format=gray[b];[a][b]concat=n=2:v=1:a=0," + chain));
+            } else {
+                args.addAll(List.of("-vf", "format=gray," + chain));
+            }
+            // The mask's grey is stored as it is (full range, no squeeze to 16...235)
             File mask = new File(out.getPath() + ".mp4");
-            ffmpeg(List.of("-y", "-framerate", String.valueOf(maskFps), "-i", new File(work, "frame_%05d.png").getPath(),
-                    "-vf", "format=gray,scale=" + width + ":" + height + ":flags=bicubic:in_range=full:out_range=full,format=yuv420p,fps=" + sourceFps,
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-color_range", "pc", mask.getPath()));
-            progress.accept(0.8);
-            // The picture with its transparency, for the preview and the OpenGL export
-            ffmpeg(List.of("-y", "-i", clip.getAbsolutePath(project), "-i", mask.getPath(),
-                    "-filter_complex", "[0:v][1:v]alphamerge,format=yuva444p10le",
-                    "-c:v", "prores_ks", "-profile:v", "4444", "-qscale:v", "9", "-an", out.getPath()));
+            File part = new File(mask.getPath() + ".part.mp4");
+            args.addAll(List.of("-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-color_range", "pc", part.getPath()));
+            ffmpeg(args);
+            Files.move(part.toPath(), mask.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             progress.accept(1.0);
         } finally {
             deleteFolder(work);
+        }
+    }
+
+    /**
+     * Deletes the cut-outs of the clip's media that no clip of {@code all} uses any more (an Edge slider moved, strokes changed, the
+     * clip was trimmed...). They can always be made again quickly from the raw mask, so nothing is lost; the raw mask and the strokes stay.
+     */
+    public static void pruneUnused(Clip clip, ProjectData project, Iterable<Clip> all) {
+        File folder = folderOf(clip, project);
+        File[] files = folder.listFiles();
+        if (files == null) return;
+        java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Clip other : all) {
+            if (other == null || !other.removeBackground || !other.getClipName().equals(clip.getClipName())) continue;
+            File made = cutoutOf(other, project);
+            keep.add(made.getName());
+            keep.add(made.getName() + ".mp4");
+        }
+        Pattern finished = Pattern.compile(Pattern.quote(baseOf(clip)) + "_cutout_[0-9a-f]{8}\\.(png|mov\\.mp4)");
+        for (File f : files) {
+            if (f.isFile() && finished.matcher(f.getName()).matches() && !keep.contains(f.getName())) f.delete();
         }
     }
 
@@ -267,6 +437,25 @@ public final class BackgroundCutout {
             BufferedImage picture = ImageIO.read(decoded);
             if (picture == null) throw new IOException("Could not read a frame of " + source);
             return picture;
+        } finally {
+            decoded.delete();
+        }
+    }
+
+    /** One frame of the clip's finished cut-out (picture with transparency) at {@code seconds} of the file; null when it isn't made. */
+    public static BufferedImage cutFrameAt(Clip clip, ProjectData project, double seconds) throws Exception {
+        if (clip.type != ClipType.VIDEO) {
+            File made = cutoutOf(clip, project);
+            return made.isFile() ? frameAt(made.getPath(), 0) : null;
+        }
+        String mask = clip.getCutoutMaskPath(project);
+        if (mask == null) return null;
+        File decoded = File.createTempFile("cutout_cut", ".png");
+        try {
+            String t = String.format(java.util.Locale.US, "%.6f", Math.max(0.0, seconds));
+            ffmpeg(List.of("-y", "-ss", t, "-i", clip.getAbsolutePath(project), "-ss", t, "-i", mask,
+                    "-filter_complex", "[0:v][1:v]alphamerge", "-frames:v", "1", decoded.getPath()));
+            return ImageIO.read(decoded);
         } finally {
             decoded.delete();
         }

@@ -12,6 +12,7 @@ import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.Slider;
@@ -57,17 +58,37 @@ final class BackgroundSection {
         startCutout(clip, toggle, false);
     }
 
+    /** The clips whose cut-out is being made right now, and the ones that asked again meanwhile (by identity). */
+    private final java.util.Set<Clip> running = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private final java.util.Set<Clip> again = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     /** {@code force}: finish it again even though it exists (the Edge sliders or the brush strokes changed). */
     private void startCutout(Clip clip, ToggleButton toggle, boolean force) {
         final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
         if (project == null || (clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE
                 && clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO)) return;
         if (!force && com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, project)) return;
+        synchronized (running) {
+            if (!running.add(clip)) {
+                // already being made: once that is done, make it again for what the clip is NOW (an Edge setting moved meanwhile)
+                again.add(clip);
+                return;
+            }
+        }
         final com.vanvatcorporation.doubleclips.ClipProcessingTracker.Job job = com.vanvatcorporation.doubleclips.ClipProcessingTracker.get()
                 .begin(clip, com.vanvatcorporation.doubleclips.ClipProcessingTracker.REMOVE_BACKGROUND);
         Thread worker = new Thread(() -> {
             try {
                 com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, project, job::progress);
+                // The cut-outs of this media that no clip uses any more (the settings moved on) are deleted; they can be made again quickly.
+                java.util.List<Clip> all = new java.util.ArrayList<>();
+                com.vanvatcorporation.doubleclips.data.editing.Timeline timeline = context.getTimeline();
+                if (timeline != null && timeline.tracks != null) {
+                    for (com.vanvatcorporation.doubleclips.data.editing.Track track : new java.util.ArrayList<>(timeline.tracks)) {
+                        if (track != null && track.clips != null) all.addAll(new java.util.ArrayList<>(track.clips));
+                    }
+                }
+                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.pruneUnused(clip, project, all);
                 job.finish();
                 javafx.application.Platform.runLater(context::refreshTimelineUI);
             } catch (Exception e) {
@@ -77,6 +98,16 @@ final class BackgroundSection {
                     toggle.setSelected(false);
                     context.refreshTimelineUI();
                     context.saveProject();
+                });
+            }
+            finally {
+                final boolean rerun;
+                synchronized (running) {
+                    running.remove(clip);
+                    rerun = again.remove(clip);
+                }
+                if (rerun) javafx.application.Platform.runLater(() -> {
+                    if (clip.removeBackground) startCutout(clip, toggle, true);
                 });
             }
         }, "remove-background");
@@ -90,6 +121,28 @@ final class BackgroundSection {
         box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Feather"), 0, 100, () -> clip.removeBackgroundFeather, v -> clip.removeBackgroundFeather = v));
         box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Edge"), -100, 100, () -> clip.removeBackgroundShift, v -> clip.removeBackgroundShift = v));
         box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Sharpness"), 0, 100, () -> clip.removeBackgroundSharpness, v -> clip.removeBackgroundSharpness = v));
+        if (clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO) {
+            CheckBox whole = new CheckBox(I18n.t("Cut out the whole original"));
+            whole.setWrapText(true);
+            whole.setSelected(clip.removeBackgroundWhole);
+            whole.setOnAction(e -> {
+                final boolean now = whole.isSelected();
+                final boolean was = clip.removeBackgroundWhole;
+                if (now == was) return;
+                context.executePropertyChange("Cut out the whole original", () -> {
+                    clip.removeBackgroundWhole = now;
+                    whole.setSelected(now);
+                    startCutout(clip, toggle); // only what is missing is made
+                    context.saveProject();
+                }, () -> {
+                    clip.removeBackgroundWhole = was;
+                    whole.setSelected(was);
+                    startCutout(clip, toggle);
+                    context.saveProject();
+                });
+            });
+            box.getChildren().addAll(whole, note("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)."));
+        }
         Button brush = new Button(I18n.t("Brush…"));
         brush.getStyleClass().add("tool-button");
         brush.setOnAction(e -> {
@@ -97,8 +150,20 @@ final class BackgroundSection {
             if (project == null) return;
             double inSource = Math.max(0.0, clip.startClipTrim + (context.getCurrentTime() - clip.startTime));
             javafx.stage.Window owner = brush.getScene() == null ? null : brush.getScene().getWindow();
-            BackgroundBrushWindow.show(owner, clip, project, inSource, changed -> {
-                if (changed && clip.removeBackground) startCutout(clip, toggle, true);
+            final String keyBefore = clip.removeBackgroundStrokes;
+            BackgroundBrushWindow.show(owner, clip, project, inSource, (changed, keyAfter) -> {
+                if (!changed) return;
+                // The window has saved the strokes under a name made from their content; one undo step points the clip at the new
+                // (or, undoing, the old) key and finishes the cut-out again.
+                context.executePropertyChange("Brush Remove Background", () -> {
+                    clip.removeBackgroundStrokes = keyAfter;
+                    if (clip.removeBackground) startCutout(clip, toggle, true);
+                    context.saveProject();
+                }, () -> {
+                    clip.removeBackgroundStrokes = keyBefore;
+                    if (clip.removeBackground) startCutout(clip, toggle, true);
+                    context.saveProject();
+                });
             });
         });
         box.getChildren().addAll(brush, note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame."));
@@ -185,6 +250,12 @@ final class BackgroundSection {
         });
         cutout.getChildren().addAll(cutoutLabel, spacer, toggle);
         box.getChildren().add(cutout);
+
+        // A cut-out that doesn't cover what the clip shows now (trimmed longer, other Edge settings...) is completed in the background.
+        if (clip.removeBackground && context.getProject() != null
+                && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, context.getProject())) {
+            startCutout(clip, toggle);
+        }
 
         // ---- the Edge controls and the brush, while the cut-out is on
         VBox edge = edgeControls(clip, toggle);

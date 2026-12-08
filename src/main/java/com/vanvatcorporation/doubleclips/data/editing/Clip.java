@@ -221,6 +221,13 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Remove Background's Edge controls (see MaskEdge): feather 0...100, shift -100...100 (shrink / grow), sharpness 0...100. */
     @Expose public float removeBackgroundFeather, removeBackgroundShift, removeBackgroundSharpness;
     /**
+     * Remove Background of a VIDEO: true = the whole original is cut out (the cut-out then serves every clip of the same media with
+     * the same Edge settings, nothing is worked out twice); false (the default) = only the part of the file this clip shows.
+     */
+    @Expose public boolean removeBackgroundWhole;
+    /** The key of this clip's brush strokes file ({@code <media>_strokes_<key>.png} in Cutouts, see BackgroundCutout); null = no strokes. */
+    @Expose public String removeBackgroundStrokes;
+    /**
      * Colours removed from this clip's picture (the "Background" tab), see {@link ChromaKey}: up to
      * {@link ChromaKey#MAX_KEYS}, a pixel matching any of them goes transparent. null / empty = none. Desktop only.
      */
@@ -327,6 +334,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.removeBackgroundFeather = other.removeBackgroundFeather;
         this.removeBackgroundShift = other.removeBackgroundShift;
         this.removeBackgroundSharpness = other.removeBackgroundSharpness;
+        this.removeBackgroundWhole = other.removeBackgroundWhole;
+        this.removeBackgroundStrokes = other.removeBackgroundStrokes;
         this.chromaKeys = ChromaKey.copyAll(other.chromaKeys);
         this.opticalFlow = other.opticalFlow == null ? null : new ClipOpticalFlow(other.opticalFlow);
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
@@ -553,13 +562,57 @@ public class Clip implements Serializable, UnknownKeysHolder {
      */
     public String getCutoutPath(String projectPath) {
         String base = clipName.contains(".") ? clipName.substring(0, clipName.lastIndexOf('.')) : clipName;
-        String extension = type == ClipType.VIDEO ? ".mov" : ".png";
-        return IOHelper.CombinePath(projectPath, "Cutouts", base + "_cutout" + extension);
+        String extension = type == ClipType.VIDEO ? ".mov" : ".png"; // a video's ".mov" is only a name: its cut-out is the mask video next to it (+ ".mp4")
+        return IOHelper.CombinePath(projectPath, "Cutouts", base + "_cutout_" + getCutoutKey() + extension);
     }
 
-    /** The file to show or decode for this clip: its cut-out when Remove Background is on and the cut-out is made, else its own file. */
+    /**
+     * What a finished cut-out was made from, as 8 hex digits: the Edge settings, the brush strokes and (for a video) the part of the
+     * file it covers. The files are named after it, so clips of the same media with the same settings share one cut-out, clips with
+     * different settings never overwrite each other, and a changed trim just asks for the missing part.
+     */
+    public String getCutoutKey() {
+        StringBuilder text = new StringBuilder();
+        text.append(Math.round(removeBackgroundFeather)).append('|').append(Math.round(removeBackgroundShift)).append('|')
+                .append(Math.round(removeBackgroundSharpness)).append('|').append(removeBackgroundStrokes == null ? "" : removeBackgroundStrokes);
+        if (type == ClipType.VIDEO) {
+            double[] range = getCutoutRange();
+            text.append('|').append(range == null ? "whole" : (long) range[0] + "-" + (long) range[1]);
+        }
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return String.format(java.util.Locale.US, "%08x", crc.getValue());
+    }
+
+    /**
+     * The part of the file, in whole seconds of the file's own time, that a video clip's cut-out has to cover: what the clip shows
+     * (its trim and speed), a second wider each way. null = the whole file ({@link #removeBackgroundWhole}, or the length isn't known).
+     */
+    public double[] getCutoutRange() {
+        if (type != ClipType.VIDEO || removeBackgroundWhole || originalDuration <= 0) return null;
+        double shown = timeMapSnapshot().sourceOffset(duration);
+        double from = Math.floor(Math.max(0.0, startClipTrim)) - 1.0;
+        double to = Math.ceil(startClipTrim + Math.max(0.0, shown)) + 1.0;
+        from = Math.max(0.0, from);
+        to = Math.min(Math.ceil(originalDuration), to);
+        if (to <= from) return null;
+        return new double[]{from, to};
+    }
+
+    /** The mask video of this VIDEO clip's cut-out when Remove Background is on and the mask is made, else null. */
+    public String getCutoutMaskPath(ProjectData data) {
+        if (data == null || !removeBackground || type != ClipType.VIDEO) return null;
+        String mask = getCutoutPath(data.getProjectPath()) + ".mp4";
+        return new java.io.File(mask).isFile() ? mask : null;
+    }
+
+    /**
+     * The file to show or decode for this clip: for a picture its cut-out when Remove Background is on and the cut-out is made, else
+     * the clip's own file. A video always gives its own file; its cut-out is the separate mask video ({@link #getCutoutMaskPath})
+     * that the decoder joins to it.
+     */
     public String getCutoutAwarePath(ProjectData data) {
-        if (data != null && removeBackground && (type == ClipType.IMAGE || type == ClipType.VIDEO)) {
+        if (data != null && removeBackground && type == ClipType.IMAGE) {
             String cutout = getCutoutPath(data.getProjectPath());
             if (new java.io.File(cutout).isFile()) return cutout;
         }

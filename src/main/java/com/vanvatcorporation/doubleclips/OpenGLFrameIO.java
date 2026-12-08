@@ -192,6 +192,16 @@ public final class OpenGLFrameIO {
         public ClipFrameSource(String ffmpegPath, String inputPath, int width, int height,
                                double firstTargetSec, double fallbackFps,
                                boolean knownFps, boolean hwaccel) throws IOException {
+            this(ffmpegPath, inputPath, null, width, height, firstTargetSec, fallbackFps, knownFps, hwaccel);
+        }
+
+        /**
+         * {@code maskPath}: the cut-out mask video of Remove Background (white = keep, as long as the file and on its time), joined to
+         * the picture as its alpha with {@code alphamerge} while decoding; null = the picture as it is.
+         */
+        public ClipFrameSource(String ffmpegPath, String inputPath, String maskPath, int width, int height,
+                               double firstTargetSec, double fallbackFps,
+                               boolean knownFps, boolean hwaccel) throws IOException {
             if (!new File(inputPath).isFile()) {
                 throw new IOException("Input file not found: " + inputPath);
             }
@@ -221,15 +231,25 @@ public final class OpenGLFrameIO {
                 command.add("-hwaccel");
                 command.add("auto");
             }
+            final boolean masked = maskPath != null && new File(maskPath).isFile();
             if (this.baseFrame > 0) {
                 command.add("-ss");
                 command.add(String.format(Locale.US, "%.6f", (this.baseFrame - 0.5) / sourceFps));
             }
             command.add("-i");
             command.add(inputPath);
+            if (masked) {
+                // the mask video is on the file's own time: sought to the same place (software decoding, it is a plain 8-bit grey picture)
+                if (this.baseFrame > 0) {
+                    command.add("-ss");
+                    command.add(String.format(Locale.US, "%.6f", (this.baseFrame - 0.5) / sourceFps));
+                }
+                command.add("-i");
+                command.add(maskPath);
+            }
             command.add("-an");
             command.add("-sn");
-            command.add("-vf");
+            command.add(masked ? "-filter_complex" : "-vf");
             // fps on the SOURCE's own rate with round=down: each grid slot holds the
             // latest source frame at or before it, i.e. "greatest pts <= target".
             // settb + setpts: half a millisecond added to every timestamp, before the fps filter. A file whose timestamps are
@@ -237,7 +257,16 @@ public final class OpenGLFrameIO {
             // files it under slot k - 1: frames came out duplicated and skipped (1,1,2,4,4,5,7...). The shift keeps every frame in
             // its own slot and changes nothing for files with exact timestamps. (setpts works on integers of the stream's
             // timebase, so the timebase is made 1 / 1000000 first.)
-            command.add(String.format(Locale.US, "scale=%d:%d,settb=1/1000000,setpts=PTS+500,fps=fps=%.5f:round=down", this.width, this.height, sourceFps));
+            if (masked) {
+                // both streams go through the same frame grid, then the mask becomes the picture's alpha (straight, not premultiplied)
+                command.add(String.format(Locale.US,
+                        "[0:v]scale=%1$d:%2$d,settb=1/1000000,setpts=PTS+500,fps=fps=%3$.5f:round=down[pic];"
+                                + "[1:v]scale=%1$d:%2$d,format=gray,settb=1/1000000,setpts=PTS+500,fps=fps=%3$.5f:round=down[matte];"
+                                + "[pic][matte]alphamerge",
+                        this.width, this.height, sourceFps));
+            } else {
+                command.add(String.format(Locale.US, "scale=%d:%d,settb=1/1000000,setpts=PTS+500,fps=fps=%.5f:round=down", this.width, this.height, sourceFps));
+            }
             command.add("-pix_fmt");
             command.add("rgba");
             command.add("-f");

@@ -39,7 +39,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /**
  * Remove Background's brush: the clip's own picture (the frame at the playhead, for a video), and the user paints over it:
@@ -59,7 +59,7 @@ final class BackgroundBrushWindow {
 
     private final Clip clip;
     private final ProjectData project;
-    private final Consumer<Boolean> onDone; // true when strokes were saved (the cut-out must be finished again)
+    private final BiConsumer<Boolean, String> onDone; // (true, the strokes' new key or null for none) when strokes were saved; the cut-out must be finished again
     private final Stage stage = new Stage();
     private final Canvas canvas = new Canvas();
     private final StackPane holder = new StackPane();
@@ -71,11 +71,11 @@ final class BackgroundBrushWindow {
     private boolean showCut;
     private final Label status = new Label();
 
-    static void show(Window owner, Clip clip, ProjectData project, double timeInSource, Consumer<Boolean> onDone) {
+    static void show(Window owner, Clip clip, ProjectData project, double timeInSource, BiConsumer<Boolean, String> onDone) {
         new BackgroundBrushWindow(owner, clip, project, timeInSource, onDone);
     }
 
-    private BackgroundBrushWindow(Window owner, Clip clip, ProjectData project, double timeInSource, Consumer<Boolean> onDone) {
+    private BackgroundBrushWindow(Window owner, Clip clip, ProjectData project, double timeInSource, BiConsumer<Boolean, String> onDone) {
         this.clip = clip;
         this.project = project;
         this.onDone = onDone;
@@ -174,7 +174,7 @@ final class BackgroundBrushWindow {
                 String source = clip.getAbsolutePath(project);
                 BufferedImage frame = clip.type == ClipType.VIDEO ? BackgroundCutout.frameAt(source, timeInSource) : BackgroundCutout.decodeStill(source);
                 File saved = BackgroundCutout.strokesFile(clip, project);
-                BufferedImage before = saved.isFile() ? ImageIO.read(saved) : null;
+                BufferedImage before = saved != null && saved.isFile() ? ImageIO.read(saved) : null;
                 Platform.runLater(() -> {
                     picture = frame;
                     base = before;
@@ -193,9 +193,8 @@ final class BackgroundBrushWindow {
     private void loadCutPreview(double timeInSource) {
         Thread t = new Thread(() -> {
             try {
-                File cutFile = new File(clip.getCutoutPath(project.getProjectPath()));
-                if (!cutFile.isFile()) return;
-                BufferedImage frame = BackgroundCutout.frameAt(cutFile.getPath(), clip.type == ClipType.VIDEO ? timeInSource : 0);
+                BufferedImage frame = BackgroundCutout.cutFrameAt(clip, project, timeInSource);
+                if (frame == null) return;
                 Platform.runLater(() -> {
                     cutPreview = frame;
                     fxCut = SwingFXUtils.toFXImage(frame, null);
@@ -264,13 +263,12 @@ final class BackgroundBrushWindow {
         if (picture == null) return;
         double scale = Math.min(1.0, SAVE_EDGE / (double) Math.max(picture.getWidth(), picture.getHeight()));
         int w = Math.max(1, (int) Math.round(picture.getWidth() * scale)), h = Math.max(1, (int) Math.round(picture.getHeight() * scale));
-        File file = BackgroundCutout.strokesFile(clip, project);
         try {
             if (strokes.isEmpty() && base == null) {
-                boolean had = file.isFile();
-                if (had) file.delete();
+                // nothing painted and nothing before: the strokes are cleared when there were some, else nothing changed
+                boolean had = clip.removeBackgroundStrokes != null;
                 stage.close();
-                onDone.accept(had);
+                onDone.accept(had, null);
                 return;
             }
             BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
@@ -290,11 +288,12 @@ final class BackgroundBrushWindow {
                 }
             }
             g.dispose();
-            File folder = file.getParentFile();
-            if (folder != null) folder.mkdirs();
-            ImageIO.write(out, "png", file);
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            ImageIO.write(out, "png", png);
+            // Saved under a name made from its content: never overwrites, so the app's Undo only has to point the clip at the old key.
+            String key = BackgroundCutout.saveStrokes(clip, project, png.toByteArray());
             stage.close();
-            onDone.accept(true);
+            onDone.accept(!key.equals(clip.removeBackgroundStrokes), key);
         } catch (Exception e) {
             status.setText(I18n.t("Could not save the strokes") + ": " + e.getMessage());
         }

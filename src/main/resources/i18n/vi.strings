@@ -904,3 +904,5 @@
 "Apply" = "Áp dụng";
 "Could not read the picture" = "Không đọc được hình ảnh";
 "Could not save the strokes" = "Không lưu được nét cọ";
+"Cut out the whole original" = "Tách nền toàn bộ video gốc";
+"On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)." = "Bật: tách nền cả tệp một lần, mọi clip dùng cùng tệp này đều dùng lại được. Tắt: chỉ xử lý đoạn clip này đang dùng (phần đã xử lý cho clip khác sẽ được tái sử dụng).";
