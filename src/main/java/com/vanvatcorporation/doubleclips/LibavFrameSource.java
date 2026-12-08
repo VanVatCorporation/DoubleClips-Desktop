@@ -40,6 +40,11 @@ import static org.bytedeco.ffmpeg.global.swscale.*;
  * GPU turns them upright for free while converting them; RGBA frames are turned here on the CPU (rare: 4:2:0 is what phones record).
  * <p>
  * Decoding runs on a thread of its own, a few frames ahead of the renderer (the ffmpeg process used to do that for free).
+ * <p>
+ * Zero copy (macOS): a VideoToolbox frame is a CVPixelBuffer in GPU memory. Instead of downloading and scaling it, the buffer is
+ * retained and handed over as it is (see {@link GpuFrames}); the GPU reads it through its IOSurface and scales, converts and turns
+ * it upright in one pass ({@code GlYuv}). Not for clips whose frames are read on the CPU too (optical flow / motion blur look for
+ * scene cuts in the pixels: {@link #setCpuOnly}).
  */
 final class LibavFrameSource {
 
@@ -146,7 +151,20 @@ final class LibavFrameSource {
         for (int i = 0; i < POOL; i++) free.add(java.nio.ByteBuffer.allocateDirect(frameBytes).order(java.nio.ByteOrder.nativeOrder()));
         producer = new Thread(this::produce, "libav-decode " + new java.io.File(path).getName());
         producer.setDaemon(true);
-        producer.start();
+        // started by the first nextSlot(), so setCpuOnly() can still come first
+    }
+
+    private volatile boolean cpuOnly = false;
+    private boolean gpuMode = false;
+
+    /** The frames must be pixels (they are read on the CPU too): no zero copy for this stream. Call before the first frame. */
+    void setCpuOnly() {
+        cpuOnly = true;
+    }
+
+    /** Lets go of the GPU frame {@code buffer} holds, if any (the owner drops the buffer). */
+    static void releaseFrame(ByteBuffer buffer) {
+        if (buffer != null && GpuFrames.get(buffer) != 0) GpuFrames.replace(buffer, 0);
     }
 
     /** What the yuv420p frames of this stream are: stored size, upright size, matrix and the turn that makes them upright. */
@@ -322,8 +340,15 @@ final class LibavFrameSource {
         return token;
     }
 
-    /** A pool buffer holding `frame` scaled, or null when it couldn't be (the buffer goes back). */
-    private ByteBuffer convertInto(AVFrame frame) throws InterruptedException {
+    /**
+     * The picture of `frame` for the renderer: a retained CVPixelBuffer (a Long) in zero-copy mode, otherwise a pool buffer holding
+     * it scaled; null when it couldn't be made (the buffer goes back).
+     */
+    private Object convertInto(AVFrame frame) throws InterruptedException {
+        if (gpuMode && GpuFrames.enabled() && frame.hw_frames_ctx() != null && frame.format() == AV_PIX_FMT_VIDEOTOOLBOX) {
+            long pixelBuffer = frame.data(3).address();
+            if (pixelBuffer != 0 && MacVideo.supported(MacVideo.pixelFormat(pixelBuffer))) return MacVideo.retain(pixelBuffer);
+        }
         ByteBuffer target = free.take();
         if (convert(frame, target)) return target;
         free.add(target);
@@ -361,9 +386,24 @@ final class LibavFrameSource {
      * new frame is due). False at the end of the file, with nothing written (the caller holds its last frame).
      */
     boolean nextSlot(ByteBuffer next, ByteBuffer current) {
+        if (!producerStarted) {
+            producerStarted = true;
+            gpuMode = !cpuOnly && yuvOut && hwDevice != null && MacVideo.available() && GpuFrames.enabled();
+            // Say once per clip how it decodes, and why not zero-copy when it isn't.
+            String why = gpuMode ? "zero-copy (VideoToolbox frames read by the GPU)"
+                    : hwDevice == null ? "copy: no hardware decoder could be opened"
+                    : cpuOnly ? "copy: optical flow / motion blur reads the frames on the CPU"
+                    : !yuvOut ? "copy: not a 4:2:0 source"
+                    : !MacVideo.available() ? "copy: zero-copy is macOS only for now"
+                    : "copy: zero-copy was turned off";
+            System.err.println("LOG Decoding " + producer.getName().substring("libav-decode ".length()) + ": " + why);
+            producer.start();
+        }
         Object token;
+        long waitStart = System.nanoTime();
         try {
             token = ready.take();
+            WAIT_NANOS.addAndGet(System.nanoTime() - waitStart);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -373,14 +413,27 @@ final class LibavFrameSource {
             return false;
         }
         if (token == REPEAT) {
-            copy(current, next);
+            long held = GpuFrames.get(current);
+            if (held != 0) GpuFrames.replace(next, MacVideo.retain(held));      // the same GPU frame again
+            else {
+                releaseFrame(next);
+                copy(current, next);
+            }
+        } else if (token instanceof Long) {
+            GpuFrames.replace(next, (Long) token);                              // the buffer takes over the reference
         } else {
             ByteBuffer frame = (ByteBuffer) token;
+            releaseFrame(next);
             copy(frame, next);
             free.add(frame);
         }
         return true;
     }
+
+    private boolean producerStarted = false;
+
+    /** Time the renderer spent waiting for decoded frames (all streams), for the export's timing report. */
+    static final java.util.concurrent.atomic.AtomicLong WAIT_NANOS = new java.util.concurrent.atomic.AtomicLong();
 
     private boolean hasPicture = false;
 
@@ -480,15 +533,20 @@ final class LibavFrameSource {
         closed = true;
         // The decode thread must be out of the libraries before they are freed.
         stopping = true;
-        producer.interrupt();
-        try {
-            producer.join(5000);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        if (producerStarted) {
+            producer.interrupt();
+            try {
+                producer.join(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (producer.isAlive()) {
+                error("decode thread didn't stop; its decoder is left open");
+                return;                                         // leaking is better than freeing what a thread still uses
+            }
         }
-        if (producer.isAlive()) {
-            error("decode thread didn't stop; its decoder is left open");
-            return;                                             // leaking is better than freeing what a thread still uses
+        for (Object token; (token = ready.poll()) != null; ) {
+            if (token instanceof Long) MacVideo.release((Long) token);   // GPU frames decoded ahead that nobody took
         }
         av_frame_free(candidate);
         av_frame_free(decoded);
