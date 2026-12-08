@@ -136,7 +136,7 @@ public class AccountPopover {
 
         VBox card = new VBox(14, header,
                 ProfileRows.group(CARD_WIDTH - 28, login, register),
-                ProfileRows.group(CARD_WIDTH - 28, settingsRow()));
+                ProfileRows.group(CARD_WIDTH - 28, settingsRow(), feedbackRow()));
         card.setPadding(new Insets(18, 14, 14, 14));
         return card;
     }
@@ -181,7 +181,7 @@ public class AccountPopover {
         });
 
         VBox card = new VBox(14, header,
-                ProfileRows.group(CARD_WIDTH - 28, stats, settings),
+                ProfileRows.group(CARD_WIDTH - 28, stats, settings, feedbackRow()),
                 ProfileRows.group(CARD_WIDTH - 28, logout));
         card.setPadding(new Insets(18, 14, 14, 14));
         return card;
@@ -200,6 +200,18 @@ public class AccountPopover {
             });
         });
         return settings;
+    }
+
+    /** Feedback: the early access window (known issues, GitHub issues, email). Works without an account. */
+    private Button feedbackRow() {
+        Button feedback = ProfileRows.row(I18n.t("Feedback"), I18n.t("Report a problem or share an idea"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MESSAGE_ALERT), "tile-orange", false);
+        feedback.setOnAction(e -> {
+            Window owner = anchor.getScene() == null ? null : anchor.getScene().getWindow();
+            hide();
+            EarlyAccessWindow.show(owner);
+        });
+        return feedback;
     }
 
     private void confirmLogout() {

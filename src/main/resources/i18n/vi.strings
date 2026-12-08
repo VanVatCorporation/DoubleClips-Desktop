@@ -875,3 +875,16 @@
 "The clip could not be saved." = "Không lưu được clip.";
 "The clip could not be imported." = "Không nhập được clip.";
 "This file is not a clip." = "Tệp này không phải là clip.";
+"Early access warning" = "Cảnh báo truy cập sớm";
+"This app will undergo many core changes in the near future. If you update to the latest version and find that a project can't be opened or edited, don't panic: back it up first with \"Back up a project\". Your work is still there; it just needs to be migrated to the new version. Then visit our GitHub page and submit an issue including the version. Thank you for using our app." = "Ứng dụng này sẽ có nhiều thay đổi lớn trong thời gian tới. Nếu sau khi cập nhật bản mới nhất mà một dự án không thể mở hoặc chỉnh sửa, đừng hoảng: hãy sao lưu trước bằng \"Sao lưu một dự án\". Công sức của bạn vẫn còn đó, chỉ cần chuyển sang phiên bản mới. Sau đó hãy vào trang GitHub của chúng tôi và gửi báo lỗi kèm số phiên bản. Cảm ơn bạn đã sử dụng ứng dụng.";
+"Known issues in this version:" = "Các lỗi đã biết trong phiên bản này:";
+"Fetching issues…" = "Đang tải danh sách lỗi…";
+"None" = "Không có";
+"Failed to get issues from server." = "Không tải được danh sách lỗi từ máy chủ.";
+"Report on GitHub" = "Báo lỗi trên GitHub";
+"Send an email" = "Gửi email";
+"DoubleClips feedback" = "Phản hồi về DoubleClips";
+"No browser was found to open this page." = "Không tìm thấy trình duyệt để mở trang này.";
+"No mail app is set up on this computer. The addresses were copied." = "Máy tính này chưa cài ứng dụng thư. Đã sao chép các địa chỉ email.";
+"Feedback" = "Phản hồi";
+"Report a problem or share an idea" = "Báo lỗi hoặc chia sẻ ý tưởng";
