@@ -88,16 +88,27 @@ final class BackgroundSection {
                         if (track != null && track.clips != null) all.addAll(new java.util.ArrayList<>(track.clips));
                     }
                 }
-                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.pruneUnused(clip, project, all);
+                try {
+                    com.vanvatcorporation.doubleclips.helper.BackgroundCutout.pruneUnused(clip, project, all);
+                } catch (RuntimeException ignored) {
+                    // tidying up is never worth failing the cut-out for
+                }
                 job.finish();
                 javafx.application.Platform.runLater(context::refreshTimelineUI);
-            } catch (Exception e) {
-                job.fail(e.getMessage() == null ? e.toString() : e.getMessage());
+            } catch (Throwable e) {
+                e.printStackTrace();
+                final String why = e.getMessage() == null ? e.toString() : e.toString().equals(e.getMessage()) ? e.getMessage() : e.getClass().getSimpleName() + ": " + e.getMessage();
+                job.fail(why);
                 javafx.application.Platform.runLater(() -> {
                     clip.removeBackground = false;
                     toggle.setSelected(false);
                     context.refreshTimelineUI();
                     context.saveProject();
+                    javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR);
+                    alert.setTitle(I18n.t("Remove Background"));
+                    alert.setHeaderText(I18n.t("The background could not be removed"));
+                    alert.setContentText(why);
+                    alert.show();
                 });
             }
             finally {
@@ -115,7 +126,7 @@ final class BackgroundSection {
         worker.start();
     }
 
-    /** Feather / Edge / Sharpness sliders and the brush button of the cut-out. Each change is one undo step and finishes the cut-out again. */
+    /** Feather / Edge / Sharpness sliders (and, for a video, the whole-original box) of the cut-out. Each change is one undo step and finishes the cut-out again. */
     private VBox edgeControls(Clip clip, ToggleButton toggle) {
         VBox box = new VBox(8);
         box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Feather"), 0, 100, () -> clip.removeBackgroundFeather, v -> clip.removeBackgroundFeather = v));
@@ -141,32 +152,10 @@ final class BackgroundSection {
                     context.saveProject();
                 });
             });
-            box.getChildren().addAll(whole, note("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)."));
+            VBox autoOnly = new VBox(8, whole, note("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)."));
+            box.getChildren().add(autoOnly);
+            box.getProperties().put("autoOnly", autoOnly); // only for the automatic cut-out: the brush alone has no model to run
         }
-        Button brush = new Button(I18n.t("Brush…"));
-        brush.getStyleClass().add("tool-button");
-        brush.setOnAction(e -> {
-            final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
-            if (project == null) return;
-            double inSource = Math.max(0.0, clip.startClipTrim + (context.getCurrentTime() - clip.startTime));
-            javafx.stage.Window owner = brush.getScene() == null ? null : brush.getScene().getWindow();
-            final String keyBefore = clip.removeBackgroundStrokes;
-            BackgroundBrushWindow.show(owner, clip, project, inSource, (changed, keyAfter) -> {
-                if (!changed) return;
-                // The window has saved the strokes under a name made from their content; one undo step points the clip at the new
-                // (or, undoing, the old) key and finishes the cut-out again.
-                context.executePropertyChange("Brush Remove Background", () -> {
-                    clip.removeBackgroundStrokes = keyAfter;
-                    if (clip.removeBackground) startCutout(clip, toggle, true);
-                    context.saveProject();
-                }, () -> {
-                    clip.removeBackgroundStrokes = keyBefore;
-                    if (clip.removeBackground) startCutout(clip, toggle, true);
-                    context.saveProject();
-                });
-            });
-        });
-        box.getChildren().addAll(brush, note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame."));
         return box;
     }
 
@@ -222,50 +211,107 @@ final class BackgroundSection {
         context.cancelColorPick(); // a pick left waiting by the panel that this one replaces
         VBox box = new VBox(12);
 
-        // ---- the AI cut-out switch (moved here from Properties)
+        // ---- Auto Remove Background: the model finds the subject. Exclusive with the brush below: turning it on drops the strokes.
         HBox cutout = new HBox(8);
         cutout.setAlignment(Pos.CENTER_LEFT);
-        Label cutoutLabel = new Label(I18n.t("Remove Background"));
+        Label cutoutLabel = new Label(I18n.t("Auto Remove Background"));
         cutoutLabel.getStyleClass().add("text-muted");
         cutoutLabel.setStyle("-fx-font-size: 11px;");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         ToggleButton toggle = new ToggleButton();
         toggle.getStyleClass().add("pill-toggle");
-        toggle.setSelected(clip.removeBackground);
+        cutout.getChildren().addAll(cutoutLabel, spacer, toggle);
+        box.getChildren().add(cutout);
+
+        // ---- Manual Remove Background: the brush on its own, no model. Exclusive with Auto: applying strokes turns it off.
+        Label manualLabel = new Label(I18n.t("Manual Remove Background"));
+        manualLabel.getStyleClass().add("text-muted");
+        manualLabel.setStyle("-fx-font-size: 11px;");
+        Region manualSpacer = new Region();
+        HBox.setHgrow(manualSpacer, Priority.ALWAYS);
+        Button brush = new Button(I18n.t("Brush…"));
+        brush.getStyleClass().add("tool-button");
+        HBox manual = new HBox(8, manualLabel, manualSpacer, brush);
+        manual.setAlignment(Pos.CENTER_LEFT);
+        box.getChildren().addAll(manual, note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round."));
+
+        // ---- the Edge controls, while a cut-out (either kind) is on
+        VBox edge = edgeControls(clip, toggle);
+        final javafx.scene.Node autoOnly = (javafx.scene.Node) edge.getProperties().get("autoOnly");
+        // What the controls show follows the clip: called after every change, undo and redo included.
+        final Runnable sync = () -> {
+            final boolean manualNow = com.vanvatcorporation.doubleclips.helper.BackgroundCutout.isManual(clip);
+            final boolean auto = clip.removeBackground && !manualNow;
+            toggle.setSelected(auto);
+            edge.setVisible(clip.removeBackground);
+            edge.setManaged(clip.removeBackground);
+            if (autoOnly != null) {
+                autoOnly.setVisible(auto);
+                autoOnly.setManaged(auto);
+            }
+        };
+        sync.run();
+
         toggle.setOnAction(e -> {
-            final boolean newValue = toggle.isSelected();
-            final boolean oldVal = clip.removeBackground;
-            if (newValue == oldVal) return;
-            context.executePropertyChange("Toggle Remove Background", () -> {
-                clip.removeBackground = newValue;
-                if (newValue) startCutout(clip, toggle);
+            final boolean on = toggle.isSelected();
+            final boolean beforeRemove = clip.removeBackground;
+            final String beforeStrokes = clip.removeBackgroundStrokes;
+            final boolean wasAuto = beforeRemove && beforeStrokes == null;
+            if (on == wasAuto) return;
+            context.executePropertyChange("Toggle Auto Remove Background", () -> {
+                clip.removeBackground = on;
+                clip.removeBackgroundStrokes = null; // automatic and manual replace each other
+                if (on) startCutout(clip, toggle);
+                sync.run();
                 context.refreshTimelineUI();
                 context.saveProject();
             }, () -> {
-                clip.removeBackground = oldVal;
+                clip.removeBackground = beforeRemove;
+                clip.removeBackgroundStrokes = beforeStrokes;
+                if (beforeRemove) startCutout(clip, toggle);
+                sync.run();
                 context.refreshTimelineUI();
                 context.saveProject();
             });
         });
-        cutout.getChildren().addAll(cutoutLabel, spacer, toggle);
-        box.getChildren().add(cutout);
+
+        brush.setOnAction(e -> {
+            final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
+            if (project == null) return;
+            double inSource = Math.max(0.0, clip.startClipTrim + (context.getCurrentTime() - clip.startTime));
+            javafx.stage.Window owner = brush.getScene() == null ? null : brush.getScene().getWindow();
+            final boolean beforeRemove = clip.removeBackground;
+            final String beforeStrokes = clip.removeBackgroundStrokes;
+            BackgroundBrushWindow.show(owner, clip, project, inSource, (changed, keyAfter) -> {
+                if (!changed) return;
+                // The window has saved the strokes under a name made from their content. One undo step: strokes in (the manual
+                // cut-out replaces the automatic one) or all cleared (nothing is cut out any more), and back.
+                final boolean afterRemove = keyAfter != null;
+                context.executePropertyChange("Manual Remove Background", () -> {
+                    clip.removeBackgroundStrokes = keyAfter;
+                    clip.removeBackground = afterRemove;
+                    if (afterRemove) startCutout(clip, toggle);
+                    sync.run();
+                    context.refreshTimelineUI();
+                    context.saveProject();
+                }, () -> {
+                    clip.removeBackgroundStrokes = beforeStrokes;
+                    clip.removeBackground = beforeRemove;
+                    if (beforeRemove) startCutout(clip, toggle);
+                    sync.run();
+                    context.refreshTimelineUI();
+                    context.saveProject();
+                });
+            });
+        });
+        box.getChildren().add(edge);
 
         // A cut-out that doesn't cover what the clip shows now (trimmed longer, other Edge settings...) is completed in the background.
         if (clip.removeBackground && context.getProject() != null
                 && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, context.getProject())) {
             startCutout(clip, toggle);
         }
-
-        // ---- the Edge controls and the brush, while the cut-out is on
-        VBox edge = edgeControls(clip, toggle);
-        edge.setVisible(clip.removeBackground);
-        edge.setManaged(clip.removeBackground);
-        toggle.selectedProperty().addListener((o, was, now) -> {
-            edge.setVisible(now);
-            edge.setManaged(now);
-        });
-        box.getChildren().add(edge);
 
         // ---- the chroma keys
         List<ChromaKey> keys = clip.chromaKeys == null ? new ArrayList<>() : clip.chromaKeys;

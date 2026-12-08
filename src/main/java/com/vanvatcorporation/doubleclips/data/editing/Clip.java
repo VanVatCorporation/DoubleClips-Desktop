@@ -589,7 +589,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
      * (its trim and speed), a second wider each way. null = the whole file ({@link #removeBackgroundWhole}, or the length isn't known).
      */
     public double[] getCutoutRange() {
-        if (type != ClipType.VIDEO || removeBackgroundWhole || originalDuration <= 0) return null;
+        // brush-only (manual) cut-outs hold one still mask over the whole file: no part of it to choose
+        if (type != ClipType.VIDEO || removeBackgroundWhole || originalDuration <= 0 || removeBackgroundStrokes != null) return null;
         double shown = timeMapSnapshot().sourceOffset(duration);
         double from = Math.floor(Math.max(0.0, startClipTrim)) - 1.0;
         double to = Math.ceil(startClipTrim + Math.max(0.0, shown)) + 1.0;
