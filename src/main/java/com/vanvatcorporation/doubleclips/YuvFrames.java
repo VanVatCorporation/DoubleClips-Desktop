@@ -32,13 +32,29 @@ public final class YuvFrames {
     }
 
     public static final class Info {
+        /** The size of the planes as stored (before {@link #transform}). */
         public final int width, height;
+        /** The size of the picture once oriented (= width x height unless the file is rotated 90 / 270 degrees). */
+        public final int outWidth, outHeight;
         public final Matrix matrix;
+        /**
+         * Where pixel (x, y) of the ORIENTED picture is stored: sx = t[0] x + t[1] y + t[2], sy = t[3] x + t[4] y + t[5].
+         * A file with a rotation tag (every portrait phone video) is decoded as stored and turned upright on the GPU while the
+         * planes are converted to RGB (GlYuv), which costs nothing; ffmpeg's command line used to rotate it on the CPU.
+         */
+        public final int[] transform;
 
         public Info(int width, int height, Matrix matrix) {
+            this(width, height, width, height, matrix, IDENTITY);
+        }
+
+        public Info(int width, int height, int outWidth, int outHeight, Matrix matrix, int[] transform) {
             this.width = width;
             this.height = height;
+            this.outWidth = outWidth;
+            this.outHeight = outHeight;
             this.matrix = matrix;
+            this.transform = transform;
         }
 
         public int chromaWidth() { return (width + 1) / 2; }
@@ -47,6 +63,8 @@ public final class YuvFrames {
         public int chromaBytes() { return chromaWidth() * chromaHeight(); }
         public int frameBytes() { return lumaBytes() + 2 * chromaBytes(); }
     }
+
+    static final int[] IDENTITY = {1, 0, 0, 0, 1, 0};
 
     /** Bytes of one yuv420p frame (rawvideo, no padding). */
     public static int frameBytes(int width, int height) {

@@ -1,0 +1,502 @@
+package com.vanvatcorporation.doubleclips;
+
+import org.bytedeco.ffmpeg.avcodec.AVCodec;
+import org.bytedeco.ffmpeg.avcodec.AVCodecContext;
+import org.bytedeco.ffmpeg.avcodec.AVCodecParameters;
+import org.bytedeco.ffmpeg.avcodec.AVPacket;
+import org.bytedeco.ffmpeg.avformat.AVFormatContext;
+import org.bytedeco.ffmpeg.avformat.AVStream;
+import org.bytedeco.ffmpeg.avutil.AVBufferRef;
+import org.bytedeco.ffmpeg.avutil.AVFrame;
+import org.bytedeco.ffmpeg.swscale.SwsContext;
+import org.bytedeco.javacpp.BytePointer;
+import org.bytedeco.javacpp.DoublePointer;
+import org.bytedeco.javacpp.IntPointer;
+import org.bytedeco.javacpp.PointerPointer;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Locale;
+
+import static org.bytedeco.ffmpeg.global.avcodec.*;
+import static org.bytedeco.ffmpeg.global.avformat.*;
+import static org.bytedeco.ffmpeg.global.avutil.*;
+import static org.bytedeco.ffmpeg.global.swscale.*;
+
+/**
+ * One clip's decode, INSIDE the worker process (FFmpeg's libraries through JavaCPP) instead of an ffmpeg process piping raw frames:
+ * no process to start for every open / seek, and no pipe for every frame. {@link OpenGLFrameIO.ClipFrameSource} uses it when the
+ * libraries are there and falls back to the ffmpeg process otherwise.
+ * <p>
+ * It hands out the SAME frame grid the ffmpeg command made ({@code fps=<source fps>:round=down} after half a millisecond added to
+ * every timestamp): grid slot k holds the latest decoded frame whose time is at or before k / fps, so a gap in a variable-frame-rate
+ * file repeats the frame before it. One difference, on purpose: after a seek, ffmpeg's fps filter started its grid at the first frame
+ * it got, which put every later frame of a variable-frame-rate file early by the length of any gap just after the seek point. Here
+ * the grid is always the file's own timeline.
+ * <p>
+ * Frames come out at the clip's size, as yuv420p (limited range, the source's matrix) or RGBA, exactly the layouts the pipe gave.
+ * <p>
+ * A file with a rotation tag (portrait phone videos) is decoded as stored: for yuv420p the frames say so ({@link #yuvInfo}) and the
+ * GPU turns them upright for free while converting them; RGBA frames are turned here on the CPU (rare: 4:2:0 is what phones record).
+ * <p>
+ * Decoding runs on a thread of its own, a few frames ahead of the renderer (the ffmpeg process used to do that for free).
+ */
+final class LibavFrameSource {
+
+    private static volatile Boolean available;
+
+    /** Are FFmpeg's libraries usable in this process? (Set DOUBLECLIPS_LIBAV=0 to always use the ffmpeg process.) */
+    static boolean available() {
+        Boolean known = available;
+        if (known != null) return known;
+        synchronized (LibavFrameSource.class) {
+            if (available != null) return available;
+            boolean ok = false;
+            if (!"0".equals(System.getenv("DOUBLECLIPS_LIBAV"))) {
+                try {
+                    int version = avcodec_version();
+                    ok = version > 0;
+                    System.err.println("LOG Decoding in-process with libavcodec " + (version >> 16) + "." + ((version >> 8) & 0xFF));
+                } catch (Throwable t) {          // no JavaCPP / no natives for this platform: the ffmpeg process does it
+                    System.err.println("LOG In-process decoding unavailable, using the ffmpeg process: " + t);
+                }
+            }
+            available = ok;
+            return ok;
+        }
+    }
+
+    /** The clip's (upright) size, and the size the frames are scaled to as stored (swapped for a 90 / 270 degree rotation). */
+    private final int outWidth, outHeight;
+    private int width, height;
+    /** Oriented pixel -> stored pixel, see YuvFrames.Info.transform. */
+    private int[] transform = YuvFrames.IDENTITY;
+    private final boolean yuvOut;
+    private final double fps;
+    private final AVFormatContext format;
+    private final AVCodecContext codec;
+    private final int streamIndex;
+    private final double timeBase;          // seconds per stream tick
+    private final double streamStart;       // seconds
+    private final AVPacket packet;
+    private final AVFrame decoded, software;
+    private AVBufferRef hwDevice;
+    private SwsContext sws;
+    private int swsW = -1, swsH = -1, swsFormat = -1, swsRange = -1, swsSpace = -1;
+    private final StringBuilder errors = new StringBuilder();
+
+    // the grid
+    private long slot;                       // absolute slot of the frame last handed out
+    private final AVFrame candidate;         // the latest frame due for the slot being filled
+    private boolean aheadValid = false;      // `decoded` holds the next frame, not handed out yet
+    private long aheadSlot;
+    private boolean aheadShown = false;      // ... but it already stood in for the slots before it (the stream started before it)
+    private boolean demuxEnded = false, decoderEnded = false;
+    private boolean started = false;
+
+    /**
+     * @param baseFrame the first grid slot {@link #nextSlot} fills (the decode is sought to just before it)
+     * @param hwaccel   hardware decoding (VideoToolbox / D3D11VA / VAAPI), downloaded for the scaler; software if unavailable
+     */
+    LibavFrameSource(String path, int width, int height, boolean yuvOut, double fps, long baseFrame, boolean hwaccel) throws IOException {
+        this.outWidth = width;
+        this.outHeight = height;
+        this.yuvOut = yuvOut;
+        this.fps = fps;
+        this.slot = baseFrame - 1;
+
+        AVFormatContext fmt = new AVFormatContext(null);
+        check(avformat_open_input(fmt, path, (org.bytedeco.ffmpeg.avformat.AVInputFormat) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null), "open " + path);
+        this.format = fmt;
+        AVCodecContext ctx = null;
+        try {
+            check(avformat_find_stream_info(fmt, (PointerPointer<?>) null), "read stream info");
+            int index = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, (PointerPointer<?>) null, 0);
+            check(index, "find a video stream");
+            this.streamIndex = index;
+            AVStream stream = fmt.streams(index);
+            this.timeBase = av_q2d(stream.time_base());
+            this.streamStart = stream.start_time() == AV_NOPTS_VALUE ? 0.0 : stream.start_time() * timeBase;
+            AVCodecParameters par = stream.codecpar();
+            readOrientation(par);
+            AVCodec decoder = avcodec_find_decoder(par.codec_id());
+            if (decoder == null) throw new IOException("no decoder for this video");
+            ctx = avcodec_alloc_context3(decoder);
+            check(avcodec_parameters_to_context(ctx, par), "set up the decoder");
+            ctx.thread_count(0);
+            if (hwaccel) attachHardware(ctx);
+            check(avcodec_open2(ctx, decoder, (org.bytedeco.ffmpeg.avutil.AVDictionary) null), "open the decoder");
+            this.codec = ctx;
+            if (baseFrame > 0) {
+                double seconds = (baseFrame - 0.5) / fps + streamStart;
+                av_seek_frame(fmt, index, (long) Math.floor(seconds / timeBase), AVSEEK_FLAG_BACKWARD);
+                avcodec_flush_buffers(ctx);
+            }
+        } catch (IOException | RuntimeException e) {
+            if (ctx != null) avcodec_free_context(ctx);
+            avformat_close_input(fmt);
+            throw e;
+        }
+        this.packet = av_packet_alloc();
+        this.decoded = av_frame_alloc();
+        this.software = av_frame_alloc();
+        this.candidate = av_frame_alloc();
+        this.frameBytes = yuvOut ? YuvFrames.frameBytes(width, height) : width * height * 4;
+        if (!yuvOut && transform != YuvFrames.IDENTITY) rotateScratch = java.nio.ByteBuffer.allocateDirect(frameBytes).order(java.nio.ByteOrder.nativeOrder());
+        for (int i = 0; i < POOL; i++) free.add(java.nio.ByteBuffer.allocateDirect(frameBytes).order(java.nio.ByteOrder.nativeOrder()));
+        producer = new Thread(this::produce, "libav-decode " + new java.io.File(path).getName());
+        producer.setDaemon(true);
+        producer.start();
+    }
+
+    /** What the yuv420p frames of this stream are: stored size, upright size, matrix and the turn that makes them upright. */
+    YuvFrames.Info yuvInfo(YuvFrames.Matrix matrix) {
+        return new YuvFrames.Info(width, height, outWidth, outHeight, matrix, transform);
+    }
+
+    // ---- rotation tag -------------------------------------------------------------------------------
+
+    /**
+     * The display matrix of the stream, read the way ffmpeg's command line applies it (fftools autorotate, FFmpeg 7.1): 90 / 180 /
+     * 270 degrees, with the mirrored variants. Sets the stored size the frames are scaled to and the oriented -> stored mapping.
+     */
+    private void readOrientation(AVCodecParameters par) {
+        width = outWidth;
+        height = outHeight;
+        org.bytedeco.ffmpeg.avcodec.AVPacketSideData side =
+                av_packet_side_data_get(par.coded_side_data(), par.nb_coded_side_data(), AV_PKT_DATA_DISPLAYMATRIX);
+        if (side == null || side.isNull() || side.data() == null || side.size() < 36) return;
+        IntPointer m = new IntPointer(side.data());
+        int[] dm = new int[9];
+        m.get(dm);
+        double theta = -Math.round(av_display_rotation_get(dm));
+        theta -= 360 * Math.floor(theta / 360 + 0.9 / 360);
+        transform = orientation(theta, dm);
+        if (transform[0] == 0) {             // a quarter turn: stored with the sides swapped
+            width = outHeight;
+            height = outWidth;
+        }
+        int sw = width - 1, sh = height - 1;
+        // the offsets were written with sw / sh standing for "stored width - 1" / "stored height - 1"
+        transform = new int[]{transform[0], transform[1], transform[2] == 1 ? sw : transform[2] == 2 ? sh : 0,
+                transform[3], transform[4], transform[5] == 1 ? sw : transform[5] == 2 ? sh : 0};
+    }
+
+    /**
+     * Oriented -> stored mapping for rotation {@code theta} (degrees, ffmpeg's get_rotation) and the matrix; offsets are codes: 1 =
+     * stored width - 1, 2 = stored height - 1. Same choices as ffmpeg's command line (transpose clock / cclock / *_flip, hflip, vflip).
+     */
+    static int[] orientation(double theta, int[] dm) {
+        if (Math.abs(theta - 90) < 1.0) {
+            return dm[3] > 0 ? new int[]{0, 1, 0, 1, 0, 0}          // transpose cclock_flip: (x, y) <- (y, x)
+                             : new int[]{0, 1, 0, -1, 0, 2};        // transpose clock: (x, y) <- (y, h - 1 - x)
+        }
+        if (Math.abs(theta - 270) < 1.0) {
+            return dm[3] < 0 ? new int[]{0, -1, 1, -1, 0, 2}        // transpose clock_flip: (x, y) <- (w - 1 - y, h - 1 - x)
+                             : new int[]{0, -1, 1, 1, 0, 0};        // transpose cclock: (x, y) <- (w - 1 - y, x)
+        }
+        boolean h = false, v = false;
+        if (Math.abs(theta - 180) < 1.0) {
+            h = dm[0] < 0;
+            v = dm[4] < 0;
+        } else if (Math.abs(theta) < 1.0) {
+            v = dm[4] < 0;
+        }
+        if (!h && !v) return YuvFrames.IDENTITY;
+        return new int[]{h ? -1 : 1, 0, h ? 1 : 0, 0, v ? -1 : 1, v ? 2 : 0};
+    }
+
+    private void attachHardware(AVCodecContext ctx) {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        int type = os.contains("mac") ? AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+                : os.contains("win") ? AV_HWDEVICE_TYPE_D3D11VA : AV_HWDEVICE_TYPE_VAAPI;
+        AVBufferRef device = new AVBufferRef(null);
+        if (av_hwdevice_ctx_create(device, type, (String) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null, 0) >= 0) {
+            hwDevice = device;
+            ctx.hw_device_ctx(av_buffer_ref(device));     // the decoder picks the hardware format by itself when it can
+        }
+    }
+
+    private static void check(int result, String what) throws IOException {
+        if (result < 0) throw new IOException("Couldn't " + what + ": " + describe(result));
+    }
+
+    private static String describe(int error) {
+        BytePointer text = new BytePointer(256);
+        av_strerror(error, text, 256);
+        String s = text.getString();
+        text.close();
+        return s;
+    }
+
+    synchronized String errorTail() {
+        return errors.toString().trim();
+    }
+
+    private synchronized void error(String message) {
+        if (errors.length() < 2000) errors.append(message).append('\n');
+    }
+
+    // ---- decoding ------------------------------------------------------------------------------------
+
+    /** Decodes the next frame into {@code decoded}; false at the end of the file. */
+    private boolean decodeNext() {
+        while (!decoderEnded) {
+            int r = avcodec_receive_frame(codec, decoded);
+            if (r >= 0) return true;
+            if (r == AVERROR_EOF()) { decoderEnded = true; return false; }
+            if (r != AVERROR_EAGAIN()) { error("decode: " + describe(r)); decoderEnded = true; return false; }
+            if (demuxEnded) { decoderEnded = true; return false; }
+            // feed the next packet of our stream
+            while (true) {
+                int read = av_read_frame(format, packet);
+                if (read < 0) {
+                    demuxEnded = true;
+                    avcodec_send_packet(codec, (AVPacket) null);    // drain what the decoder still holds
+                    break;
+                }
+                boolean ours = packet.stream_index() == streamIndex;
+                int sent = ours ? avcodec_send_packet(codec, packet) : 0;
+                av_packet_unref(packet);
+                if (ours) {
+                    if (sent < 0 && sent != AVERROR_EAGAIN()) error("decode: " + describe(sent));
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
+    private long slotOf(AVFrame frame) {
+        long pts = frame.best_effort_timestamp();
+        if (pts == AV_NOPTS_VALUE) pts = frame.pts();
+        double t = pts == AV_NOPTS_VALUE ? (slot + 1) / fps : pts * timeBase - streamStart;
+        return (long) Math.floor((t + 0.0005) * fps + 1e-9);
+    }
+
+    /** Makes `decoded` hold the next frame (with its slot), when there is one. */
+    private void pullAhead() {
+        av_frame_unref(decoded);
+        aheadValid = decodeNext();
+        aheadShown = false;
+        if (aheadValid) aheadSlot = slotOf(decoded);
+    }
+
+    /**
+     * Fills {@code next} with the picture of the next grid slot; {@code current} holds the previous slot's picture (repeated when no
+     * new frame is due). False at the end of the file, with nothing written (the caller holds its last frame).
+     */
+    private Object produceSlot() throws InterruptedException {
+        long k = slot + 1;
+        if (!started) {
+            started = true;
+            pullAhead();
+        }
+        // Every decoded frame at or before slot k is passed; the latest of them is the picture. Only that one is scaled.
+        boolean due = false, dueShown = false;
+        while (aheadValid && aheadSlot <= k) {
+            av_frame_unref(candidate);
+            av_frame_move_ref(candidate, decoded);
+            due = true;
+            dueShown = aheadShown;
+            pullAhead();
+        }
+        Object token;
+        if (due) {
+            token = dueShown ? REPEAT : convertInto(candidate);
+            av_frame_unref(candidate);
+        } else if (slot < 0 || !hasPicture) {
+            // nothing at or before the first slot (the file starts later): its first frame stands in until its own slot comes
+            if (!aheadValid) return END;
+            token = convertInto(decoded);
+            aheadShown = true;
+        } else if (!aheadValid) {
+            return END;                                         // end of the file
+        } else {
+            token = REPEAT;                                     // a gap in the timestamps: the frame before it repeats
+        }
+        // a frame that couldn't be scaled repeats the one before rather than showing garbage
+        if (token == null) token = REPEAT;
+        slot = k;
+        hasPicture = true;
+        return token;
+    }
+
+    /** A pool buffer holding `frame` scaled, or null when it couldn't be (the buffer goes back). */
+    private ByteBuffer convertInto(AVFrame frame) throws InterruptedException {
+        ByteBuffer target = free.take();
+        if (convert(frame, target)) return target;
+        free.add(target);
+        return null;
+    }
+
+    // ---- the decode thread and the renderer's side ---------------------------------------------------
+
+    private static final Object REPEAT = new Object(), END = new Object();
+    private static final int POOL = 3;
+    private final int frameBytes;
+    private final java.util.concurrent.BlockingQueue<ByteBuffer> free = new java.util.concurrent.LinkedBlockingQueue<>();
+    private final java.util.concurrent.BlockingQueue<Object> ready = new java.util.concurrent.ArrayBlockingQueue<>(POOL + 2);
+    private final Thread producer;
+    private volatile boolean stopping = false;
+    private ByteBuffer rotateScratch;
+
+    private void produce() {
+        try {
+            while (!stopping) {
+                Object token = produceSlot();
+                ready.put(token);
+                if (token == END) return;
+            }
+        } catch (InterruptedException ignored) {
+            // closing
+        } catch (RuntimeException | Error e) {
+            error("decoder stopped: " + e);
+            ready.offer(END);
+        }
+    }
+
+    /**
+     * Fills {@code next} with the picture of the next grid slot; {@code current} holds the previous slot's picture (repeated when no
+     * new frame is due). False at the end of the file, with nothing written (the caller holds its last frame).
+     */
+    boolean nextSlot(ByteBuffer next, ByteBuffer current) {
+        Object token;
+        try {
+            token = ready.take();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        if (token == END) {
+            ready.offer(END);                                   // stays at the end
+            return false;
+        }
+        if (token == REPEAT) {
+            copy(current, next);
+        } else {
+            ByteBuffer frame = (ByteBuffer) token;
+            copy(frame, next);
+            free.add(frame);
+        }
+        return true;
+    }
+
+    private boolean hasPicture = false;
+
+    private static boolean copy(ByteBuffer from, ByteBuffer to) {
+        ByteBuffer src = from.duplicate();
+        src.clear();
+        to.clear();
+        to.put(src);
+        to.clear();
+        return true;
+    }
+
+    // ---- scaling to the clip's size -----------------------------------------------------------------
+
+    /** {@code source} scaled into {@code out} (yuv420p planes or RGBA, top row first, no padding). */
+    private boolean convert(AVFrame source, ByteBuffer out) {
+        AVFrame frame = source;
+        if (source.hw_frames_ctx() != null) {             // a hardware frame: download it for the scaler
+            av_frame_unref(software);
+            if (av_hwframe_transfer_data(software, source, 0) < 0) {
+                error("couldn't download a hardware frame");
+                return false;
+            }
+            av_frame_copy_props(software, source);
+            frame = software;
+        }
+        int srcFormat = frame.format();
+        boolean fullRange = frame.color_range() == AVCOL_RANGE_JPEG;
+        int space = frame.colorspace();
+        if (sws == null || swsW != frame.width() || swsH != frame.height() || swsFormat != srcFormat
+                || swsRange != (fullRange ? 1 : 0) || swsSpace != space) {
+            sws = sws_getCachedContext(sws, frame.width(), frame.height(), srcFormat, width, height,
+                    yuvOut ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_RGBA, SWS_BICUBIC, (org.bytedeco.ffmpeg.swscale.SwsFilter) null, (org.bytedeco.ffmpeg.swscale.SwsFilter) null, (DoublePointer) null);
+            if (sws == null) {
+                error("no scaler for this picture format");
+                return false;
+            }
+            // The source's own matrix and range, like ffmpeg's scale filter: yuv420p out keeps the matrix and goes to limited range,
+            // RGBA out converts with the matrix the file is tagged with (BT.601 when untagged).
+            int matrix = space == AVCOL_SPC_BT709 ? SWS_CS_ITU709
+                    : (space == AVCOL_SPC_BT2020_NCL || space == AVCOL_SPC_BT2020_CL) ? SWS_CS_BT2020 : SWS_CS_DEFAULT;
+            IntPointer coefficients = sws_getCoefficients(matrix);
+            sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, coefficients, yuvOut ? 0 : 1, 0, 1 << 16, 1 << 16);
+            swsW = frame.width();
+            swsH = frame.height();
+            swsFormat = srcFormat;
+            swsRange = fullRange ? 1 : 0;
+            swsSpace = space;
+        }
+        ByteBuffer scaledInto = out;
+        if (!yuvOut && rotateScratch != null) scaledInto = rotateScratch;   // RGBA of a rotated file: scaled, then turned below
+        PointerPointer<BytePointer> dst;
+        IntPointer strides;
+        if (yuvOut) {
+            int cw = (width + 1) / 2, ch = (height + 1) / 2;
+            dst = new PointerPointer<>(plane(out, 0), plane(out, width * height), plane(out, width * height + cw * ch), null);
+            strides = new IntPointer(width, cw, cw, 0);
+        } else {
+            dst = new PointerPointer<>(plane(scaledInto, 0), null, null, null);
+            strides = new IntPointer(width * 4, 0, 0, 0);
+        }
+        int rows = sws_scale(sws, frame.data(), frame.linesize(), 0, frame.height(), dst, strides);
+        dst.close();
+        strides.close();
+        if (frame == software) av_frame_unref(software);
+        if (rows <= 0) {
+            error("scaling failed");
+            return false;
+        }
+        if (scaledInto != out) turnUpright(scaledInto, out);
+        return true;
+    }
+
+    /** RGBA as stored -> RGBA upright (only for an RGBA stream of a rotated file). */
+    private void turnUpright(ByteBuffer stored, ByteBuffer upright) {
+        java.nio.IntBuffer src = stored.duplicate().order(java.nio.ByteOrder.nativeOrder()).clear().asIntBuffer();
+        java.nio.IntBuffer dst = upright.duplicate().order(java.nio.ByteOrder.nativeOrder()).clear().asIntBuffer();
+        int[] t = transform;
+        for (int y = 0; y < outHeight; y++) {
+            for (int x = 0; x < outWidth; x++) {
+                int sx = t[0] * x + t[1] * y + t[2], sy = t[3] * x + t[4] * y + t[5];
+                dst.put(y * outWidth + x, src.get(sy * width + sx));
+            }
+        }
+    }
+
+    private static BytePointer plane(ByteBuffer buffer, int offset) {
+        ByteBuffer view = buffer.duplicate();
+        view.clear().position(offset);
+        return new BytePointer(view.slice());
+    }
+
+    private boolean closed = false;
+
+    void close() {
+        if (closed) return;
+        closed = true;
+        // The decode thread must be out of the libraries before they are freed.
+        stopping = true;
+        producer.interrupt();
+        try {
+            producer.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (producer.isAlive()) {
+            error("decode thread didn't stop; its decoder is left open");
+            return;                                             // leaking is better than freeing what a thread still uses
+        }
+        av_frame_free(candidate);
+        av_frame_free(decoded);
+        av_frame_free(software);
+        av_packet_free(packet);
+        avcodec_free_context(codec);
+        avformat_close_input(format);
+        if (hwDevice != null) av_buffer_unref(hwDevice);
+        if (sws != null) sws_freeContext(sws);
+    }
+}

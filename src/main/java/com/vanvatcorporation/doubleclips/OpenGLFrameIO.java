@@ -225,6 +225,8 @@ public final class OpenGLFrameIO {
      * width*height*4 and a stale/mismatched Clip.width/height can't skew rows.
      */
     public static final class ClipFrameSource {
+        // Either the in-process decoder (lib) or an ffmpeg process with its pipe (process, channel, stderr); the other is null.
+        private final LibavFrameSource lib;
         private final Process process;
         private final ReadableByteChannel channel;
         private final int width, height;
@@ -305,14 +307,35 @@ public final class OpenGLFrameIO {
             // A 4:2:0 source travels as yuv420p (1.5 bytes a pixel instead of 4, and no RGB conversion on the CPU: the GPU does it).
             // A cut-out (it gets an alpha) and anything that isn't 4:2:0 (RGB, 4:4:4, alpha video) stay RGBA, exactly as before.
             VideoColor color = masked ? null : probeColor(ffmpegPath, inputPath);
-            this.yuv = color != null && color.isYuv420()
-                    ? new YuvFrames.Info(this.width, this.height, YuvFrames.matrixOf(color.colorSpace)) : null;
+            boolean yuvOut = color != null && color.isYuv420();
+            // In-process decoding when FFmpeg's libraries are there (no process per open/seek, no pipe per frame, hardware decoding).
+            // A cut-out joins a mask video while decoding (alphamerge): that stays with the ffmpeg process, as does anything the
+            // libraries refuse.
+            LibavFrameSource inProcess = null;
+            if (!masked && LibavFrameSource.available()) {
+                try {
+                    inProcess = new LibavFrameSource(inputPath, this.width, this.height, yuvOut, sourceFps, baseFrame, true);
+                } catch (IOException | RuntimeException e) {
+                    System.err.println("LOG In-process decoding refused " + new File(inputPath).getName() + ", using the ffmpeg process: " + e.getMessage());
+                }
+            }
+            this.lib = inProcess;
+            YuvFrames.Matrix matrix = color != null ? YuvFrames.matrixOf(color.colorSpace) : YuvFrames.Matrix.BT601;
+            // A rotated file decoded in-process is stored sideways in its frames; the GPU turns it upright (YuvFrames.Info.transform).
+            this.yuv = !yuvOut ? null : lib != null ? lib.yuvInfo(matrix) : new YuvFrames.Info(this.width, this.height, matrix);
             this.frameBytes = yuv != null ? yuv.frameBytes() : this.width * this.height * 4;
             this.current = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
             this.next = ByteBuffer.allocateDirect(frameBytes).order(ByteOrder.nativeOrder());
             if (yuv != null) {
                 YuvFrames.register(current, yuv);
                 YuvFrames.register(next, yuv);
+            }
+
+            if (lib != null) {
+                this.process = null;
+                this.stderr = null;
+                this.channel = null;
+                return;
             }
 
             List<String> command = new ArrayList<>();
@@ -392,7 +415,12 @@ public final class OpenGLFrameIO {
         private void readOneFrame() {
             try {
                 next.clear();
-                while (next.hasRemaining()) {
+                if (lib != null) {
+                    if (!lib.nextSlot(next, current)) {
+                        ended = true; // end of the file - 'current' is untouched
+                        return;
+                    }
+                } else while (next.hasRemaining()) {
                     int n = channel.read(next);
                     if (n < 0) {
                         ended = true; // EOF - a partial trailing frame is discarded, 'current' is untouched
@@ -475,16 +503,20 @@ public final class OpenGLFrameIO {
 
         /** ffmpeg's recent error output for this decode (empty when healthy). */
         public String errorTail() {
-            return stderr.get();
+            return lib != null ? lib.errorTail() : stderr.get();
         }
 
         public void close() {
-            // Kill first, then close the pipe: closing first makes ffmpeg log a
-            // spurious "Broken pipe" on its way out.
-            process.destroy();
-            try {
-                channel.close();
-            } catch (IOException ignored) {
+            if (lib != null) {
+                lib.close();
+            } else {
+                // Kill first, then close the pipe: closing first makes ffmpeg log a
+                // spurious "Broken pipe" on its way out.
+                process.destroy();
+                try {
+                    channel.close();
+                } catch (IOException ignored) {
+                }
             }
             YuvFrames.unregister(current);
             YuvFrames.unregister(next);

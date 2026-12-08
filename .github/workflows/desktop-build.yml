@@ -1,0 +1,88 @@
+# Builds the DoubleClips desktop installers on every OS in parallel (jpackage can only build for the OS it runs on).
+# Runs on a version tag (v1.4.0 ...) or by hand from the Actions tab. The installers are attached to the run, and to a draft
+# GitHub release for a tag.
+#
+# Needs: the ffmpeg binaries committed under bin/<platform>/ (what copyFfmpegBinaries already expects).
+# If this desktop project lives in a sub-folder of the repository, set DESKTOP_DIR below and move this file to the repository's
+# own .github/workflows/.
+
+name: Desktop installers
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  DESKTOP_DIR: .
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-14            # Apple silicon
+          - name: macos-x86_64
+            os: macos-15-intel      # Intel Mac runner; check GitHub's current label if this one is refused
+          - name: windows-x64
+            os: windows-latest
+          - name: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ${{ env.DESKTOP_DIR }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Linux: jpackage's .deb needs these
+      - name: Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg-dev
+
+      # Windows: the .exe installer needs the WiX toolset (WiX 3 for jpackage up to JDK 23, WiX 3 or 4/5 from JDK 24)
+      - name: WiX
+        if: runner.os == 'Windows'
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Make gradlew runnable
+        if: runner.os != 'Windows'
+        run: chmod +x gradlew
+
+      - name: Build the installer
+        run: ./gradlew jpackage --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DoubleClips-${{ matrix.name }}
+          path: |
+            ${{ env.DESKTOP_DIR }}/build/jpackage/*.dmg
+            ${{ env.DESKTOP_DIR }}/build/jpackage/*.exe
+            ${{ env.DESKTOP_DIR }}/build/jpackage/*.deb
+            ${{ env.DESKTOP_DIR }}/build/jpackage/*.rpm
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: installers/**/*

@@ -25,9 +25,11 @@ final class GlYuv {
             "#version 330 core\n" +
             "uniform sampler2D uY, uU, uV;\n" +
             "uniform vec2 uK;\n" +             // Kr, Kb
+            "uniform ivec3 uTx, uTy;\n" +      // oriented pixel -> stored pixel (YuvFrames.Info.transform)
             "out vec4 fragColor;\n" +
             "void main() {\n" +
-            "    ivec2 p = ivec2(gl_FragCoord.xy);\n" +
+            "    ivec2 o = ivec2(gl_FragCoord.xy);\n" +
+            "    ivec2 p = ivec2(uTx.x * o.x + uTx.y * o.y + uTx.z, uTy.x * o.x + uTy.y * o.y + uTy.z);\n" +
             "    ivec2 c = p / 2;\n" +              // each chroma sample covers its 2 x 2 pixels, as ffmpeg's yuv420p -> rgba does
             "    float y = (texelFetch(uY, p, 0).r * 255.0 - 16.0) / 219.0;\n" +
             "    float cb = (texelFetch(uU, c, 0).r * 255.0 - 128.0) / 224.0;\n" +
@@ -64,11 +66,12 @@ final class GlYuv {
 
     // ---- shared GL objects (one context per process) ------------------------------------------------
 
-    private static int toRgbProgram = 0, uY, uU, uV, uK;
+    private static int toRgbProgram = 0, uY, uU, uV, uK, uTx, uTy;
     private static int toYuvProgram = 0, uSrc, uSrcSize, uPlane;
     private static int emptyVao = 0, uploadFbo = 0;
-    private static int planeW = -1, planeH = -1;
-    private static final int[] planes = new int[3];
+    /** Plane textures per frame size (several clips of different sizes play at once): Y, U, V. The oldest go past a few sizes. */
+    private static final java.util.LinkedHashMap<Long, int[]> PLANES = new java.util.LinkedHashMap<>(8, 0.75f, true);
+    private static final int MAX_PLANE_SETS = 6;
     private static boolean broken = false;
 
     private static int program(String fragment) {
@@ -149,7 +152,7 @@ final class GlYuv {
     // ---- frames in --------------------------------------------------------------------------------
 
     /**
-     * When {@code frame} is a YUV frame (see {@link YuvFrames}), makes {@code target} (an RGBA texture of the frame's size) hold it
+     * When {@code frame} is a YUV frame (see {@link YuvFrames}), makes {@code target} (an RGBA texture of the oriented size) hold it
      * as RGB and returns true. Returns false for an RGBA frame (the caller uploads it as before) or when this GPU can't do the
      * pass, in which case the frame is drawn as grey: never expected on a GL 3.3 driver.
      */
@@ -165,21 +168,28 @@ final class GlYuv {
                 uU = glGetUniformLocation(toRgbProgram, "uU");
                 uV = glGetUniformLocation(toRgbProgram, "uV");
                 uK = glGetUniformLocation(toRgbProgram, "uK");
+                uTx = glGetUniformLocation(toRgbProgram, "uTx");
+                uTy = glGetUniformLocation(toRgbProgram, "uTy");
             }
             if (emptyVao == 0) emptyVao = glGenVertexArrays();
             if (uploadFbo == 0) uploadFbo = glGenFramebuffers();
             int w = info.width, h = info.height, cw = info.chromaWidth(), ch = info.chromaHeight();
-            if (planeW != w || planeH != h) {
-                for (int i = 0; i < 3; i++) if (planes[i] != 0) glDeleteTextures(planes[i]);
-                planes[0] = planeTexture(w, h);
-                planes[1] = planeTexture(cw, ch);
-                planes[2] = planeTexture(cw, ch);
-                planeW = w;
-                planeH = h;
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);       // no pixel buffer may feed the uploads below
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glActiveTexture(GL_TEXTURE0);
+            long key = ((long) w << 32) | (h & 0xFFFFFFFFL);
+            int[] planes = PLANES.get(key);
+            if (planes == null) {
+                planes = new int[]{planeTexture(w, h), planeTexture(cw, ch), planeTexture(cw, ch)};
+                PLANES.put(key, planes);
+                if (PLANES.size() > MAX_PLANE_SETS) {
+                    java.util.Iterator<int[]> oldest = PLANES.values().iterator();
+                    int[] gone = oldest.next();
+                    oldest.remove();
+                    for (int t : gone) glDeleteTextures(t);
+                }
             }
 
-            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             ByteBuffer view = frame.duplicate();
             int[] offsets = {0, info.lumaBytes(), info.lumaBytes() + info.chromaBytes()};
             int[] sizes = {info.lumaBytes(), info.chromaBytes(), info.chromaBytes()};
@@ -192,7 +202,7 @@ final class GlYuv {
 
             glBindFramebuffer(GL_FRAMEBUFFER, uploadFbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
-            glViewport(0, 0, w, h);
+            glViewport(0, 0, info.outWidth, info.outHeight);
             glDisable(GL_BLEND);
             glDisable(GL_SCISSOR_TEST);
             glUseProgram(toRgbProgram);
@@ -200,6 +210,9 @@ final class GlYuv {
             glUniform1i(uU, 1);
             glUniform1i(uV, 2);
             glUniform2f(uK, (float) info.matrix.kr, (float) info.matrix.kb);
+            int[] t = info.transform;
+            glUniform3i(uTx, t[0], t[1], t[2]);
+            glUniform3i(uTy, t[3], t[4], t[5]);
             glBindVertexArray(emptyVao);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
