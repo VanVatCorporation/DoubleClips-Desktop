@@ -27,7 +27,7 @@ public final class ClipProcessingTracker {
     public enum State { RUNNING, DONE, FAILED }
 
     /** The feature names the editor reports under (what the user reads: "Applying Motion blur..."). */
-    public static final String OPTICAL_FLOW = "Optical flow", MOTION_BLUR = "Motion blur", REVERSE = "Reverse";
+    public static final String OPTICAL_FLOW = "Optical flow", MOTION_BLUR = "Motion blur", REVERSE = "Reverse", REMOVE_BACKGROUND = "Remove background";
     /** The preview files of PreviewMedia: the small video proxy, the preview sound and the library thumbnail. */
     public static final String PROXY = "Proxy", PREVIEW_AUDIO = "Preview audio", PREVIEW_THUMBNAIL = "Thumbnail";
 

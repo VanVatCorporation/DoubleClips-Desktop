@@ -513,7 +513,7 @@ public final class OpenGLTimelineExporter {
                 ImageLayer image = imageLayers.get(clip);
                 if (image == null) {
                     try {
-                        String path = clip.getAbsolutePath(projectData);
+                        String path = clip.getCutoutAwarePath(projectData);
                         ByteBuffer pixels = OpenGLFrameIO.decodeImageRgba(ffmpegPath, path, clip.width, clip.height);
                         image = new ImageLayer(compositor.createLayer(Math.max(1, clip.width), Math.max(1, clip.height)), pixels);
                         imageLayers.put(clip, image);
@@ -684,11 +684,7 @@ public final class OpenGLTimelineExporter {
 
     /** Cut-out (background removed) clips decode from their cut-out file, matching FFmpegEdit. */
     static String sourcePathFor(Clip clip, ProjectData projectData) {
-        if (clip.removeBackground && clip.type == ClipType.VIDEO) {
-            String cutout = clip.getCutoutPath(projectData.getProjectPath());
-            if (new File(cutout).exists()) return cutout;
-        }
-        return clip.getAbsolutePath(projectData);
+        return clip.getCutoutAwarePath(projectData);
     }
 
     private static void releaseInactive(Map<Clip, VideoLayer> layers, Set<Clip> stillActive, Compositor compositor) {
