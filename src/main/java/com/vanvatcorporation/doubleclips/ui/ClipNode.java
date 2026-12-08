@@ -201,6 +201,18 @@ public class ClipNode extends Pane {
         timecodeLabel.maxWidthProperty().bind(javafx.beans.binding.Bindings.max(0.0, widthProperty().subtract(12)));
         timecodeLabel.setTextOverrun(javafx.scene.control.OverrunStyle.ELLIPSIS);
 
+        // The clip's media is a pointer to a file that is gone or changed (see MediaLinks): say so on the clip.
+        Label lostLabel = new Label(com.vanvatcorporation.doubleclips.i18n.I18n.t("Media lost"));
+        lostLabel.setStyle("-fx-background-color: rgba(150,28,28,0.9); -fx-text-fill: white; -fx-font-size: 10px; -fx-font-weight: bold;"
+                + " -fx-padding: 1 6 1 6; -fx-background-radius: 4;");
+        lostLabel.setMouseTransparent(true);
+        lostLabel.setLayoutX(6);
+        lostLabel.setLayoutY(32);
+        boolean mediaLost = context != null && context.getProject() != null
+                && com.vanvatcorporation.doubleclips.MediaLinks.isLost(context.getProject().getProjectPath(), clip.getClipName());
+        lostLabel.setVisible(mediaLost);
+        lostLabel.setManaged(false);
+
         // ── Single Image Overlay ──────────────────────────────────────────────
         singleImageOverlay = new ImageView();
         singleImageOverlay.setMouseTransparent(true);
@@ -256,7 +268,7 @@ public class ClipNode extends Pane {
                 context.updateCurrentTime(globalTime);   // no rebuild: a double-click on a point must find the same point twice
             }
         }, WAVE_BAND_HEIGHT);
-        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, curves, nameLabel, timecodeLabel, groupMark, selBorder, leftHandle, rightHandle, leftGrip, rightGrip);
+        getChildren().addAll(bg, thumbnailRow, singleImageOverlay, waveBand, scrim, curves, nameLabel, timecodeLabel, lostLabel, groupMark, selBorder, leftHandle, rightHandle, leftGrip, rightGrip);
 
         // ── Refresh thumbnails when size changes (zoom) ───────────────────────
         widthProperty().addListener((o, ov, nv)  -> { if (nv.doubleValue() > 0) refreshThumbnails(); curves.setSize(getWidth(), getHeight()); });

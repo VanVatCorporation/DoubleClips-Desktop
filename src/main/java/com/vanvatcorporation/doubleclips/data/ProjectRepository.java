@@ -97,6 +97,9 @@ public class ProjectRepository {
             );
 
             saveProjectProperties(data);
+            // the new project starts with the app's choice of copying imported media or pointing at it
+            com.vanvatcorporation.doubleclips.MediaLinks.initNewProject(projectFolder.getAbsolutePath(),
+                    AppSettings.getInstance().isImportCopiesMedia());
             refreshProjects();
         }
     }

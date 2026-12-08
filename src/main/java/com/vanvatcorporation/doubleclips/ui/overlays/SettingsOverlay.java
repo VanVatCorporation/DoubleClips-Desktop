@@ -141,7 +141,14 @@ public class SettingsOverlay extends StackPane {
         durationField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitDuration.run(); });
         Label secondsLabel = new Label(I18n.t("s"));
         durationRow.getChildren().addAll(durationField, secondsLabel);
-        editingGroup.getChildren().add(durationRow);
+        // Import: what a NEW project does with the media it imports (each project has its own switch in the editor's preview options).
+        HBox importRow = createSettingRow(I18n.t("Copy imported media into new projects"),
+                I18n.t("On: a copy goes into the project's Clips folder. Off: the project only points at the original file (a moved or deleted file then has to be linked again)"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignF.FILE_MOVE_OUTLINE));
+        ToggleSwitch importSwitch = new ToggleSwitch();
+        importSwitch.selectedProperty().bindBidirectional(settings.importCopiesMediaProperty());
+        importRow.getChildren().add(importSwitch);
+        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow);
 
         // --- KEYBOARD SHORTCUTS ---
         VBox shortcutsGroup = createGroup(I18n.t("KEYBOARD SHORTCUTS"));

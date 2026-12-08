@@ -374,6 +374,11 @@ public class TimelineRenderer {
         audio.setProjectMuted(muted);
     }
 
+    /** The level of what is being heard now (left, right: 0 ... 1) for the meters beside the player's controls. */
+    public void audioLevels(float[] lr) {
+        audio.levels(lr);
+    }
+
     /** The speaker mix of [t0, t0 + seconds) as mono samples at {@code outRate}; background thread only. */
     public float[] renderAudioReference(double t0, double seconds, int outRate) {
         return AudioEngine.renderReference(timeline, data, t0, seconds, outRate);

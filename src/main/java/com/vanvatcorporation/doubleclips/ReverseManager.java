@@ -154,7 +154,7 @@ public final class ReverseManager {
 
     private void run(Build build) {
         File dir = clipsDir.get();
-        File source = new File(dir, build.source);
+        File source = MediaLinks.resolveFile(String.valueOf(dir.getParentFile()), build.source);   // a copy in Clips, or the pointer's file
         File copy = new File(dir, ReverseMap.cacheName(build.source));
         try {
             if (!source.isFile()) throw new IOException("the source file is missing: " + build.source);

@@ -317,6 +317,10 @@ public class EditorWindow extends Stage implements PropertyContext {
                 com.vanvatcorporation.doubleclips.ClipProcessingTracker.get());
         Platform.runLater(() -> { reverseManager.syncAll(); saveProject(); });
 
+        // Media this project only points at: held while the project is open, and the Link media dialog when some is lost.
+        com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).holdAll();
+        Platform.runLater(() -> LinkMediaDialog.showIfNeeded(this, project.getProjectPath(), this::afterMediaRelinked));
+
         // The preview files (preview sound, thumbnails and - while "Use proxy clips" is on - the proxies) are not part of a share, and an
         // imported or older project may lack them: check on EVERY open and make what is missing in the background, shown like the
         // reversed copies. With "Use proxy clips" off no video proxy is made.
@@ -956,7 +960,17 @@ public class EditorWindow extends Stage implements PropertyContext {
         if (propertyPanel != null) propertyPanel.refreshProcessing();
     }
 
+    /** Some lost media was linked again: the clips, the Media tab and the preview files catch up. */
+    private void afterMediaRelinked() {
+        if (previewMedia != null) previewMedia.sync(AppSettings.getInstance().isPreviewUseProxy());
+        if (mediaGrid != null) loadMediaGrid(mediaGrid);
+        refreshTimelineUI();
+        saveProject();
+        if (timelineRenderer != null) timelineRenderer.syncWorker(currentTime);
+    }
+
     private void closeWindow() {
+        com.vanvatcorporation.doubleclips.MediaLinks.close(project.getProjectPath());   // the held files are let go
         if (reverseManager != null) reverseManager.shutdown();
         if (previewMedia != null) previewMedia.destroy();
         if (processingListener != null) {
@@ -1135,6 +1149,34 @@ public class EditorWindow extends Stage implements PropertyContext {
         });
         proxyRow.getChildren().addAll(proxyLabel, proxyCheck);
 
+        // Per project: copy imported media into the project (Clips/) or keep pointing at the original files.
+        HBox copyRow = new HBox(8);
+        copyRow.setAlignment(Pos.CENTER_LEFT);
+        Label copyLabel = new Label(I18n.t("Copy imported media:"));
+        copyLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px;");
+        copyLabel.setPrefWidth(160);
+        CheckBox copyCheck = new CheckBox();
+        com.vanvatcorporation.doubleclips.MediaLinks mediaLinks = com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath());
+        copyCheck.setSelected(mediaLinks.copyImports());
+        copyCheck.setTooltip(new Tooltip(I18n.t("On: imports are copied into this project's Clips folder. Off: new imports only point at the original file. Switching it on copies the media already pointed at (that is still there); switching it off keeps what is copied")));
+        copyCheck.selectedProperty().addListener((obs, o, n) -> {
+            copyCheck.setDisable(true);
+            Thread worker = new Thread(() -> {
+                int[] result = mediaLinks.setCopyImports(n);
+                Platform.runLater(() -> {
+                    copyCheck.setDisable(false);
+                    if (mediaGrid != null) loadMediaGrid(mediaGrid);
+                    if (n && result[0] + result[1] > 0) {
+                        showToast(I18n.f("%s media copied into the project", String.valueOf(result[0]))
+                                + (result[1] > 0 ? " \u00B7 " + I18n.f("%s not copied (file missing)", String.valueOf(result[1])) : ""));
+                    }
+                });
+            }, "copy-imports-switch");
+            worker.setDaemon(true);
+            worker.start();
+        });
+        copyRow.getChildren().addAll(copyLabel, copyCheck);
+
         HBox snapRow = new HBox(8);
         snapRow.setAlignment(Pos.CENTER_LEFT);
         Label snapLabel = new Label(I18n.t("Snap to guides:"));
@@ -1177,6 +1219,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             proxyRow,
             hwRow,
             snapRow,
+            copyRow,
             new javafx.scene.control.Separator(),
             fpsRow, fpsHint,
             speedRow,
@@ -1252,7 +1295,17 @@ public class EditorWindow extends Stage implements PropertyContext {
         exportBtn.getStyleClass().add("export-button");
         exportBtn.setPickOnBounds(false);   // its shadow must not take clicks meant for the account chip
         exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD));
-        exportBtn.setOnAction(e -> ExportWindow.show(this, project, timeline, videoSettings));
+        exportBtn.setOnAction(e -> {
+            // Media this project points at that is gone can't be exported: offer to link it first (the same dialog as on opening).
+            if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
+                LinkMediaDialog.showIfNeeded(this, project.getProjectPath(), this::afterMediaRelinked);
+                if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
+                    showToast(I18n.t("Some media is lost: link it before exporting"));
+                    return;
+                }
+            }
+            ExportWindow.show(this, project, timeline, videoSettings);
+        });
 
         // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
         AccountChip accountChip = new AccountChip();
@@ -1868,15 +1921,21 @@ public class EditorWindow extends Stage implements PropertyContext {
                         clipDirFile.mkdirs();
                     final String intoFolder = mediaFolder;   // an import lands in the folder the Media tab shows
 
-                    // Never overwrite a different file that has this name: the clips using the old one would silently
-                    // change. The same file imported again is reused; another one becomes "name (1).ext".
-                    String safeName = com.vanvatcorporation.doubleclips.ProjectLibrary.safeFileName(f.getName());   // what copyIn will call it
-                    boolean existedBefore = new File(new File(clipDir, intoFolder), safeName).exists();
-                    String filename = ProjectLibrary.copyIn(f, project.getProjectPath(), intoFolder);
-                    File targetFile = new File(clipDir, filename);
-                    boolean reused = existedBefore && filename.equals(ProjectLibrary.join(intoFolder, safeName));
-
-                    MediaHelper.MediaInfo info = MediaHelper.probeMediaInfo(targetFile.getAbsolutePath());
+                    String filename;
+                    File targetFile;
+                    MediaHelper.MediaInfo info;
+                    if (com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).copyImports()) {
+                        // Never overwrite a different file that has this name: the clips using the old one would silently
+                        // change. The same file imported again is reused; another one becomes "name (1).ext".
+                        filename = ProjectLibrary.copyIn(f, project.getProjectPath(), intoFolder);
+                        targetFile = new File(clipDir, filename);
+                        info = MediaHelper.probeMediaInfo(targetFile.getAbsolutePath());
+                    } else {
+                        // "Keep the original where it is": only a pointer to the file goes into the project (see MediaLinks).
+                        info = MediaHelper.probeMediaInfo(f.getAbsolutePath());
+                        filename = ProjectLibrary.linkIn(f, project.getProjectPath(), intoFolder, info.duration);
+                        targetFile = f;
+                    }
 
                     String mime = Files.probeContentType(targetFile.toPath());
                     ClipType type = ClipType.VIDEO;
@@ -2024,6 +2083,12 @@ public class EditorWindow extends Stage implements PropertyContext {
             else if (clip.type == ClipType.EFFECT) thumb.setStyle("-fx-background-color: #d9921f;");
         }
         thumb.getChildren().add(graphicNode);
+        if (com.vanvatcorporation.doubleclips.MediaLinks.isLost(project.getProjectPath(), clip.getClipName())) {
+            // A pointer whose file is gone or changed (MediaLinks): Media Not Found, like CapCut
+            Label lost = new Label(I18n.t("Media Not Found"));
+            lost.setStyle("-fx-background-color: rgba(0,0,0,0.7); -fx-text-fill: #ff6b60; -fx-font-size: 11px; -fx-font-weight: bold; -fx-padding: 3 8 3 8; -fx-background-radius: 4;");
+            thumb.getChildren().add(lost);
+        }
         // What kind of file, bottom left of the picture
         String kind = clip.type == ClipType.VIDEO ? "Video" : clip.type == ClipType.IMAGE ? "Image" : clip.type == ClipType.AUDIO ? "Audio" : null;
         if (kind != null) {
@@ -2403,6 +2468,9 @@ public class EditorWindow extends Stage implements PropertyContext {
             badge.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Video settings")));
             badge.setOnMouseClicked(e -> openVideoSettings());
         }
+        // The level bars (left / right) of what is being heard
+        AudioMeter audioMeter = new AudioMeter(lr -> { if (timelineRenderer != null) timelineRenderer.audioLevels(lr); });
+        Tooltip.install(audioMeter, new Tooltip(I18n.t("Audio level")));
         HBox specChips = new HBox(fpsBadge, resBadge, hdrLabel);
         specChips.getStyleClass().add("spec-chips");
         specChips.setMinWidth(Region.USE_PREF_SIZE);
@@ -2416,7 +2484,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         controls.getChildren().addAll(
                 timePill,
                 pbLeft, transport, pbRight,
-                specChips, fullScreenBtn);
+                audioMeter, specChips, fullScreenBtn);
         // A narrow preview keeps what matters: first the start / end buttons go, then the settings chips
         controls.widthProperty().addListener((o, was, now) -> {
             double w = now.doubleValue();
@@ -2424,6 +2492,8 @@ public class EditorWindow extends Stage implements PropertyContext {
             toStartBtn.setVisible(ends); toStartBtn.setManaged(ends);
             toEndBtn.setVisible(ends); toEndBtn.setManaged(ends);
             specChips.setVisible(chips); specChips.setManaged(chips);
+            boolean meter = w >= 420;
+            audioMeter.setVisible(meter); audioMeter.setManaged(meter);
         });
 
         // The project's playback row gives way to the source's own while the Source view is up.

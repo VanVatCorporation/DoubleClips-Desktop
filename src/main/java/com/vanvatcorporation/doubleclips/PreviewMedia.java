@@ -136,6 +136,7 @@ public final class PreviewMedia {
         for (ProjectLibrary.Item item : ProjectLibrary.scan(projectPath)) {
             if (item.kind != ProjectLibrary.Kind.VIDEO && item.kind != ProjectLibrary.Kind.AUDIO) continue;
             if (ReverseMap.isCacheName(item.name)) continue;
+            if (!item.file.isFile()) continue;       // a pointer whose file is lost: nothing to make previews from
             files.add(item);
         }
         return files;

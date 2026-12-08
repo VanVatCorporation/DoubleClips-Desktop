@@ -22,6 +22,8 @@ public class AppSettings {
     /** Moves and scales on the preview canvas snap to its edges / centre and to other clips (Android / iOS "Snap to guides"). */
     private final BooleanProperty snapToGuides = new SimpleBooleanProperty(true);
     private final BooleanProperty gpuPreview = new SimpleBooleanProperty();
+    /** New projects copy the media they import into their own Clips folder (true, how every project has worked) or only point at the original files. */
+    private final BooleanProperty importCopiesMedia = new SimpleBooleanProperty(true);
     // Hardware (e.g. VideoToolbox) decoding for the GPU preview. Off by default: it can corrupt frames after a seek.
     private final BooleanProperty previewHardwareDecode = new SimpleBooleanProperty();
     
@@ -53,6 +55,7 @@ public class AppSettings {
         previewUseProxy.set(prefs.getBoolean("preview_use_proxy", false));
         snapToGuides.set(prefs.getBoolean("preview_snap_guides", true));
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
+        importCopiesMedia.set(prefs.getBoolean("import_copies_media", true));
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
@@ -74,6 +77,7 @@ public class AppSettings {
         previewUseProxy.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_use_proxy", newVal));
         snapToGuides.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_snap_guides", newVal));
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
+        importCopiesMedia.addListener((obs, oldVal, newVal) -> prefs.putBoolean("import_copies_media", newVal));
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
@@ -132,6 +136,10 @@ public class AppSettings {
     public boolean isPreviewHardwareDecode() { return previewHardwareDecode.get(); }
     public void setPreviewHardwareDecode(boolean value) { previewHardwareDecode.set(value); }
     public BooleanProperty previewHardwareDecodeProperty() { return previewHardwareDecode; }
+
+    public boolean isImportCopiesMedia() { return importCopiesMedia.get(); }
+    public void setImportCopiesMedia(boolean value) { importCopiesMedia.set(value); }
+    public BooleanProperty importCopiesMediaProperty() { return importCopiesMedia; }
 
     public boolean isGpuPreview() { return gpuPreview.get(); }
     public void setGpuPreview(boolean value) { gpuPreview.set(value); }
