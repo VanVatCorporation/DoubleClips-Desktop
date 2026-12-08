@@ -118,7 +118,44 @@ public final class ProjectLibrary {
     public static List<Item> scan(String projectPath) {
         List<Item> items = new ArrayList<>();
         scanInto(clipsDirectory(projectPath), "", items, null);
+        // Media imported as a pointer is part of the library too: its Item reads from the original file (which may be lost: the
+        // Media tab marks those, see MediaLinks.isLost).
+        MediaLinks links = MediaLinks.of(projectPath);
+        for (MediaLinks.Link link : links.links()) {
+            boolean shadowed = false;
+            for (Item item : items) if (item.name.equals(link.name)) { shadowed = true; break; }
+            if (shadowed) continue;                  // a real file of that name wins
+            Kind kind = Kind.ofName(link.name);
+            if (kind == Kind.OTHER) continue;
+            File original = new File(link.path);
+            Item item = new Item(link.name, original, kind, original.isFile() ? original.length() : link.size,
+                    original.isFile() ? original.lastModified() : link.modified);
+            if (link.duration > 0) item.duration = link.duration;
+            items.add(item);
+        }
         return items;
+    }
+
+    /**
+     * "Keep the original file where it is": registers a pointer to {@code source} under a name of the library (made unique among the
+     * files and the other pointers) and returns that name. The same file imported again reuses its pointer. Nothing is copied.
+     */
+    public static String linkIn(File source, String projectPath, String folder, double duration) throws LibraryException {
+        File directory = folder == null || folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        MediaLinks links = MediaLinks.of(projectPath);
+        MediaLinks.Link existing = links.find(source);
+        if (existing != null && existing.name.equals(join(folder, existing.name.substring(existing.name.lastIndexOf('/') + 1)))) {
+            return existing.name;
+        }
+        String safe = safeFileName(source.getName());
+        String name = join(folder, safe);
+        for (int i = 1; links.nameTaken(name); i++) {
+            String ext = extensionOf(safe), stem = stemOf(safe);
+            name = join(folder, ext.isEmpty() ? stem + " (" + i + ")" : stem + " (" + i + ")." + ext);
+        }
+        links.add(name, source, duration);
+        return name;
     }
 
     /** Every folder under Clips as a path inside Clips ("Intro", "Intro/B-roll"). */
@@ -335,7 +372,25 @@ public final class ProjectLibrary {
     public static void rename(String oldName, String newName, String projectPath) throws LibraryException {
         File directory = clipsDirectory(projectPath);
         File source = new File(directory, oldName), target = new File(directory, newName);
-        if (!source.exists()) throw new LibraryException("\"" + oldName + "\" is no longer in the project.");
+        MediaLinks links = MediaLinks.of(projectPath);
+        boolean pointer = !source.exists() && links.isLink(oldName);
+        if (!source.exists() && !pointer) throw new LibraryException("\"" + oldName + "\" is no longer in the project.");
+        if (pointer) {                                // only the name changes; the original file isn't touched
+            if (links.nameTaken(newName)) throw new LibraryException("There is already a file called \"" + newName + "\".");
+            links.rename(oldName, newName);
+            for (File preview : previewFiles(oldName, projectPath)) {
+                File renamed = renamedPreview(preview, oldName, newName);
+                try {
+                    if (!renamed.equals(preview)) {
+                        Files.deleteIfExists(renamed.toPath());
+                        Files.move(preview.toPath(), renamed.toPath());
+                    }
+                } catch (IOException ignored) {
+                    // a proxy that can't follow is only a missed shortcut
+                }
+            }
+            return;
+        }
 
         // On a case-insensitive disk "clip.MP4" -> "clip.mp4" looks like an existing file: go through a temporary
         // name. Any other existing target is a real clash.
@@ -370,6 +425,7 @@ public final class ProjectLibrary {
     }
 
     public static void delete(String name, String projectPath) {
+        MediaLinks.of(projectPath).remove(name);     // a pointer goes; the original file is never touched
         new File(clipsDirectory(projectPath), name).delete();
         for (File preview : previewFiles(name, projectPath)) preview.delete();
     }
@@ -382,6 +438,14 @@ public final class ProjectLibrary {
     public static String replace(String oldName, File source, String projectPath) throws LibraryException {
         File directory = clipsDirectory(projectPath);
         File oldFile = new File(directory, oldName);
+        MediaLinks links = MediaLinks.of(projectPath);
+        if (!oldFile.exists() && links.isLink(oldName)) {
+            // the old media is a pointer: the new file is brought in the way the project imports (a pointer or a copy) under its own name
+            if (sameLocation(source, new File(links.linkPath(oldName)))) throw new LibraryException("That is the file already in the project.");
+            links.remove(oldName);
+            return links.copyImports() ? copyIn(source, projectPath, parentOf(oldName))
+                    : linkIn(source, projectPath, parentOf(oldName), 0);
+        }
         if (sameLocation(source, oldFile)) throw new LibraryException("That is the file already in the project.");
 
         if (source.getName().equalsIgnoreCase(oldName)) {

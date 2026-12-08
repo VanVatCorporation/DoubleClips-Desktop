@@ -71,6 +71,13 @@ public final class AudioEngine {
     private volatile boolean projectMuted;
     private final ConcurrentLinkedQueue<Src> retired = new ConcurrentLinkedQueue<>();
 
+    // The level meters: the peak of each chunk written, with the line position at which its last frame is heard.
+    private static final int METER_SLOTS = 64;
+    private final Object meterLock = new Object();
+    private final long[] meterEnd = new long[METER_SLOTS];
+    private final float[] meterLeft = new float[METER_SLOTS], meterRight = new float[METER_SLOTS];
+    private int meterHead, meterCount;
+
     // FX-thread state
     private boolean uiPlaying;
     private double lastScrubTime = Double.NaN;
@@ -189,6 +196,59 @@ public final class AudioEngine {
         return speed;
     }
 
+    /**
+     * The level of what is being heard right now, for the meters: {@code lr[0]} left, {@code lr[1]} right, each the peak
+     * (0 ... 1, linear) of the chunk the speakers are playing; 0 when nothing plays. Any thread.
+     */
+    public void levels(float[] lr) {
+        lr[0] = 0f;
+        lr[1] = 0f;
+        SourceDataLine l = line;
+        if (l == null) return;
+        long pos = l.getLongFramePosition();
+        synchronized (meterLock) {
+            while (meterCount > 0 && meterEnd[meterHead] <= pos) {
+                meterHead = (meterHead + 1) % METER_SLOTS;
+                meterCount--;
+            }
+            if (meterCount > 0) {
+                lr[0] = meterLeft[meterHead];
+                lr[1] = meterRight[meterHead];
+            }
+        }
+    }
+
+    private void clearMeter() {
+        synchronized (meterLock) {
+            meterHead = 0;
+            meterCount = 0;
+        }
+    }
+
+    /** Remembers the peaks of the chunk just written to {@code out} (interleaved stereo, 16 bit scale). */
+    private void recordMeter(float[] acc, int frames, SourceDataLine out) {
+        float left = 0f, right = 0f;
+        for (int i = 0; i < frames; i++) {
+            float a = Math.abs(acc[2 * i]), b = Math.abs(acc[2 * i + 1]);
+            if (a > left) left = a;
+            if (b > right) right = b;
+        }
+        // heard when the line has played everything queued so far, this chunk included (a flush forgets what was queued)
+        long end = out.getLongFramePosition() + Math.max(0, out.getBufferSize() - out.available()) / 4;
+        synchronized (meterLock) {
+            int slot = (meterHead + meterCount) % METER_SLOTS;
+            if (meterCount == METER_SLOTS) {
+                meterHead = (meterHead + 1) % METER_SLOTS;
+                slot = (meterHead + meterCount - 1) % METER_SLOTS;
+            } else {
+                meterCount++;
+            }
+            meterEnd[slot] = end;
+            meterLeft[slot] = Math.min(1f, left / 32768f);
+            meterRight[slot] = Math.min(1f, right / 32768f);
+        }
+    }
+
     /** Does this preview speed play continuous sound (as opposed to scrub bursts)? */
     public static boolean playsContinuously(double previewSpeed) {
         return previewSpeed >= MIN_STRETCH_SPEED && previewSpeed <= MAX_STRETCH_SPEED;
@@ -253,6 +313,7 @@ public final class AudioEngine {
         synchronized (lock) {
             wantPlaying = false;
         }
+        clearMeter();
         SourceDataLine l = line;
         if (l != null) l.flush(); // cuts what is buffered, and releases a write that is blocked on a full buffer
     }
@@ -312,15 +373,18 @@ public final class AudioEngine {
                     running = false;
                     if (doBurst) {
                         out.flush();
+                        clearMeter();
                         mix(burstAt, BURST_FRAMES, burstAcc);
                         toBytes(burstAcc, BURST_FRAMES, burstBytes);
                         out.write(burstBytes, 0, BURST_FRAMES * 4);
+                        recordMeter(burstAcc, BURST_FRAMES, out);
                     }
                     continue;
                 }
 
                 if (doRestart || !running) {
                     out.flush();
+                    clearMeter();
                     written = doRestart ? restartAt : playhead;
                     baseTime = written;
                     basePos = out.getLongFramePosition();
@@ -348,7 +412,8 @@ public final class AudioEngine {
                 }
                 toBytes(acc, CHUNK_FRAMES, bytes);
                 out.write(bytes, 0, CHUNK_FRAMES * 4);
-                if (!wantPlaying) out.flush(); // stopped while this write was in flight
+                recordMeter(acc, CHUNK_FRAMES, out);
+                if (!wantPlaying) { out.flush(); clearMeter(); } // stopped while this write was in flight
             }
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();

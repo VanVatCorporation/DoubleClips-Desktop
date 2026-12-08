@@ -541,7 +541,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
 
     public String getAbsolutePath(ProjectData data) {
         if (data == null) return clipName;
-        return IOHelper.CombinePath(data.getProjectPath(), "Clips", clipName);
+        // A copy in Clips is read from there; media imported as a pointer is read from where it was left (MediaLinks).
+        return com.vanvatcorporation.doubleclips.MediaLinks.resolveFile(data.getProjectPath(), clipName).getPath();
     }
 
     public String getAbsolutePreviewPath(ProjectData data) {
