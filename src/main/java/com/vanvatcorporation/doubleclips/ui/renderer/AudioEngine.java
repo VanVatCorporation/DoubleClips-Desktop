@@ -98,7 +98,10 @@ public final class AudioEngine {
                     if (!audible) continue;
                     Src existing = old.remove(clip);
                     // The preview plays the denoised copy when the clip has noise reduction on and the copy is made.
-                    final String wanted = com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.previewPath(clip, project);
+                    // A voice clean-up plays its cleaned copy (full rate) once it is made.
+                    java.io.File cleaned = com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.readyCopy(clip, project);
+                    final String wanted = cleaned != null ? cleaned.getPath()
+                            : com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.previewPath(clip, project);
                     if (existing != null && !existing.path.equals(wanted)) { retiredLater.add(existing); existing = null; }
                     Src src = existing != null ? existing : new Src(clip, wanted);
                     src.track = track;                       // read live by the mixer: muting a track needs no rebuild

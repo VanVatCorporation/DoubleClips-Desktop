@@ -1,6 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
 import com.vanvatcorporation.doubleclips.data.editing.AudioDenoise;
+import com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup;
 import com.vanvatcorporation.doubleclips.data.editing.AudioFx;
 import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
@@ -71,6 +72,7 @@ final class AudioSection {
         box.getChildren().addAll(adjust, adjustNote);
 
         box.getChildren().add(normalizeBlock(clip));
+        if (clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.AUDIO) box.getChildren().add(voiceCleanupBlock(clip));
         box.getChildren().add(denoiseBlock(clip));
         box.getChildren().add(duckBlock(clip));
 
@@ -230,10 +232,60 @@ final class AudioSection {
         });
     }
 
+    /**
+     * Voice clean-up (VoiceCleanup): Off / Echo reduction / Enhance voice, one undo step. Non-destructive: a cleaned copy is
+     * made in the background and played (preview and export) while it is on; Off plays the original again.
+     */
+    private VBox voiceCleanupBlock(Clip clip) {
+        Label title = new Label(I18n.t("Voice clean-up"));
+        title.getStyleClass().add("text-muted");
+        title.setStyle("-fx-font-size: 11px;");
+        javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
+        String[][] options = {{null, "Off"}, {VoiceCleanup.ECHO, "Echo reduction"}, {VoiceCleanup.ENHANCE, "Enhance voice"}};
+        HBox buttons = new HBox(4);
+        String current = VoiceCleanup.mode(clip);
+        for (String[] o : options) {
+            javafx.scene.control.ToggleButton b = new javafx.scene.control.ToggleButton(I18n.t(o[1]));
+            b.setToggleGroup(group);
+            b.setSelected(java.util.Objects.equals(o[0], current));
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            final String value = o[0];
+            b.setOnAction(e -> {
+                final String old = clip.voiceCleanup;
+                if (java.util.Objects.equals(old, value)) { b.setSelected(true); return; }
+                context.executePropertyChange("Change Voice Clean-up", () -> {
+                    clip.voiceCleanup = value;
+                    afterDenoiseChange(clip);
+                }, () -> {
+                    clip.voiceCleanup = old;
+                    afterDenoiseChange(clip);
+                });
+            });
+            buttons.getChildren().add(b);
+        }
+        String state = current == null ? "Removes the project's sound picked up while recording a voiceover, or background noise; Enhance voice does it more strongly and evens out the level."
+                : VoiceCleanup.readyCopy(clip, context.getProject()) != null ? "The cleaned copy plays in the preview and the export. Off plays the original again."
+                : "Cleaning in the background - the original plays until it is ready.";
+        Label note = new Label(I18n.t(state));
+        note.setWrapText(true);
+        note.getStyleClass().add("text-muted");
+        note.setStyle("-fx-font-size: 10px;");
+        VBox v = new VBox(4, title, buttons, note);
+        if (current != null && VoiceCleanup.readyCopy(clip, context.getProject()) == null) {
+            VoiceCleanup.ensure(clip, context.getProject(), () -> javafx.application.Platform.runLater(() -> {
+                context.refreshTimelineUI();
+                context.updatePropertiesPane();
+            }));
+        }
+        return v;
+    }
+
     /** Noise reduction: a switch and its strength (AudioDenoise); the preview plays a denoised copy made in the background. */
     private VBox denoiseBlock(Clip clip) {
         javafx.scene.control.CheckBox box = new javafx.scene.control.CheckBox(I18n.t("Noise reduction"));
         box.setSelected(clip.audioDenoise);
+        box.setDisable(VoiceCleanup.active(clip) && !clip.audioDenoise);   // the clean-up already removes the noise
         box.setOnAction(e -> {
             final boolean now = box.isSelected(), old = clip.audioDenoise;
             if (now == old) return;

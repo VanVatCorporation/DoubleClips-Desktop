@@ -5,6 +5,7 @@ import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
+import com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup;
 import com.vanvatcorporation.doubleclips.voiceover.EchoCanceller;
 import com.vanvatcorporation.doubleclips.voiceover.VoiceEnhancer;
 import com.vanvatcorporation.doubleclips.voiceover.VoiceRecorder;
@@ -212,6 +213,7 @@ final class VoiceoverController {
      */
     private void process(float[] take, int rate, float start, int onTrack, boolean doEcho, boolean doEnhance, boolean projectMuted) {
         float[] x = take;
+        float[] withoutProject = null;     // the take with the project's sound taken out (only when the canceller ran)
         String note = null;
         try {
             if (doEcho || doEnhance) {
@@ -223,6 +225,7 @@ final class VoiceoverController {
                     EchoCanceller.Result res = EchoCanceller.cancel(x, ref, rate,
                             p -> status(label + " " + Math.round(p * 50) + "%"));
                     x = res.output;
+                    if (res.applied) withoutProject = res.output;
                     echoEstimate = res.echoEstimate;
                     if (!res.applied && doEcho && !doEnhance) note = "no project sound was heard";
                 }
@@ -235,13 +238,21 @@ final class VoiceoverController {
             File clipsDir = new File(project.getProjectPath(), Constants.DEFAULT_CLIP_DIRECTORY);
             File previewDir = new File(project.getProjectPath(), Constants.DEFAULT_PREVIEW_CLIP_DIRECTORY);
             String base = nextName(clipsDir);
-            WavFiles.writeMono16(new File(clipsDir, base + ".wav"), x, rate);
-            WavFiles.writeMono16(new File(previewDir, base + ".wav"), WavFiles.resample(x, rate, 22050), 22050);
+            // Non-destructive (VoiceCleanup): the clip's file is the untouched take; the cleaned version is its "voice clean-up"
+            // copy, so the Audio tab can switch it off or change it later. The take without the project's sound is kept too:
+            // it can only be made now, while the project's mix as it played is known.
+            WavFiles.writeMono16(new File(clipsDir, base + ".wav"), take, rate);
+            WavFiles.writeMono16(new File(previewDir, base + ".wav"), WavFiles.resample(take, rate, 22050), 22050);
+            final String mode = doEnhance ? VoiceCleanup.ENHANCE : doEcho ? VoiceCleanup.ECHO : null;
+            if (mode != null) {
+                if (withoutProject != null) WavFiles.writeMono16(new File(previewDir, base + ".vc-src.wav"), withoutProject, rate);
+                WavFiles.writeMono16(new File(previewDir, base + ".vc-" + mode + ".wav"), x, rate);
+            }
 
             final String fileName = base + ".wav";
-            final float duration = x.length / (float) rate;
+            final float duration = take.length / (float) rate;
             final String finalNote = note;
-            Platform.runLater(() -> finish(fileName, start, duration, onTrack, finalNote));
+            Platform.runLater(() -> finish(fileName, start, duration, onTrack, finalNote, mode));
         } catch (Exception | Error e) {
             Platform.runLater(() -> {
                 host.liveHide();
@@ -255,11 +266,12 @@ final class VoiceoverController {
         Platform.runLater(() -> panel.setStatus(text));
     }
 
-    private void finish(String fileName, float start, float duration, int onTrack, String note) {
+    private void finish(String fileName, float start, float duration, int onTrack, String note, String cleanup) {
         String error = null;
         try {
             Clip clip = new Clip(fileName, start, duration, onTrack, ClipType.AUDIO, true, 0, 0);
             clip.trackIndex = onTrack;
+            clip.voiceCleanup = cleanup;
             host.liveHide();
             host.addClip(clip, onTrack);
         } catch (Throwable t) {

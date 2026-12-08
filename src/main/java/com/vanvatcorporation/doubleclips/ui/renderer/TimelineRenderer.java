@@ -318,6 +318,11 @@ public class TimelineRenderer {
             for (com.vanvatcorporation.doubleclips.data.editing.Track tr : timeline.tracks) {
                 if (tr == null || tr.clips == null) continue;
                 for (Clip dc : tr.clips) {
+                    if (dc != null && com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.active(dc)) {
+                        com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.ensure(dc, data,
+                                () -> javafx.application.Platform.runLater(() -> audio.setTimeline(this.timeline, data)));
+                        continue;
+                    }
                     if (dc == null || !com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.active(dc)) continue;
                     com.vanvatcorporation.doubleclips.data.editing.AudioDenoise.ensure(dc, data,
                             () -> javafx.application.Platform.runLater(() -> audio.setTimeline(this.timeline, data)));

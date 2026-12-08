@@ -383,8 +383,28 @@ public final class AssetDetailWindow {
         }, "asset-folder-tree");
         t.setDaemon(true);
         t.start();
-        holder.getChildren().add(tree);
+        // open every folder / close every folder
+        Button expandAll = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignU.UNFOLD_MORE_HORIZONTAL));
+        expandAll.getStyleClass().add("button-transparent");
+        expandAll.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Expand all")));
+        expandAll.setOnAction(e -> setExpandedBelow(tree.getRoot(), true));
+        Button collapseAll = new Button("", new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignU.UNFOLD_LESS_HORIZONTAL));
+        collapseAll.getStyleClass().add("button-transparent");
+        collapseAll.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Collapse all")));
+        collapseAll.setOnAction(e -> setExpandedBelow(tree.getRoot(), false));
+        HBox bar = new HBox(4, expandAll, collapseAll);
+        bar.setAlignment(Pos.CENTER_RIGHT);
+        holder.getChildren().addAll(bar, tree);
         return holder;
+    }
+
+    /** Opens or closes every folder under {@code parent} (the invisible root stays open so the top level shows). */
+    private static void setExpandedBelow(javafx.scene.control.TreeItem<AssetsClient.FolderEntry> parent, boolean open) {
+        if (parent == null) return;
+        for (javafx.scene.control.TreeItem<AssetsClient.FolderEntry> child : parent.getChildren()) {
+            if (!child.isLeaf()) child.setExpanded(open);
+            setExpandedBelow(child, open);
+        }
     }
 
     private static void fillTree(javafx.scene.control.TreeItem<AssetsClient.FolderEntry> parent, String folder,
@@ -396,7 +416,7 @@ public final class AssetDetailWindow {
         for (AssetsClient.FolderEntry e : list) {
             javafx.scene.control.TreeItem<AssetsClient.FolderEntry> item = new javafx.scene.control.TreeItem<>(e);
             if (e.isFolder) {
-                item.setExpanded(true);
+                item.setExpanded(false);          // every folder starts closed; the two buttons above the outline open / close them all
                 fillTree(item, e.path, byParent);
             }
             parent.getChildren().add(item);

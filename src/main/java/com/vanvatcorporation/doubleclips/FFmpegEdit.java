@@ -170,7 +170,8 @@ public class FFmpegEdit {
         } else if (clip.removeBackground && clip.type == ClipType.IMAGE && IOHelper.isFileExist(clip.getCutoutPath(templateSettings.data.getProjectPath()))) {
             return clip.getCutoutPath(templateSettings.data.getProjectPath());
         } else {
-            return clip.getAbsolutePath(templateSettings.data);
+            String cleaned = com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.exportPath(clip, templateSettings.data);
+            return cleaned != null ? cleaned : clip.getAbsolutePath(templateSettings.data);
         }
     }
 
@@ -254,7 +255,9 @@ public class FFmpegEdit {
             } else if (clip.removeBackground && clip.type == ClipType.IMAGE && IOHelper.isFileExist(clip.getCutoutPath(templateSettings.data.getProjectPath()))) {
                 inputPath = clip.getCutoutPath(templateSettings.data.getProjectPath());
             } else {
-                inputPath = clip.getAbsolutePath(templateSettings.data);
+                // A voice clean-up exports its cleaned copy (made now when it is missing); same length as the original.
+                String cleaned = com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.exportPath(clip, templateSettings.data);
+                inputPath = cleaned != null ? cleaned : clip.getAbsolutePath(templateSettings.data);
             }
 
             // If this IMAGE clip is a duplicate occurrence of a file we've already opened elsewhere

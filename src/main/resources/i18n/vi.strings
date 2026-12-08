@@ -862,3 +862,11 @@
 "The track could not be saved." = "Không thể lưu track.";
 "The track could not be imported." = "Không thể nhập track.";
 "This file is not a track." = "Tệp này không phải là track.";
+"Voice clean-up" = "Làm sạch giọng nói";
+"Off" = "Tắt";
+"Removes the project's sound picked up while recording a voiceover, or background noise; Enhance voice does it more strongly and evens out the level." = "Loại bỏ âm thanh dự án lọt vào khi ghi âm lồng tiếng hoặc tiếng ồn nền; Cải thiện giọng nói làm mạnh hơn và cân bằng âm lượng.";
+"The cleaned copy plays in the preview and the export. Off plays the original again." = "Bản đã làm sạch được phát trong bản xem trước và khi xuất. Chọn Tắt để phát lại bản gốc.";
+"Cleaning in the background - the original plays until it is ready." = "Đang làm sạch ở chế độ nền - bản gốc được phát cho đến khi xong.";
+"Change Voice Clean-up" = "Đổi làm sạch giọng nói";
+"Expand all" = "Mở rộng tất cả";
+"Collapse all" = "Thu gọn tất cả";
