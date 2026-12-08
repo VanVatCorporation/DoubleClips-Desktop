@@ -4,13 +4,16 @@
 // block around (p - uAlpha * d) in A looks like the block around (p + (1 - uAlpha) * d) in B. The motion is found at the
 // new frame's own pixels, so there are no holes or doubled edges to fill in afterwards (what ffmpeg's bidirectional
 // motion estimation does too). Coarse to fine: the level above (half the size) gives the starting d, this level refines it.
+// This pass only does the coarsest level (the whole-picture jumps) and, with uRadius 0, hands the finer levels their start; the
+// refining is opticalflow_lk.frag. A start taken from the coarser level is its median over 3 x 3 pixels (uMedian): one wrong
+// block does not seed the next level with its mistake.
 //
 // The cost is the mean absolute luma difference over the block AFTER taking out the block's average difference, so a fade,
 // an exposure change or a flicker (the whole block a bit brighter in B) doesn't pull the match away from the real motion.
 //
 // Output: RG = d, B = the matching cost (0 = identical, 1 = opposite), A = the contrast of the block (mean absolute deviation
 // of frame A's luma around its average) at that match: the cost only means "a bad match" relative to how much there is to match.
-// A and B are mipmapped, level uLod is the size this pass works at.
+// A and B are this level's pictures (a Gaussian pyramid, see opticalflow_down.frag), read at their own size: uLod is 0.
 uniform sampler2D uA;
 uniform sampler2D uB;
 uniform sampler2D uPrev;   // the coarser level's result (only read when uHasPrev == 1)
@@ -21,7 +24,8 @@ uniform int uRadius;       // candidates: the start + uStep * (i, j), i and j fr
 uniform float uStep;
 uniform int uWin;          // the block reaches uWin pixels each side of the pixel
 uniform int uStride;       // ... and is sampled every uStride pixels (2: a quarter of the reads, for a big block)
-uniform float uBias;       // cost added per pixel a candidate moves away from the start: keeps the flow smooth on flat areas
+uniform float uBias;
+uniform int uMedian;       // 1 = the start is the median of the coarser flow around the pixel (keeps one bad block from seeding a whole patch)       // cost added per pixel a candidate moves away from the start: keeps the flow smooth on flat areas
 
 out vec4 outFlow;
 
@@ -39,7 +43,29 @@ void main() {
     vec2 start = vec2(0.0);
     if (uHasPrev == 1) {
         vec2 prevSize = vec2(textureSize(uPrev, 0));
-        start = texture(uPrev, p / size).xy * (size / prevSize);
+        vec2 scale = size / prevSize;
+        if (uMedian == 1) {
+            vec2 px = 1.0 / prevSize;
+            vec2 q = p / size;
+            vec2 vx[9];
+            int n9 = 0;
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                vec2 v = texture(uPrev, q + vec2(float(i), float(j)) * px).xy;
+                vx[n9] = v; n9++;
+            }
+            // per component median of nine: sort by repeated selection
+            float xs[9], ys[9];
+            for (int k = 0; k < 9; k++) { xs[k] = vx[k].x; ys[k] = vx[k].y; }
+            for (int a = 0; a < 5; a++) {
+                for (int b = a + 1; b < 9; b++) {
+                    if (xs[b] < xs[a]) { float t = xs[a]; xs[a] = xs[b]; xs[b] = t; }
+                    if (ys[b] < ys[a]) { float t = ys[a]; ys[a] = ys[b]; ys[b] = t; }
+                }
+            }
+            start = vec2(xs[4], ys[4]) * scale;
+        } else {
+            start = texture(uPrev, p / size).xy * scale;
+        }
     }
     float lod = float(uLod);
     float best = 1e9;
