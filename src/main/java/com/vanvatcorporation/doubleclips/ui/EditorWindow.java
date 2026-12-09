@@ -776,6 +776,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         if (isPlaying)
             return;
         if (sourcePreview != null && sourcePreview.isActive()) sourcePreview.showProject();   // the project plays: back to it
+        endRulerScrub();   // a hover scrub over the ruler stops being shown: playback follows the playhead
         isPlaying = true;
         lastTimerUpdate = System.nanoTime();
         playbackTimer.start();
@@ -867,6 +868,18 @@ public class EditorWindow extends Stage implements PropertyContext {
                 currentTime = isPlayingInReverse ? timeline.duration : 0f;
                 stopPlayback();
             }
+        }
+    }
+
+    /** The hover scrub over the ruler ends: the ghost line goes and the preview / time go back to the playhead. */
+    private void endRulerScrub() {
+        ghostPlayheadLine.setVisible(false);
+        if (tempTime < 0) return;   // nothing was being shown
+        tempTime = -1;
+        currentTimeLabel.setText(formatTimecode(currentTime));
+        updatePlayheadPosition();
+        if (timelineRenderer != null) {
+            timelineRenderer.updateTime(currentTime, !isPlaying);
         }
     }
 
@@ -2809,9 +2822,11 @@ public class EditorWindow extends Stage implements PropertyContext {
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_CLICKED, e -> {
             if (e.getClickCount() == 2 && !bar.contains(e.getTarget())) { leave.run(); e.consume(); }
         });
-        // Out of full screen (Esc, the bar, F, a double click, the green button): the window goes, after this event is done.
-        stage.fullScreenProperty().addListener((o, was, now) -> { if (was && !now) Platform.runLater(stage::close); });
-        stage.setOnHidden(e -> {
+        // The preview goes back into the editor (once, whichever comes first: leaving full screen, or the window closing).
+        final boolean[] restored = {false};
+        Runnable restore = () -> {
+            if (restored[0]) return;
+            restored[0] = true;
             previewFullScreen = null;
             bar.detach();
             root.getChildren().remove(canvas);
@@ -2824,7 +2839,19 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
             if (relayoutPreview != null) Platform.runLater(relayoutPreview);
             requestFocus();
+        };
+        // Out of full screen (Esc, the bar, F, a double click, the green button): the preview is back in the editor at once,
+        // the emptied window turns invisible and is closed only after macOS has played its leave-full-screen animation.
+        // Closing it during that animation left a black window behind (macOS keeps drawing the window being animated).
+        stage.fullScreenProperty().addListener((o, was, now) -> {
+            if (!was || now) return;
+            restore.run();
+            stage.setOpacity(0);
+            javafx.animation.PauseTransition settle = new javafx.animation.PauseTransition(javafx.util.Duration.millis(900));
+            settle.setOnFinished(ev -> stage.close());
+            settle.play();
         });
+        stage.setOnHidden(e -> restore.run());
         previewFullScreen = stage;
         stage.show();
         // After the window is on screen: a full-screen request made before that is dropped on macOS.
@@ -3876,8 +3903,16 @@ public class EditorWindow extends Stage implements PropertyContext {
             }
         }
 
-        ruler.setOnMouseEntered(e -> ghostPlayheadLine.setVisible(true));
+        // Hover scrubbing (the ghost line, and the preview following the mouse) only while stopped / paused. While playing, the
+        // preview belongs to the playhead: hovering showed other frames in between and made the decoders jump back and forth.
+        // A click still moves the playhead.
+        ruler.setOnMouseEntered(e -> { if (!isPlaying) ghostPlayheadLine.setVisible(true); });
         ruler.setOnMouseMoved(e -> {
+            if (isPlaying) {
+                endRulerScrub();   // playback started while the mouse was on the ruler
+                return;
+            }
+            ghostPlayheadLine.setVisible(true);
             double x = e.getX();
             tempTime = snapToFrame((float) (x / pixelsPerSecond));   // the ghost line sits on a whole frame
             currentTimeLabel.setText(formatTimecode(tempTime));
@@ -3886,15 +3921,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                 timelineRenderer.updateTime(tempTime, true);
             }
         });
-        ruler.setOnMouseExited(e -> {
-            ghostPlayheadLine.setVisible(false);
-            tempTime = -1;
-            currentTimeLabel.setText(formatTimecode(currentTime));
-            updatePlayheadPosition();
-            if (timelineRenderer != null) {
-                timelineRenderer.updateTime(currentTime, !isPlaying);
-            }
-        });
+        ruler.setOnMouseExited(e -> endRulerScrub());
         ruler.setOnMouseClicked(e -> {
             updateCurrentTime(snapToFrame((float) (e.getX() / pixelsPerSecond)));   // the playhead lands on a whole frame
         });

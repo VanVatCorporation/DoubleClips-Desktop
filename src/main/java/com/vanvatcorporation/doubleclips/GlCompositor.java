@@ -1715,6 +1715,83 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
      * swizzling), bottom row first, alpha made opaque on the GPU first (only the alpha channel is cleared). Replaces a
      * per-pixel loop on the CPU.
      */
+    // ---- asynchronous BGRA read-back (the preview while playing) ----------------------------------------
+    private int[] bgraPbo;
+    private final long[] bgraFence = new long[2];
+    private int bgraNext, bgraPending;
+
+    /**
+     * Starts copying the frame (as {@link #readFrameBgra}: BGRA, bottom row first, opaque) into a buffer on the GPU and
+     * returns at once; {@link #collectFrameBgra} picks it up later. While the GPU finishes this frame and copies it, the
+     * caller composes the next one, instead of waiting for it here. At most two frames in flight.
+     */
+    public void submitFrameBgra() {
+        if (bgraPending >= 2) throw new IllegalStateException("collect before submitting a third frame");
+        int bytes = width * height * 4;
+        if (bgraPbo == null) {
+            bgraPbo = new int[2];
+            for (int i = 0; i < 2; i++) {
+                bgraPbo[i] = glGenBuffers();
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, bgraPbo[i]);
+                glBufferData(GL_PIXEL_PACK_BUFFER, bytes, GL_STREAM_READ);
+            }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(false, false, false, true);
+        glClearColor(0f, 0f, 0f, 1f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColorMask(true, true, true, true);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, bgraPbo[bgraNext]);
+        glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, 0L);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        bgraFence[bgraNext] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+        bgraNext ^= 1;
+        bgraPending++;
+    }
+
+    /** Frames submitted and not collected yet. */
+    public int pendingFramesBgra() {
+        return bgraPending;
+    }
+
+    /** Copies the OLDEST submitted frame into {@code out} (waiting for the GPU only if it isn't done with it yet). */
+    public void collectFrameBgra(ByteBuffer out) {
+        if (bgraPending == 0) throw new IllegalStateException("nothing submitted");
+        int slot = (bgraNext + 2 - bgraPending) & 1;
+        while (true) {
+            int r = glClientWaitSync(bgraFence[slot], GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
+            if (r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED) break;
+            if (r == GL_WAIT_FAILED) throw new RuntimeException("glClientWaitSync failed");
+        }
+        glDeleteSync(bgraFence[slot]);
+        bgraFence[slot] = 0;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, bgraPbo[slot]);
+        ByteBuffer mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (long) width * height * 4, GL_MAP_READ_BIT);
+        if (mapped == null) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            throw new RuntimeException("glMapBufferRange failed");
+        }
+        out.clear();
+        out.put(mapped);
+        out.flip();
+        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        bgraPending--;
+    }
+
+    /** Forgets the frames in flight (playback stopped: the frame looked at now is read directly). */
+    public void discardFramesBgra() {
+        for (int i = 0; i < 2; i++) {
+            if (bgraFence[i] != 0) {
+                glDeleteSync(bgraFence[i]);
+                bgraFence[i] = 0;
+            }
+        }
+        bgraPending = 0;
+    }
+
     public void readFrameBgra(ByteBuffer out) {
         out.clear();
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -1727,6 +1804,11 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     }
 
     void close() {
+        discardFramesBgra();
+        if (bgraPbo != null) {
+            for (int b : bgraPbo) glDeleteBuffers(b);
+            bgraPbo = null;
+        }
         if (yuvReader != null) {
             yuvReader.close();
             yuvReader = null;

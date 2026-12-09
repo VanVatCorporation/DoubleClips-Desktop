@@ -188,6 +188,7 @@ public final class PreviewWorker {
         float lastPlayingT = -1f;
 
         long loopEnd = System.nanoTime();
+        int inFlightSeq = 0;
         while (true) {
             Request request;
             synchronized (LOCK) {
@@ -224,10 +225,29 @@ public final class PreviewWorker {
             pool.beginFrame(request.playing);
             OpenGLTimelineExporter.drawFrameLayers(compositor, layers, request.t, blurScale, pool::draw);
             long t1 = System.nanoTime();
-            compositor.readFrameBgra(pixels);
-            flipRows(pixels, out, previewW, previewH);
+            // Playing: the frame is read back asynchronously - the GPU copies it while the next one is composed, and it is sent
+            // one turn later (the playhead keeps moving anyway). Paused / scrubbing: read now, so the frame shown is exactly
+            // the one asked for.
+            boolean send;
+            int sendSeq;
+            if (request.playing && ASYNC_READ_BACK) {
+                compositor.submitFrameBgra();
+                send = compositor.pendingFramesBgra() >= 2;
+                if (send) {
+                    compositor.collectFrameBgra(pixels);
+                    flipRows(pixels, out, previewW, previewH);
+                }
+                sendSeq = inFlightSeq;
+                inFlightSeq = request.seq;
+            } else {
+                compositor.discardFramesBgra();
+                compositor.readFrameBgra(pixels);
+                flipRows(pixels, out, previewW, previewH);
+                send = true;
+                sendSeq = request.seq;
+            }
             long t2 = System.nanoTime();
-            writePacket(frames, request.seq, previewW, previewH, out);
+            if (send) writePacket(frames, sendSeq, previewW, previewH, out);
             long t3 = System.nanoTime();
             long open = pool.openNanos - open0, decode = pool.decodeNanos - decode0;
             long compute = t0 - gotRequest, waited = gotRequest - loopEnd;
@@ -313,6 +333,9 @@ public final class PreviewWorker {
         }
         return found;
     }
+
+    /** DOUBLECLIPS_PREVIEW_SYNC_READ=1 reads every frame back directly, as before (one frame less latency, slower). */
+    private static final boolean ASYNC_READ_BACK = !"1".equals(System.getenv("DOUBLECLIPS_PREVIEW_SYNC_READ"));
 
     /** glReadPixels' rows come bottom first; JavaFX wants the top row first. Whole rows are copied, no per-pixel work. */
     static void flipRows(ByteBuffer bottomFirst, byte[] topFirst, int w, int h) {
