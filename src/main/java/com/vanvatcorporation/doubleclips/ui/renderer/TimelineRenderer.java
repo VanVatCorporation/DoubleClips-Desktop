@@ -85,7 +85,10 @@ public class TimelineRenderer {
                 if (gpuView != null && client != null && client.image() != null) gpuView.setImage(client.image());
             }
             @Override public void onFailed(String reason) { fallBackToLegacy(); }
-        }, settings.videoWidth, settings.videoHeight, settings.frameRate);
+        }, settings.videoWidth, settings.videoHeight, settings.frameRate,
+                com.vanvatcorporation.doubleclips.data.AppSettings.previewMaxEdge(
+                        com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getPreviewQuality(),
+                        Math.max(settings.videoWidth, settings.videoHeight)));
         // Hardware decoding is its own preview setting (off by default), NOT the export's useHardwareAccel:
         // seeking into the middle of a clip with a hardware decoder is what produced noisy / corrupt frames.
         client.start(data.getProjectPath(), settings.isStretchToFull(),
@@ -121,6 +124,19 @@ public class TimelineRenderer {
             buildTimeline(timeline);
             updateTime(lastTime, true);
         }
+    }
+
+    /**
+     * The "Preview quality" setting changed: the worker draws at a size fixed when it starts, so a new one is started at
+     * the new size (like a canvas change). Nothing to do for the per-clip JavaFX preview.
+     */
+    public void applyPreviewQuality() {
+        if (client == null) return;
+        PreviewClient old = client;
+        client = null;
+        old.close();
+        removeGpuView();
+        enableGpuPreview(gpuUseProxy);
     }
 
     /** Switches back to the per-clip JavaFX preview (user turned the GPU preview off). */

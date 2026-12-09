@@ -933,10 +933,22 @@
 "Change the frame rate" = "Đổi tốc độ khung hình";
 "Change the resolution" = "Đổi độ phân giải";
 "More video settings..." = "Thêm cài đặt video...";
-"Esc leaves full screen. Space plays and pauses." = "Nhấn Esc để thoát toàn màn hình. Phím cách để phát / tạm dừng.";
 "Unused" = "Chưa dùng";
 "Size" = "Kích thước";
 "Show" = "Hiển thị";
 "Sort by" = "Sắp xếp theo";
 "Aspect ratio" = "Tỉ lệ khung hình";
 "Change the aspect ratio" = "Đổi tỉ lệ khung hình";
+
+/* Full-screen player, preview quality */
+"Preview quality:" = "Chất lượng xem trước:";
+"The size the preview is drawn at. Lower is smoother to play; the exported video is not affected" = "Kích thước khung xem trước. Thấp hơn thì phát mượt hơn; video xuất ra không bị ảnh hưởng";
+"Full quality" = "Chất lượng đầy đủ";
+"High quality" = "Chất lượng cao";
+"Medium quality" = "Chất lượng trung bình";
+"Low quality" = "Chất lượng thấp";
+"The project's own resolution" = "Độ phân giải gốc của dự án";
+"Up to %s px, smooth playback" = "Tối đa %s px, phát mượt";
+"Up to %s px, smoother playback" = "Tối đa %s px, phát mượt hơn";
+"Up to %s px, smoothest playback" = "Tối đa %s px, phát mượt nhất";
+"Leave full screen (Esc)" = "Thoát toàn màn hình (Esc)";

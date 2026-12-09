@@ -26,6 +26,11 @@ public class AppSettings {
     private final BooleanProperty importCopiesMedia = new SimpleBooleanProperty(true);
     // Hardware (e.g. VideoToolbox) decoding for the GPU preview. Off by default: it can corrupt frames after a seek.
     private final BooleanProperty previewHardwareDecode = new SimpleBooleanProperty();
+    /**
+     * The size the GPU preview is drawn at (the export is never affected): "full" = the project's own canvas, "high" = at most
+     * 1280 px on the long edge (how it always was), "medium" = 960, "low" = 640. Smaller is lighter to draw, read back and show.
+     */
+    private final StringProperty previewQuality = new SimpleStringProperty();
     
     // Length (seconds) given to anything that has no length of its own: text, images, effects, stickers...
     public static final float DEFAULT_CLIP_DURATION = 3.0f;
@@ -57,6 +62,7 @@ public class AppSettings {
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
         importCopiesMedia.set(prefs.getBoolean("import_copies_media", true));
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
+        previewQuality.set(normalQuality(prefs.get("preview_quality", "high")));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
         selectAllKeybind.set(prefs.get("select_all_keybind", "Shortcut+A"));
@@ -79,6 +85,7 @@ public class AppSettings {
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
         importCopiesMedia.addListener((obs, oldVal, newVal) -> prefs.putBoolean("import_copies_media", newVal));
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
+        previewQuality.addListener((obs, oldVal, newVal) -> prefs.put("preview_quality", normalQuality(newVal)));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
@@ -132,6 +139,37 @@ public class AppSettings {
     public void setSnapToGuides(boolean value) { snapToGuides.set(value); }
     public void setPreviewUseProxy(boolean value) { previewUseProxy.set(value); }
     public BooleanProperty previewUseProxyProperty() { return previewUseProxy; }
+
+    public static final String[] PREVIEW_QUALITIES = {"full", "high", "medium", "low"};
+
+    /**
+     * A known quality, or "high". Spelled out instead of looking in {@link #PREVIEW_QUALITIES}: the constructor runs while the
+     * class is still being set up (the instance above is created first), when that array is still null.
+     */
+    private static String normalQuality(String q) {
+        if (q == null) return "high";
+        return switch (q) {
+            case "full", "high", "medium", "low" -> q;
+            default -> "high";
+        };
+    }
+
+    public String getPreviewQuality() { return previewQuality.get(); }
+    public void setPreviewQuality(String value) { previewQuality.set(normalQuality(value)); }
+    public StringProperty previewQualityProperty() { return previewQuality; }
+
+    /**
+     * The longest side the preview is drawn at for a canvas whose long side is {@code canvasLongEdge}: the canvas itself for
+     * "full" (at most 4096, what a preview never needs more than), otherwise the level's cap.
+     */
+    public static int previewMaxEdge(String quality, int canvasLongEdge) {
+        return switch (normalQuality(quality)) {
+            case "full" -> Math.max(640, Math.min(4096, canvasLongEdge));
+            case "medium" -> 960;
+            case "low" -> 640;
+            default -> 1280;
+        };
+    }
 
     public boolean isPreviewHardwareDecode() { return previewHardwareDecode.get(); }
     public void setPreviewHardwareDecode(boolean value) { previewHardwareDecode.set(value); }

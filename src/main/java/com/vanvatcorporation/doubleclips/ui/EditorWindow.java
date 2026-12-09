@@ -1011,6 +1011,25 @@ public class EditorWindow extends Stage implements PropertyContext {
     // ====================================================================
     // PREVIEW OPTIONS POPUP
     // ====================================================================
+    private static String previewQualityName(String quality) {
+        return switch (quality) {
+            case "full" -> I18n.t("Full quality");
+            case "medium" -> I18n.t("Medium quality");
+            case "low" -> I18n.t("Low quality");
+            default -> I18n.t("High quality");
+        };
+    }
+
+    private String previewQualityNote(String quality) {
+        int edge = AppSettings.previewMaxEdge(quality, Math.max(videoSettings.videoWidth, videoSettings.videoHeight));
+        return switch (quality) {
+            case "full" -> I18n.t("The project's own resolution");
+            case "medium" -> I18n.f("Up to %s px, smoother playback", String.valueOf(edge));
+            case "low" -> I18n.f("Up to %s px, smoothest playback", String.valueOf(edge));
+            default -> I18n.f("Up to %s px, smooth playback", String.valueOf(edge));
+        };
+    }
+
     private javafx.stage.Popup buildPreviewOptionsPopup() {
         javafx.stage.Popup popup = new javafx.stage.Popup();
         popup.setAutoHide(true);
@@ -1225,6 +1244,44 @@ public class EditorWindow extends Stage implements PropertyContext {
         });
         hwRow.getChildren().addAll(hwLabel, hwCheck);
 
+        // Preview quality: the size the GPU preview is drawn at (the export is never affected). Works with or without proxy
+        // clips: proxies make the decoded files smaller, this makes the drawn picture smaller.
+        HBox qualityRow = new HBox(8);
+        qualityRow.setAlignment(Pos.CENTER_LEFT);
+        Label qualityLabel = new Label(I18n.t("Preview quality:"));
+        qualityLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px;");
+        qualityLabel.setPrefWidth(130);
+        ComboBox<String> qualityBox = new ComboBox<>();
+        qualityBox.getItems().addAll(AppSettings.PREVIEW_QUALITIES);
+        qualityBox.setValue(appSettings.getPreviewQuality());
+        qualityBox.setPrefWidth(110);
+        qualityBox.setTooltip(new Tooltip(I18n.t("The size the preview is drawn at. Lower is smoother to play; the exported video is not affected")));
+        qualityBox.setButtonCell(new ListCell<>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : previewQualityName(item));
+            }
+        });
+        qualityBox.setCellFactory(list -> new ListCell<>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setGraphic(null); return; }
+                Label name = new Label(previewQualityName(item));
+                name.setStyle("-fx-font-weight: bold;");
+                Label note = new Label(previewQualityNote(item));
+                note.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 11px;");
+                setText(null);
+                setGraphic(new VBox(1, name, note));
+            }
+        });
+        qualityBox.disableProperty().bind(gpuCheck.selectedProperty().not());
+        qualityBox.valueProperty().addListener((obs, o, n) -> {
+            if (n == null || n.equals(appSettings.getPreviewQuality())) return;
+            appSettings.setPreviewQuality(n);
+            timelineRenderer.applyPreviewQuality();
+        });
+        qualityRow.getChildren().addAll(qualityLabel, qualityBox);
+
         gpuCheck.selectedProperty().addListener((obs, o, n) -> {
             appSettings.setGpuPreview(n);
             if (n) {
@@ -1238,6 +1295,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             title,
             sep1,
             gpuRow,
+            qualityRow,
             proxyRow,
             hwRow,
             snapRow,
@@ -2684,12 +2742,20 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /**
      * Shows the preview canvas alone on a full-screen stage: the canvas itself is moved there (so the GPU picture, the
-     * source view and the playback all carry on untouched) and put back where it was when full screen ends. Space plays /
-     * pauses, the arrow keys step a frame, Esc (or a double click) leaves.
+     * source view and the playback all carry on untouched) and put back where it was when full screen ends.
+     * <p>
+     * The stage has no owner on purpose: macOS can't put a window that belongs to another one into full screen (it silently
+     * stays a small window). It is also sized to the whole screen the editor is on before it is shown, so even where full
+     * screen isn't granted it covers the screen.
+     * <p>
+     * A floating control bar (play, time, scrubber, leave) sits at the bottom; it can be dragged anywhere and fades out,
+     * with the mouse pointer, after 2 s without the mouse moving. Space plays / pauses, the arrow keys step a frame, Esc,
+     * F or a double click on the picture leave.
      */
     private void togglePreviewFullScreen(StackPane canvas, VBox panel) {
         if (previewFullScreen != null) {
-            previewFullScreen.close();
+            if (previewFullScreen.isFullScreen()) previewFullScreen.setFullScreen(false);
+            else previewFullScreen.close();
             return;
         }
         int index = panel.getChildren().indexOf(canvas);
@@ -2701,30 +2767,53 @@ public class EditorWindow extends Stage implements PropertyContext {
         canvas.setStyle("-fx-background-color: black; -fx-background-radius: 0; -fx-border-width: 0;");
         if (previewGizmo != null) previewGizmo.getNode().setVisible(false);   // no selection box over a full-screen picture
 
-        StackPane root = new StackPane(canvas);
+        javafx.stage.Screen screen = javafx.stage.Screen.getScreensForRectangle(getX(), getY(), Math.max(1, getWidth()), Math.max(1, getHeight()))
+                .stream().findFirst().orElse(javafx.stage.Screen.getPrimary());
+        javafx.geometry.Rectangle2D area = screen.getBounds();
+
+        FullScreenBar bar = new FullScreenBar(area.getWidth());
+        StackPane root = new StackPane(canvas, bar.node);
         root.setStyle("-fx-background-color: black;");
-        Scene scene = new Scene(root, javafx.scene.paint.Color.BLACK);
+        StackPane.setAlignment(bar.node, Pos.BOTTOM_CENTER);
+        StackPane.setMargin(bar.node, new Insets(0, 0, 48, 0));
+        Scene scene = new Scene(root, area.getWidth(), area.getHeight(), javafx.scene.paint.Color.BLACK);
         if (getScene() != null) scene.getStylesheets().setAll(getScene().getStylesheets());
+
         Stage stage = new Stage();
-        stage.initOwner(this);
         stage.setTitle(getTitle());
+        stage.getIcons().setAll(getIcons());
         stage.setScene(scene);
-        stage.setFullScreenExitHint(I18n.t("Esc leaves full screen. Space plays and pauses."));
+        stage.setX(area.getMinX());
+        stage.setY(area.getMinY());
+        stage.setWidth(area.getWidth());
+        stage.setHeight(area.getHeight());
+        stage.setFullScreenExitHint("");   // no banner over the picture: the bar has a leave button
+        // Leaving: out of full screen FIRST, and the window closes once macOS has taken it out (the listener below), the way Esc
+        // does it. Closing a window that is still in macOS full screen froze the app.
+        Runnable leave = () -> {
+            if (stage.isFullScreen()) stage.setFullScreen(false);
+            else stage.close();
+        };
+        bar.onLeave = leave;
+        bar.attach(scene, root);
+
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             switch (e.getCode()) {
                 case SPACE -> { triggerPlayAction(); e.consume(); }
                 case LEFT -> { seekFromTransport(snapToFrame(currentTime) - 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
                 case RIGHT -> { seekFromTransport(snapToFrame(currentTime) + 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
-                case F -> { stage.close(); e.consume(); }
+                case F -> { leave.run(); e.consume(); }
                 default -> { }
             }
         });
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_CLICKED, e -> {
-            if (e.getClickCount() == 2) { stage.close(); e.consume(); }
+            if (e.getClickCount() == 2 && !bar.contains(e.getTarget())) { leave.run(); e.consume(); }
         });
-        stage.fullScreenProperty().addListener((o, was, now) -> { if (!now) stage.close(); });
+        // Out of full screen (Esc, the bar, F, a double click, the green button): the window goes, after this event is done.
+        stage.fullScreenProperty().addListener((o, was, now) -> { if (was && !now) Platform.runLater(stage::close); });
         stage.setOnHidden(e -> {
             previewFullScreen = null;
+            bar.detach();
             root.getChildren().remove(canvas);
             canvas.setClip(clip);
             canvas.setStyle(style);
@@ -2734,12 +2823,187 @@ public class EditorWindow extends Stage implements PropertyContext {
                 previewGizmo.refresh();
             }
             if (relayoutPreview != null) Platform.runLater(relayoutPreview);
+            requestFocus();
         });
         previewFullScreen = stage;
         stage.show();
-        stage.setFullScreen(true);
+        // After the window is on screen: a full-screen request made before that is dropped on macOS.
+        Platform.runLater(() -> stage.setFullScreen(true));
     }
-    /** Re-fits the preview picture into its canvas (set when the canvas is built). */
+
+    /**
+     * The full-screen player's controls: [grip] [play] 00:00:01:15 / 00:00:42:12 [----scrubber----] [leave]. It follows the
+     * editor's playhead (an animation timer reads it every frame), can be dragged by its grip or background, and fades out
+     * after {@link #IDLE} without the mouse moving - never while the mouse is over it or it is being used.
+     */
+    private final class FullScreenBar {
+        private final javafx.util.Duration IDLE = javafx.util.Duration.seconds(2);
+        final HBox node = new HBox(12);
+        private final Button play = new Button();
+        private final Label time = new Label();
+        private final Slider scrub = new Slider(0, 1, 0);
+        private final Button leave = new Button();
+        private final FontIcon playGlyph = new FontIcon(MaterialDesignP.PLAY), pauseGlyph = new FontIcon(MaterialDesignP.PAUSE);
+        private final javafx.animation.FadeTransition fade = new javafx.animation.FadeTransition(javafx.util.Duration.millis(350), node);
+        private final javafx.animation.PauseTransition idle = new javafx.animation.PauseTransition(IDLE);
+        private javafx.animation.AnimationTimer follow;
+        private Scene scene;
+        Runnable onLeave = () -> { };
+        private boolean dragging, timerSetsValue, resumeAfterScrub;
+        private double grabX, grabY;
+        private boolean shownPlaying = false;
+
+        FullScreenBar(double screenWidth) {
+            node.setAlignment(Pos.CENTER_LEFT);
+            node.setPadding(new Insets(10, 16, 10, 12));
+            node.setStyle("-fx-background-color: rgba(18,18,20,0.86); -fx-background-radius: 14;"
+                    + " -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.45), 18, 0, 0, 4);");
+            node.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+            node.setPrefWidth(Math.max(420, Math.min(960, screenWidth * 0.55)));
+            node.setCursor(javafx.scene.Cursor.MOVE);
+
+            FontIcon grip = new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignD.DRAG_VERTICAL);
+            for (FontIcon icon : new FontIcon[]{grip, playGlyph, pauseGlyph}) {
+                icon.setIconColor(javafx.scene.paint.Color.WHITE);
+                icon.setIconSize(20);
+            }
+            grip.setIconColor(javafx.scene.paint.Color.gray(0.55));
+            FontIcon exitGlyph = new FontIcon(MaterialDesignF.FULLSCREEN_EXIT);
+            exitGlyph.setIconColor(javafx.scene.paint.Color.WHITE);
+            exitGlyph.setIconSize(20);
+
+            String flat = "-fx-background-color: transparent; -fx-padding: 4; -fx-cursor: hand;";
+            play.setGraphic(playGlyph);
+            play.setStyle(flat);
+            play.setFocusTraversable(false);
+            play.setTooltip(new Tooltip(I18n.t("Play / Pause (Space)")));
+            play.setOnAction(e -> triggerPlayAction());
+            leave.setGraphic(exitGlyph);
+            leave.setStyle(flat);
+            leave.setFocusTraversable(false);
+            leave.setTooltip(new Tooltip(I18n.t("Leave full screen (Esc)")));
+            leave.setOnAction(e -> onLeave.run());
+
+            time.setStyle("-fx-text-fill: white; -fx-font-family: 'Menlo', 'Consolas', monospace; -fx-font-size: 13px;");
+            time.setMinWidth(Region.USE_PREF_SIZE);
+            scrub.setFocusTraversable(false);
+            scrub.setCursor(javafx.scene.Cursor.HAND);
+            HBox.setHgrow(scrub, Priority.ALWAYS);
+            scrub.setMaxWidth(Double.MAX_VALUE);
+            node.getChildren().addAll(grip, play, time, scrub, leave);
+
+            // Scrubbing: the playhead follows the thumb; a playing preview pauses while the thumb is held, then goes on.
+            scrub.valueChangingProperty().addListener((o, was, now) -> {
+                if (now) {
+                    resumeAfterScrub = isPlaying;
+                    if (isPlaying) triggerPlayAction();
+                } else if (resumeAfterScrub) {
+                    resumeAfterScrub = false;
+                    if (!isPlaying) triggerPlayAction();
+                }
+            });
+            scrub.valueProperty().addListener((o, was, now) -> {
+                if (timerSetsValue) return;
+                updateCurrentTime(snapToFrame(Math.max(0f, Math.min(now.floatValue(), timeline.duration))));
+            });
+
+            // Dragging the bar by anything but its controls.
+            node.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_PRESSED, e -> {
+                if (isControl(e.getTarget())) return;
+                dragging = true;
+                grabX = e.getSceneX() - node.getTranslateX();
+                grabY = e.getSceneY() - node.getTranslateY();
+                e.consume();
+            });
+            node.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, e -> {
+                if (!dragging) return;
+                javafx.scene.Parent parent = node.getParent();
+                double tx = e.getSceneX() - grabX, ty = e.getSceneY() - grabY;
+                if (parent instanceof Region area) {
+                    // keep the whole bar on the screen
+                    tx = Math.max(-node.getLayoutX(), Math.min(area.getWidth() - node.getLayoutX() - node.getWidth(), tx));
+                    ty = Math.max(-node.getLayoutY(), Math.min(area.getHeight() - node.getLayoutY() - node.getHeight(), ty));
+                }
+                node.setTranslateX(tx);
+                node.setTranslateY(ty);
+                e.consume();
+            });
+            node.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_RELEASED, e -> dragging = false);
+            node.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_CLICKED, javafx.event.Event::consume);
+
+            fade.setToValue(0);
+            idle.setOnFinished(e -> {
+                if (node.isHover() || dragging || scrub.isValueChanging()) {
+                    idle.playFromStart();
+                    return;
+                }
+                fade.playFromStart();
+                if (scene != null) scene.setCursor(javafx.scene.Cursor.NONE);
+            });
+        }
+
+        private boolean isControl(Object target) {
+            return within(target, play) || within(target, leave) || within(target, scrub);
+        }
+
+        boolean contains(Object target) {
+            return within(target, node);
+        }
+
+        private boolean within(Object target, javafx.scene.Node container) {
+            for (javafx.scene.Node n = target instanceof javafx.scene.Node t ? t : null; n != null; n = n.getParent()) {
+                if (n == container) return true;
+            }
+            return false;
+        }
+
+        /** Shows the bar (and the pointer) and restarts the fade-out countdown. */
+        private void wake() {
+            fade.stop();
+            node.setOpacity(1);
+            if (scene != null) scene.setCursor(javafx.scene.Cursor.DEFAULT);
+            idle.playFromStart();
+        }
+
+        void attach(Scene scene, StackPane root) {
+            this.scene = scene;
+            javafx.event.EventHandler<javafx.scene.input.MouseEvent> moved = e -> wake();
+            scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, moved);
+            scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, moved);
+            scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, moved);
+            scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> wake());
+            follow = new javafx.animation.AnimationTimer() {
+                @Override public void handle(long now) { refresh(); }
+            };
+            follow.start();
+            refresh();
+            wake();
+        }
+
+        private void refresh() {
+            float duration = Math.max(0.001f, timeline.duration);
+            time.setText(formatTimecode(currentTime) + "  /  " + formatTimecode(timeline.duration));
+            if (!scrub.isValueChanging()) {
+                timerSetsValue = true;
+                try {
+                    if (scrub.getMax() != duration) scrub.setMax(duration);
+                    scrub.setValue(Math.min(currentTime, duration));
+                } finally {
+                    timerSetsValue = false;
+                }
+            }
+            if (shownPlaying != isPlaying) {
+                shownPlaying = isPlaying;
+                play.setGraphic(isPlaying ? pauseGlyph : playGlyph);
+            }
+        }
+
+        void detach() {
+            if (follow != null) follow.stop();
+            idle.stop();
+            fade.stop();
+        }
+    }    /** Re-fits the preview picture into its canvas (set when the canvas is built). */
     private Runnable relayoutPreview;
 
     /** "1080p": the shorter side of the canvas, so a vertical 1080 x 1920 also reads 1080p. */

@@ -148,6 +148,8 @@ public final class PreviewWorker {
                 for (String problem : ClipAnimationAssets.loadAll()) log("Animation file problem - " + problem);
 
                 GlCompositor compositor = new GlCompositor(previewW, previewH);
+                // Frames decoded on the CPU are sized for the picture they land in (its long side, at least 640).
+                PreviewFramePool.DECODE_MAX_EDGE = Math.max(640, Math.max(previewW, previewH));
                 compositor.setOpticalFlowQuality(OpticalFlowMath.PREVIEW_FLOW_SIDE); // the preview has to keep up with playback
                 PreviewFramePool pool = new PreviewFramePool(compositor, projectData, ffmpegPath, hwaccel, proxy,
                         PreviewWorker::log);
