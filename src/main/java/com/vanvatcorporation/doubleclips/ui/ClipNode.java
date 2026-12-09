@@ -93,6 +93,8 @@ public class ClipNode extends Pane {
 
     /** The corners of a clip (the arc is twice the radius). */
     private static final double CLIP_ARC = 14;
+    /** Widest clip (in timeline pixels) kept as a cached bitmap, see the constructor. */
+    private static final double MAX_CACHED_WIDTH = 3000;
     private static final javafx.css.PseudoClass SELECTED_PSEUDO = javafx.css.PseudoClass.getPseudoClass("selected");
 
     /** clip-video, clip-text, ...: what editor-studio.css colours the clip by. */
@@ -125,6 +127,12 @@ public class ClipNode extends Pane {
     public ClipNode(Clip clip, PropertyContext context) {
         this.clip = clip;
         this.context = context;
+
+        // Scrolling the timeline (it auto-scrolls every frame while playing) only moves the clips: each is drawn once into a
+        // bitmap and that is moved, instead of redrawing its shadows and the rounded mask of its thumbnails every frame. Not for
+        // a very wide clip (a zoomed-in long clip), whose bitmap would cost more than it saves.
+        setCacheHint(javafx.scene.CacheHint.DEFAULT);
+        widthProperty().addListener((o, was, w) -> setCache(w.doubleValue() > 0 && w.doubleValue() <= MAX_CACHED_WIDTH));
 
         // ── Teal background ───────────────────────────────────────────────────
         Rectangle bg = new Rectangle();

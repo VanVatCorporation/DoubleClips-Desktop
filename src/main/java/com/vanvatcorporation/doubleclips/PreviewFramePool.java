@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -52,6 +53,8 @@ final class PreviewFramePool {
     static final int MAX_PRELOADED_IMAGES = 24;
     /** A stream nobody asked for in this long is closed. */
     static final long IDLE_CLOSE_NANOS = 4_000_000_000L;
+    /** Streams being opened in the background at once (see {@link #prefetch}). */
+    static final int MAX_PENDING_OPENS = 4;
 
     private final OpenGLTimelineExporter.Compositor compositor;
     private final ProjectData project;
@@ -85,6 +88,56 @@ final class PreviewFramePool {
         return t;
     });
 
+    /**
+     * Video streams the playhead will need shortly, opened on these threads (file open, decoder set-up, the seek, and the
+     * decode up to the clip's first frame) so none of that stalls the render loop. The render loop adopts one when it gets
+     * there; one nobody adopts is closed after {@link #IDLE_CLOSE_NANOS}.
+     */
+    private final ExecutorService openPool = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "preview-open");
+        t.setDaemon(true);
+        return t;
+    });
+    private final List<PendingOpen> pendingOpens = new ArrayList<>();
+    private static final boolean BACKGROUND_OPEN = !"0".equals(System.getenv("DOUBLECLIPS_PREOPEN"));
+
+    private static final class PendingOpen {
+        final String path, mask;
+        final int width, height;
+        final double fps;
+        final boolean keepsPrevious;
+        /** The first frame the stream decodes (it was opened at this frame). */
+        final long startFrame;
+        final CompletableFuture<OpenGLFrameIO.ClipFrameSource> future;
+        final long createdNanos = System.nanoTime();
+
+        PendingOpen(String path, String mask, int[] size, double fps, boolean keepsPrevious, long startFrame,
+                    CompletableFuture<OpenGLFrameIO.ClipFrameSource> future) {
+            this.path = path;
+            this.mask = mask;
+            this.width = size[0];
+            this.height = size[1];
+            this.fps = fps;
+            this.keepsPrevious = keepsPrevious;
+            this.startFrame = startFrame;
+            this.future = future;
+        }
+
+        /** Closes the source whenever the open finishes (now, if it has). */
+        void discard() {
+            future.whenComplete((source, error) -> {
+                if (source != null) source.close();
+            });
+        }
+    }
+
+    // ── timing (read and reset by the worker's report) ──────────────────
+    /** Render-loop time spent opening streams, or waiting for a background open to finish. */
+    long openNanos;
+    /** Render-loop time spent waiting for decoded frames. */
+    long decodeNanos;
+    int openedInBackground, openedOnTheSpot;
+
     private static final class VideoStream {
         final String path;
         /** The cut-out mask video joined to the picture while decoding (Remove Background), null = none. Part of what makes a stream the same. */
@@ -103,6 +156,12 @@ final class PreviewFramePool {
         boolean lastWasFlow;
         /** Counts the switches from optical flow back to plain frames, so the flow starts afresh instead of trusting a stale layer. */
         long epoch;
+        /**
+         * The source keeps the frame before the current one (optical flow, motion blur). Such a source hands its frames over in
+         * RAM; one that doesn't can keep hardware-decoded frames on the GPU (macOS zero-copy), so only the clips that need it
+         * pay for it.
+         */
+        boolean keepsPrevious;
 
         VideoStream(String path, int width, int height, double fps, OpenGLTimelineExporter.Layer layer) {
             this.path = path;
@@ -190,15 +249,57 @@ final class PreviewFramePool {
         Clip clip = cmd.clip;
         if (clip.type != ClipType.VIDEO) return;
         try {
-            acquire(videoPath(clip), maskPath(clip), decodeSize(clip), sourceTimeFor(clip, cmd), clip.hasOpticalFlow() ? 1 : 0);
+            String path = videoPath(clip);
+            String mask = maskPath(clip);
+            int[] size = decodeSize(clip);
+            double target = sourceTimeFor(clip, cmd);
+            boolean keepPrevious = needsPrevious(clip);
+            int lookahead = clip.hasOpticalFlow() && compositor.supportsOpticalFlow() ? 1 : 0;
+            if (!BACKGROUND_OPEN) {
+                acquire(path, mask, size, target, lookahead, keepPrevious);
+                return;
+            }
+            double fps = fpsFor(path);
+            long wanted = frameAt(target, fps);
+            if (findStream(path, mask, size, keepPrevious, wanted + lookahead) != null) return;
+            if (findPending(path, mask, size, keepPrevious, wanted, wanted + lookahead) != null) return;
+            if (pendingOpens.size() >= MAX_PENDING_OPENS) return;
+            final boolean hw = hwaccel;
+            CompletableFuture<OpenGLFrameIO.ClipFrameSource> future = CompletableFuture.supplyAsync(() -> {
+                try {
+                    OpenGLFrameIO.ClipFrameSource source = open(path, mask, size, target, fps, keepPrevious, hw);
+                    source.prime(); // decode from the keyframe up to the clip's first frame now, not when it is on screen
+                    return source;
+                } catch (IOException e) {
+                    throw new java.util.concurrent.CompletionException(e);
+                }
+            }, openPool);
+            pendingOpens.add(new PendingOpen(path, mask, size, fps, keepPrevious, wanted, future));
         } catch (IOException | RuntimeException ignored) {
             // reported properly if the clip is actually drawn
         }
     }
 
+    /** Optical flow draws between two frames, motion blur smears along the motion since the frame before. */
+    private boolean needsPrevious(Clip clip) {
+        return (clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow();
+    }
+
+    private static long frameAt(double seconds, double fps) {
+        return (long) Math.floor(seconds * fps + 1e-4);
+    }
+
     /** Closes streams nobody has asked for lately. Call once per frame. */
     void trimIdle() {
         long now = System.nanoTime();
+        Iterator<PendingOpen> pending = pendingOpens.iterator();
+        while (pending.hasNext()) {
+            PendingOpen p = pending.next();
+            if (now - p.createdNanos > IDLE_CLOSE_NANOS) {
+                p.discard();
+                pending.remove();
+            }
+        }
         Iterator<VideoStream> it = streams.iterator();
         while (it.hasNext()) {
             VideoStream s = it.next();
@@ -210,6 +311,8 @@ final class PreviewFramePool {
     }
 
     void closeAll() {
+        for (PendingOpen p : pendingOpens) p.discard();
+        pendingOpens.clear();
         for (VideoStream s : streams) destroy(s);
         streams.clear();
         for (ImageEntry e : images.values()) compositor.destroyLayer(e.layer);
@@ -224,6 +327,7 @@ final class PreviewFramePool {
     void shutdown() {
         closeAll();
         imageLoader.shutdownNow();
+        openPool.shutdown(); // not shutdownNow: an open in flight finishes, and discard() closes it
     }
 
     // ── video ────────────────────────────────────────────────────────────
@@ -236,7 +340,7 @@ final class PreviewFramePool {
         final boolean flow = clip.hasOpticalFlow() && compositor.supportsOpticalFlow();
         VideoStream stream;
         try {
-            stream = acquire(path, maskPath(clip), decodeSize(clip), target, flow ? 1 : 0);
+            stream = acquire(path, maskPath(clip), decodeSize(clip), target, flow ? 1 : 0, needsPrevious(clip));
         } catch (IOException | RuntimeException e) {
             if (reported.add(clip)) log.accept("Could not open a clip for preview: " + e.getMessage());
             return false;
@@ -244,7 +348,10 @@ final class PreviewFramePool {
 
         stream.lastUsedFrame = frameCounter;
         stream.lastUsedNanos = System.nanoTime();
-        if (!stream.source.advanceToTime(flow ? target + 1.0 / stream.fps : target)) {
+        long decodeStart = System.nanoTime();
+        boolean decoded = stream.source.advanceToTime(flow ? target + 1.0 / stream.fps : target);
+        decodeNanos += System.nanoTime() - decodeStart;
+        if (!decoded) {
             if (reported.add(clip)) {
                 String detail = stream.source.errorTail();
                 log.accept("A clip produced no frames in preview (t=" + outputTimeSeconds + "s)"
@@ -380,20 +487,18 @@ final class PreviewFramePool {
         return fps;
     }
 
-    /**
-     * @param lookahead frames the stream has to be AHEAD of the time (1 for optical flow, which reads the frame after the one the
-     *                  time falls in); it is still opened at the time itself, so the frame before is decoded too
-     */
-    private VideoStream acquire(String path, String mask, int[] size, double targetSec, int lookahead) throws IOException {
-        double fps = fpsFor(path);
-        long wanted = (long) Math.floor(targetSec * fps + 1e-4);
-        long wantedAhead = wanted + lookahead;
+    /** Can this stream serve a request for these (it is the same file, size and mask, and keeps a previous frame if asked to)? */
+    private static boolean sameKind(VideoStream s, String path, String mask, int[] size, boolean keepPrevious) {
+        return s.path.equals(path) && java.util.Objects.equals(s.mask, mask) && s.width == size[0] && s.height == size[1]
+                && (s.keepsPrevious || !keepPrevious);
+    }
 
-        // 1. A stream that is at the wanted frame, or a little behind it (closest wins).
+    /** An open stream that is at {@code wantedAhead}, or a little behind it (closest wins); null if none. */
+    private VideoStream findStream(String path, String mask, int[] size, boolean keepPrevious, long wantedAhead) {
         VideoStream best = null;
         long bestDistance = Long.MAX_VALUE;
         for (VideoStream s : streams) {
-            if (!s.path.equals(path) || !java.util.Objects.equals(s.mask, mask) || s.width != size[0] || s.height != size[1]) continue;
+            if (!sameKind(s, path, mask, size, keepPrevious)) continue;
             long position = s.positionIndex();
             long distance = wantedAhead - position;
             if (s.source.hasEnded() && s.source.currentFrameIndex() >= 0 && distance >= 0) {
@@ -405,25 +510,23 @@ final class PreviewFramePool {
                 best = s;
             }
         }
-        if (best != null) return best;
+        return best;
+    }
 
-        // 2. Restart an idle stream of the same file (the scrub / seek case).
-        VideoStream idle = null;
-        for (VideoStream s : streams) {
-            if (!s.path.equals(path) || !java.util.Objects.equals(s.mask, mask) || s.width != size[0] || s.height != size[1]) continue;
-            if (s.lastUsedFrame == frameCounter) continue;
-            if (idle == null || s.lastUsedNanos < idle.lastUsedNanos) idle = s;
+    /** A background open that starts at or before {@code wanted} and not too far behind {@code wantedAhead}; null if none. */
+    private PendingOpen findPending(String path, String mask, int[] size, boolean keepPrevious, long wanted, long wantedAhead) {
+        PendingOpen best = null;
+        for (PendingOpen p : pendingOpens) {
+            if (!p.path.equals(path) || !java.util.Objects.equals(p.mask, mask) || p.width != size[0] || p.height != size[1]) continue;
+            if (keepPrevious && !p.keepsPrevious) continue;
+            if (p.startFrame > wanted || wantedAhead - p.startFrame > FORWARD_WINDOW_FRAMES) continue;
+            if (best == null || p.startFrame > best.startFrame) best = p;
         }
-        if (idle != null) {
-            idle.source.close();
-            idle.source = open(path, mask, size, targetSec, fps);
-            idle.startFrame = wanted;
-            idle.uploadedIndex = Long.MIN_VALUE;
-            idle.lastUsedNanos = System.nanoTime();
-            return idle;
-        }
+        return best;
+    }
 
-        // 3. Open a new one, making room first if needed.
+    /** Closes the least recently used streams not in use this frame until there is room for one more. */
+    private void makeRoom() {
         while (streams.size() >= MAX_VIDEO_STREAMS) {
             VideoStream lru = null;
             for (VideoStream s : streams) {
@@ -434,27 +537,103 @@ final class PreviewFramePool {
             destroy(lru);
             streams.remove(lru);
         }
-        OpenGLFrameIO.ClipFrameSource source = open(path, mask, size, targetSec, fps);
-        VideoStream created = new VideoStream(path, size[0], size[1], fps,
-                compositor.createLayer(source.getWidth(), source.getHeight()));
+    }
+
+    private VideoStream addStream(String path, String mask, int[] size, double fps, boolean keepPrevious,
+                                  OpenGLFrameIO.ClipFrameSource source, long startFrame) {
+        makeRoom();
+        VideoStream created;
+        try {
+            created = new VideoStream(path, size[0], size[1], fps, compositor.createLayer(source.getWidth(), source.getHeight()));
+        } catch (RuntimeException e) {
+            source.close();
+            throw e;
+        }
         created.mask = mask;
+        created.keepsPrevious = keepPrevious;
         created.source = source;
-        created.startFrame = wanted;
+        created.startFrame = startFrame;
         created.lastUsedNanos = System.nanoTime();
         streams.add(created);
         return created;
     }
 
-    private OpenGLFrameIO.ClipFrameSource open(String path, String mask, int[] size, double targetSec, double fps) throws IOException {
-        // Hardware decoding only for a stream that starts at the very beginning of the file, i.e. one
-        // opened WITHOUT a seek. Seeking into the middle of a clip makes ffmpeg decode and discard the
-        // frames before the target, and a hardware decoder (VideoToolbox) fed a stream that starts
-        // mid-GOP can leave corrupted reference state - noisy, torn, triangular frames until the next
-        // keyframe. Software decoding handles that correctly, so every seeked stream uses it.
-        boolean hardware = hwaccel && Math.floor(Math.max(0.0, targetSec) * fps + 1e-4) <= 0;
+    /**
+     * @param lookahead     frames the stream has to be AHEAD of the time (1 for optical flow, which reads the frame after the one the
+     *                      time falls in); it is still opened at the time itself, so the frame before is decoded too
+     * @param keepPrevious  the clip reads the frame before the current one too (optical flow, motion blur)
+     */
+    private VideoStream acquire(String path, String mask, int[] size, double targetSec, int lookahead, boolean keepPrevious) throws IOException {
+        double fps = fpsFor(path);
+        long wanted = frameAt(targetSec, fps);
+        long wantedAhead = wanted + lookahead;
+
+        // 1. A stream that is at the wanted frame, or a little behind it (closest wins).
+        VideoStream best = findStream(path, mask, size, keepPrevious, wantedAhead);
+        if (best != null) return best;
+
+        // 2. One opened in the background for this (see prefetch): waiting for it beats opening it here from scratch.
+        PendingOpen pending = findPending(path, mask, size, keepPrevious, wanted, wantedAhead);
+        if (pending != null) {
+            pendingOpens.remove(pending);
+            long start = System.nanoTime();
+            OpenGLFrameIO.ClipFrameSource source = null;
+            try {
+                source = pending.future.get();
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.CancellationException e) {
+                // it failed in the background: opened here below, which reports the error properly
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                openNanos += System.nanoTime() - start;
+            }
+            if (source != null) {
+                openedInBackground++;
+                return addStream(path, mask, size, fps, pending.keepsPrevious, source, pending.startFrame);
+            }
+        }
+
+        long start = System.nanoTime();
+        try {
+            openedOnTheSpot++;
+            // 3. Restart an idle stream of the same file (the scrub / seek case).
+            VideoStream idle = null;
+            for (VideoStream s : streams) {
+                if (!sameKind(s, path, mask, size, false)) continue;
+                if (s.lastUsedFrame == frameCounter) continue;
+                if (idle == null || s.lastUsedNanos < idle.lastUsedNanos) idle = s;
+            }
+            if (idle != null) {
+                idle.source.close();
+                idle.source = open(path, mask, size, targetSec, fps, keepPrevious, hwaccel);
+                idle.keepsPrevious = keepPrevious;
+                idle.startFrame = wanted;
+                idle.uploadedIndex = Long.MIN_VALUE;
+                idle.lastWasFlow = false;
+                idle.epoch++;
+                idle.lastUsedNanos = System.nanoTime();
+                return idle;
+            }
+
+            // 4. Open a new one.
+            return addStream(path, mask, size, fps, keepPrevious, open(path, mask, size, targetSec, fps, keepPrevious, hwaccel), wanted);
+        } finally {
+            openNanos += System.nanoTime() - start;
+        }
+    }
+
+    /** Any thread (the background opens use it too). */
+    private OpenGLFrameIO.ClipFrameSource open(String path, String mask, int[] size, double targetSec, double fps,
+                                               boolean keepPrevious, boolean hwaccel) throws IOException {
+        // The ffmpeg-process fallback only: hardware decoding only for a stream that starts at the very beginning of the file,
+        // i.e. one opened WITHOUT a seek. Seeking into the middle of a clip makes ffmpeg decode and discard the frames before
+        // the target, and a hardware decoder (VideoToolbox) fed a stream that starts mid-GOP can leave corrupted reference
+        // state - noisy, torn, triangular frames until the next keyframe. Software decoding handles that correctly, so every
+        // seeked stream uses it. (In-process decoding seeks properly - flushed decoder - and decides for itself.)
+        boolean hardware = hwaccel && frameAt(Math.max(0.0, targetSec), fps) <= 0;
         OpenGLFrameIO.ClipFrameSource source =
                 new OpenGLFrameIO.ClipFrameSource(ffmpegPath, path, mask, size[0], size[1], targetSec, fps, true, hardware);
-        source.keepPrevious(); // a clip with optical flow draws between this frame and the one before (a pointer swap, no copy)
+        if (keepPrevious) source.keepPrevious();
         return source;
     }
 

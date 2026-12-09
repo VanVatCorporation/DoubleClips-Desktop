@@ -90,6 +90,8 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
     implementation 'com.google.code.gson:gson:2.11.0'
+    // Some library logs through SLF4J 1.7 with no backend: this "do nothing" backend replaces the 3-line warning at startup.
+    runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
 
 
 
@@ -103,6 +105,15 @@ javafx {
 
 application {
     mainClass = 'com.vanvatcorporation.doubleclips.Main'
+    // Java 24+ warns at every start about native code (JavaFX, ONNX Runtime, LWJGL load libraries) and about JavaFX 21's
+    // Marlin rasteriser using sun.misc.Unsafe: both allowed up front. These also go into the packaged app's launcher (the
+    // runtime plugin's jpackage takes them from here) and into `gradlew run`.
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow']
+}
+
+// The IDE's own run task (":...Main.main()") is a JavaExec too: same flags.
+tasks.withType(JavaExec).configureEach {
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
 }
 
 runtime {

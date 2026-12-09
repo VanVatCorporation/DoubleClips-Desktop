@@ -179,10 +179,13 @@ public final class PreviewWorker {
         edit.setTextUnitProvider((clip, mode, cw, ch) -> TextLayoutEngine.toUnits(TextLayoutEngine.units(TextStyle.of(clip, cw, fontsDir), mode)));
         ByteBuffer pixels = ByteBuffer.allocateDirect(previewW * previewH * 4).order(ByteOrder.nativeOrder());
         byte[] out = new byte[previewW * previewH * 4];
-        byte[] row = new byte[previewW * 4];
         float blurScale = previewW / (float) canvasW;
         boolean failureReported = false;
+        PlaybackTiming timing = new PlaybackTiming();
+        java.util.Map<String, Float> startsOpened = new java.util.HashMap<>();
+        float lastPlayingT = -1f;
 
+        long loopEnd = System.nanoTime();
         while (true) {
             Request request;
             synchronized (LOCK) {
@@ -203,6 +206,7 @@ public final class PreviewWorker {
             if (hw != null) pool.setHardwareDecode(hw);
 
             Timeline tl = timeline;
+            long gotRequest = System.nanoTime();
             List<OpenGLEdit.FrameLayer> layers = Collections.emptyList();
             try {
                 if (tl != null) layers = edit.computeFrameForTimestamp(tl, request.t, canvasW, canvasH, stretch);
@@ -213,16 +217,32 @@ public final class PreviewWorker {
                 }
             }
 
+            long t0 = System.nanoTime();
+            long open0 = pool.openNanos, decode0 = pool.decodeNanos;
             pool.beginFrame(request.playing);
             OpenGLTimelineExporter.drawFrameLayers(compositor, layers, request.t, blurScale, pool::draw);
-            compositor.readFrame(pixels);
-            toBgraTopFirst(pixels, out, row, previewW, previewH);
+            long t1 = System.nanoTime();
+            compositor.readFrameBgra(pixels);
+            flipRows(pixels, out, previewW, previewH);
+            long t2 = System.nanoTime();
             writePacket(frames, request.seq, previewW, previewH, out);
+            long t3 = System.nanoTime();
+            long open = pool.openNanos - open0, decode = pool.decodeNanos - decode0;
+            long compute = t0 - gotRequest, waited = gotRequest - loopEnd;
 
             // After the frame is on its way: warm the streams the playhead is about to need, and
             // drop the ones it left behind.
             if (request.playing && tl != null) {
                 pool.prefetchImages(tl, request.t, 3f);
+                // Every video clip that starts within the next second, at its very first frame: opened (and decoded up to that
+                // frame) in the background, so a run of short cuts doesn't open one file after another on this thread.
+                if (request.t < lastPlayingT) startsOpened.clear(); // jumped back
+                lastPlayingT = request.t;
+                startsOpened.values().removeIf(start -> start < request.t);
+                try {
+                    prefetchClipStarts(edit, pool, tl, request.t, 1f, canvasW, canvasH, stretch, startsOpened);
+                } catch (RuntimeException ignored) {
+                }
                 try {
                     for (OpenGLEdit.FrameLayer layer : edit.computeFrameForTimestamp(tl, request.t + 0.75f, canvasW, canvasH, stretch)) {
                         if (layer.simpleDraw != null) {
@@ -236,6 +256,113 @@ public final class PreviewWorker {
                 }
             }
             pool.trimIdle();
+            long end = System.nanoTime();
+            if (request.playing) {
+                timing.add(waited, compute, open, decode, t1 - t0 - open - decode, t2 - t1, t3 - t2, end - t3);
+                timing.reportIfDue(pool);
+            } else {
+                timing.reset(pool);
+            }
+            loopEnd = end;
+        }
+    }
+
+    /**
+     * Opens in the background the video clips that start in (t, t + horizon], each at the frame it starts on (the frame the
+     * playhead will first ask for), once per clip start.
+     */
+    private static void prefetchClipStarts(OpenGLEdit edit, PreviewFramePool pool, Timeline tl, float t, float horizon,
+                                           int canvasW, int canvasH, boolean stretch, java.util.Map<String, Float> done) {
+        if (tl.tracks == null) return;
+        for (int ti = 0; ti < tl.tracks.size(); ti++) {
+            Track track = tl.tracks.get(ti);
+            if (track == null || track.clips == null) continue;
+            for (Clip clip : track.clips) {
+                if (clip == null || clip.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO) continue;
+                if (clip.startTime <= t || clip.startTime > t + horizon) continue;
+                String key = ti + "|" + clip.startTime + "|" + clip.startClipTrim;
+                if (done.containsKey(key)) continue;
+                done.put(key, clip.startTime);
+                // At the start itself; a hair later if the clip isn't on screen at exactly that time.
+                if (!prefetchClipAt(edit, pool, tl, clip, clip.startTime, canvasW, canvasH, stretch)) {
+                    prefetchClipAt(edit, pool, tl, clip, clip.startTime + 0.0005f, canvasW, canvasH, stretch);
+                }
+            }
+        }
+    }
+
+    private static boolean prefetchClipAt(OpenGLEdit edit, PreviewFramePool pool, Timeline tl, Clip clip, float time,
+                                          int canvasW, int canvasH, boolean stretch) {
+        boolean found = false;
+        for (OpenGLEdit.FrameLayer layer : edit.computeFrameForTimestamp(tl, time, canvasW, canvasH, stretch)) {
+            if (layer.simpleDraw != null && layer.simpleDraw.clip == clip) {
+                pool.prefetch(layer.simpleDraw);
+                found = true;
+            } else if (layer.transition != null) {
+                if (layer.transition.clipACommand != null && layer.transition.clipACommand.clip == clip) {
+                    pool.prefetch(layer.transition.clipACommand);
+                    found = true;
+                }
+                if (layer.transition.clipBCommand != null && layer.transition.clipBCommand.clip == clip) {
+                    pool.prefetch(layer.transition.clipBCommand);
+                    found = true;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** glReadPixels' rows come bottom first; JavaFX wants the top row first. Whole rows are copied, no per-pixel work. */
+    static void flipRows(ByteBuffer bottomFirst, byte[] topFirst, int w, int h) {
+        int rowBytes = w * 4;
+        for (int y = 0; y < h; y++) {
+            bottomFirst.position((h - 1 - y) * rowBytes);
+            bottomFirst.get(topFirst, y * rowBytes, rowBytes);
+        }
+        bottomFirst.clear();
+    }
+
+    /**
+     * What playback costs per frame, logged every 5 s of PLAYING (paused time isn't counted: a gap of more than 250 ms
+     * between two played frames is a pause, not a slow frame). The parts add up to the time between two frames.
+     */
+    private static final class PlaybackTiming {
+        private long wait, compute, open, decode, draw, read, send, ahead, playing;
+        private int frames;
+
+        void add(long waited, long compute, long open, long decode, long draw, long read, long send, long ahead) {
+            long busy = compute + open + decode + Math.max(0, draw) + read + send + ahead;
+            if (waited > 250_000_000L) waited = 0; // it was paused
+            this.wait += waited;
+            this.compute += compute;
+            this.open += open;
+            this.decode += decode;
+            this.draw += Math.max(0, draw);
+            this.read += read;
+            this.send += send;
+            this.ahead += ahead;
+            this.playing += waited + busy;
+            frames++;
+        }
+
+        void reportIfDue(PreviewFramePool pool) {
+            if (playing < 5_000_000_000L || frames == 0) return;
+            double n = frames, ms = 1e6;
+            log(String.format(java.util.Locale.US,
+                    "Preview playing: %.0f frames/s made; per frame %.2f ms = waiting for a request %.2f + layers %.2f"
+                            + " + opening clips %.2f + decode wait %.2f + draw %.2f + read back %.2f + send %.2f + look-ahead %.2f;"
+                            + " clips opened ahead %d, on the spot %d",
+                    frames / (playing / 1e9), playing / n / ms, wait / n / ms, compute / n / ms, open / n / ms,
+                    decode / n / ms, draw / n / ms, read / n / ms, send / n / ms, ahead / n / ms,
+                    pool.openedInBackground, pool.openedOnTheSpot));
+            reset(pool);
+        }
+
+        void reset(PreviewFramePool pool) {
+            wait = compute = open = decode = draw = read = send = ahead = playing = 0;
+            frames = 0;
+            pool.openedInBackground = 0;
+            pool.openedOnTheSpot = 0;
         }
     }
 

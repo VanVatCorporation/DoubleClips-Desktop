@@ -127,6 +127,9 @@ public final class PreviewClient {
             command.add("-Djava.awt.headless=true"); // text is drawn with Java2D in the worker, never with a window
             // LWJGL and the in-process FFmpeg libraries (JavaCPP) load native code: allowed up front, so Java 24+ doesn't warn.
             command.add("--enable-native-access=ALL-UNNAMED");
+            // LWJGL still reads fields through sun.misc.Unsafe, which Java 24+ warns about on every start: allowed quietly
+            // (the switch exists from Java 23 on; an older java would refuse to start with it).
+            if (Runtime.version().feature() >= 23) command.add("--sun-misc-unsafe-memory-access=allow");
             command.add("-cp");
             command.add(System.getProperty("java.class.path"));
             command.add("com.vanvatcorporation.doubleclips.PreviewWorker");
