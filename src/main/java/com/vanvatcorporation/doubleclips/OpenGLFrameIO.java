@@ -341,7 +341,7 @@ public final class OpenGLFrameIO {
                 this.process = null;
                 this.stderr = null;
                 this.channel = null;
-                OPEN_NANOS.addAndGet(System.nanoTime() - openStart);
+                countOpen(openStart);
                 return;
             }
 
@@ -401,7 +401,12 @@ public final class OpenGLFrameIO {
             this.stderr = new StderrTail(process);
             InputStream stdout = process.getInputStream();
             this.channel = Channels.newChannel(stdout);
-            OPEN_NANOS.addAndGet(System.nanoTime() - openStart);
+            countOpen(openStart);
+        }
+
+        /** Opening on the render thread holds the export up; a pre-open in the background (clip-pre-open threads) doesn't. */
+        private static void countOpen(long openStart) {
+            if (!Thread.currentThread().getName().startsWith("clip-pre-open")) OPEN_NANOS.addAndGet(System.nanoTime() - openStart);
         }
 
         /** Time spent opening clips (probe, open, seek set-up), for the export's timing report. */
@@ -462,6 +467,11 @@ public final class OpenGLFrameIO {
          * Keeps the frame before the current one too, see {@link #previousFrame()}. Call right after opening, before the
          * first {@link #advanceToTime}; costs one more frame-sized buffer.
          */
+        /** Starts decoding ahead now (a clip opened before it is needed: its first frames are ready when it starts). */
+        public void prime() {
+            if (lib != null) lib.start();
+        }
+
         public void keepPrevious() {
             if (lib != null) lib.setCpuOnly();      // the two frames are read on the CPU too (scene cuts): pixels, not GPU frames
             if (previous == null) {

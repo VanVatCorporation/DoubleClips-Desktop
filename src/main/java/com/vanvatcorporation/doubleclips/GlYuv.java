@@ -272,6 +272,7 @@ final class GlYuv {
             glUniform3i(uTx, t[0], t[1], t[2]);
             glUniform3i(uTy, t[3], t[4], t[5]);
             glBindVertexArray(emptyVao);
+            GlTrace.pass("YUV planes -> RGB (CPU-decoded frame)");
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         } catch (RuntimeException e) {
@@ -353,6 +354,7 @@ final class GlYuv {
             double ratio = Math.max((quarter ? h : w) / (double) info.outWidth, (quarter ? w : h) / (double) info.outHeight);
             glUniform1i(suTaps, (int) Math.max(1, Math.min(4, Math.ceil(ratio - 0.01))));
             glBindVertexArray(emptyVao);
+            GlTrace.pass("IOSurface -> RGB (zero-copy frame)");
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         } catch (RuntimeException e) {
@@ -453,6 +455,7 @@ final class GlYuv {
                     glBindFramebuffer(GL_FRAMEBUFFER, planeFbo[i]);
                     glViewport(0, 0, i == 0 ? width : cw, i == 0 ? height : ch);
                     glUniform1i(uPlane, nv12 && i == 1 ? 3 : i);
+                    GlTrace.pass("canvas -> YUV readback");
                     glDrawArrays(GL_TRIANGLES, 0, 3);
                 }
                 glPixelStorei(GL_PACK_ALIGNMENT, 1);

@@ -482,6 +482,8 @@ public final class OpenGLTimelineExporter {
         int reportFrames = 0;
 
         int frameIndex = 0;
+        int lookFrame = 0;
+        java.util.ArrayDeque<List<OpenGLEdit.FrameLayer>> ahead = new java.util.ArrayDeque<>();
         boolean completed = false;
         try {
             for (; frameIndex < totalFrames; frameIndex++) {
@@ -492,8 +494,17 @@ public final class OpenGLTimelineExporter {
 
                 long t0 = System.nanoTime();
                 float outputTimeSeconds = (float) (frameIndex / (double) frameRate);
-                List<OpenGLEdit.FrameLayer> layers =
-                        edit.computeFrameForTimestamp(timeline, outputTimeSeconds, width, height, stretchToFull);
+                // The frames up to a second ahead are worked out now (once: the current frame's comes from the same queue), so a
+                // video clip that is about to start is opened in the background and has its first frames decoded when it does.
+                int lead = Math.max(1, frameRate);
+                for (; lookFrame < totalFrames && lookFrame <= frameIndex + lead; lookFrame++) {
+                    List<OpenGLEdit.FrameLayer> future = edit.computeFrameForTimestamp(
+                            timeline, (float) (lookFrame / (double) frameRate), width, height, stretchToFull);
+                    ahead.add(future);
+                    renderer.preOpen(future);
+                }
+                List<OpenGLEdit.FrameLayer> layers = ahead.poll();
+                if (layers == null) layers = edit.computeFrameForTimestamp(timeline, outputTimeSeconds, width, height, stretchToFull);
 
                 // Release layers whose clip is no longer active. Clips don't recur
                 // within a track, so once inactive they are done for good. Both sides
@@ -609,6 +620,7 @@ public final class OpenGLTimelineExporter {
             }
             for (ImageLayer i : imageLayers.values()) compositor.destroyLayer(i.layer);
             renderer.releaseAllUnits();
+            renderer.closePreOpened();
         }
 
         if (completed) {
@@ -654,6 +666,100 @@ public final class OpenGLTimelineExporter {
         void releaseAllUnits() {
             for (Map<Integer, ImageLayer> m : unitLayers.values()) for (ImageLayer l : m.values()) compositor.destroyLayer(l.layer);
             unitLayers.clear();
+        }
+
+        // ---- opening video clips before they start ------------------------------------------------------
+
+        /** A clip opened in the background: its source (decoding ahead already) and the time offset it was opened with. */
+        private static final class Opened {
+            final OpenGLFrameIO.ClipFrameSource source;
+            final double timeOffset;
+
+            Opened(OpenGLFrameIO.ClipFrameSource source, double timeOffset) {
+                this.source = source;
+                this.timeOffset = timeOffset;
+            }
+        }
+
+        private final Map<Clip, java.util.concurrent.Future<Opened>> preOpened = new IdentityHashMap<>();
+        private final Set<Clip> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        private java.util.concurrent.ExecutorService openPool;
+
+        /**
+         * Looks at a frame that is coming: a video clip seen there for the first time is opened now, on a background thread, with
+         * EXACTLY what render() would open it with at that frame (its first frame: frames are looked at in order), and starts
+         * decoding. render() then takes it instead of opening the file itself; if anything went wrong it opens it as before.
+         */
+        void preOpen(List<OpenGLEdit.FrameLayer> layers) {
+            if ("0".equals(System.getenv("DOUBLECLIPS_PREOPEN"))) return;
+            for (OpenGLEdit.FrameLayer layer : layers) {
+                if (layer.simpleDraw != null) preOpen(layer.simpleDraw);
+                else if (layer.transition != null) {
+                    preOpen(layer.transition.clipACommand);
+                    preOpen(layer.transition.clipBCommand);
+                }
+            }
+        }
+
+        private void preOpen(OpenGLEdit.DrawCommand cmd) {
+            Clip clip = cmd.clip;
+            if (clip.type != ClipType.VIDEO || !seen.add(clip) || videoLayers.containsKey(clip)) return;
+            // Decided here, on the GL thread (it may set optical flow up).
+            boolean keepPrevious = (clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow();
+            float localTime = cmd.localSourceTimeSeconds;
+            if (openPool == null) {
+                openPool = java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
+                    Thread t = new Thread(r, "clip-pre-open");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            preOpened.put(clip, openPool.submit(() -> {
+                String override = reversedClipPaths.get(clip);
+                String path = override != null ? override : sourcePathFor(clip, projectData);
+                double timeOffset = 0.0;
+                if (override != null && ReverseMap.isCacheName(new File(override).getName())) {
+                    double copyLength = ReverseCopies.videoLength(ffmpegPath, override);
+                    if (copyLength > 0) timeOffset = ReverseMap.copyTime(copyLength, clip.originalDuration, clip.endClipTrim, 0.0);
+                }
+                String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
+                OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
+                        ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, localTime + timeOffset), frameRate, false, false);
+                if (keepPrevious) source.keepPrevious();
+                source.prime();
+                return new Opened(source, timeOffset);
+            }));
+        }
+
+        /** The clip opened in the background, or null (none, or it failed: then render() opens it itself). */
+        private Opened takePreOpened(Clip clip) {
+            java.util.concurrent.Future<Opened> future = preOpened.remove(clip);
+            if (future == null) return null;
+            long start = System.nanoTime();
+            try {
+                return future.get();
+            } catch (java.util.concurrent.ExecutionException e) {
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.addAndGet(System.nanoTime() - start);
+            }
+        }
+
+        /** The end of the export: whatever was opened ahead and never used is closed. */
+        void closePreOpened() {
+            if (openPool != null) openPool.shutdown();
+            for (java.util.concurrent.Future<Opened> future : preOpened.values()) {
+                try {
+                    Opened o = future.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                    if (o != null) o.source.close();
+                } catch (Exception ignored) {
+                    // never opened, or still stuck opening: nothing to close here
+                }
+            }
+            preOpened.clear();
         }
 
         ClipRenderer(Compositor compositor, ProjectData projectData, String ffmpegPath, int frameRate, int canvasWidth,
@@ -743,6 +849,19 @@ public final class OpenGLTimelineExporter {
             if (clip.type != ClipType.VIDEO) return false; // see OpenGLEdit.getUnsupportedFeatures()
 
             VideoLayer video = videoLayers.get(clip);
+            if (video == null) {
+                Opened opened = takePreOpened(clip);
+                if (opened != null) {
+                    try {
+                        video = new VideoLayer(opened.source, compositor.createLayer(opened.source.getWidth(), opened.source.getHeight()));
+                        video.timeOffset = opened.timeOffset;
+                        videoLayers.put(clip, video);
+                    } catch (RuntimeException e) {
+                        opened.source.close();
+                        video = null;
+                    }
+                }
+            }
             if (video == null) {
                 String override = reversedClipPaths.get(clip);
                 String path = override != null ? override : sourcePathFor(clip, projectData);
