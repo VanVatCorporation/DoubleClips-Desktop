@@ -86,8 +86,36 @@ final class VideoSettingsDialog {
             width.setText(parts[0]);
             height.setText(parts[1]);
         });
-        javafx.beans.value.ChangeListener<String> typed = (o, was, now) ->
-                syncSizeBox(sizeBox, parse(width, -1), parse(height, -1));
+        // The aspect ratio, paired with the size: typing a width / height (or picking a canvas) shows the ratio it makes;
+        // picking a ratio keeps the shorter side (the resolution) and recomputes the longer one (see AspectRatios).
+        ComboBox<String> ratioBox = new ComboBox<>();
+        for (AspectRatios.Preset preset : AspectRatios.all()) ratioBox.getItems().add(preset.label);
+        final boolean[] syncing = {false};
+        Runnable syncRatio = () -> {
+            syncing[0] = true;
+            try {
+                int w = parse(width, -1), h = parse(height, -1);
+                ratioBox.setValue(w > 0 && h > 0 ? AspectRatios.label(w, h) : null);
+            } finally {
+                syncing[0] = false;
+            }
+        };
+        syncRatio.run();
+        ratioBox.setOnAction(e -> {
+            if (syncing[0]) return;
+            String v = ratioBox.getValue();
+            for (AspectRatios.Preset preset : AspectRatios.all()) {
+                if (!preset.label.equals(v)) continue;
+                int[] size = AspectRatios.withRatio(preset, parse(width, settings.videoWidth), parse(height, settings.videoHeight));
+                width.setText(String.valueOf(size[0]));
+                height.setText(String.valueOf(size[1]));
+                return;
+            }
+        });
+        javafx.beans.value.ChangeListener<String> typed = (o, was, now) -> {
+            syncSizeBox(sizeBox, parse(width, -1), parse(height, -1));
+            syncRatio.run();
+        };
         width.textProperty().addListener(typed);
         height.textProperty().addListener(typed);
 
@@ -99,6 +127,8 @@ final class VideoSettingsDialog {
         int row = 0;
         grid.add(new Label(I18n.t("Canvas")), 0, row);
         grid.add(sizeBox, 1, row++);
+        grid.add(new Label(I18n.t("Aspect ratio")), 0, row);
+        grid.add(ratioBox, 1, row++);
         grid.add(new Label(I18n.t("Width")), 0, row);
         grid.add(width, 1, row++);
         grid.add(new Label(I18n.t("Height")), 0, row);

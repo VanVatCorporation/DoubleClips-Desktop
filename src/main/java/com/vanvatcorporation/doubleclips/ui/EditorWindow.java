@@ -1463,19 +1463,22 @@ public class EditorWindow extends Stage implements PropertyContext {
         mediaToolbar.setPadding(new Insets(0, 10, 8, 10));
         mediaToolbar.setAlignment(Pos.CENTER_LEFT);
         ComboBox<String> filterBox = new ComboBox<>();
-        filterBox.getItems().addAll("All", "Video", "Image", "Audio", "Unused");
+        filterBox.getItems().addAll(I18n.t("All"), I18n.t("Video"), I18n.t("Image"), I18n.t("Audio"), I18n.t("Unused"));
         filterBox.getSelectionModel().select(0);
         filterBox.getStyleClass().add("studio-chip-combo");
-        filterBox.setMinWidth(64);
+        // A narrow panel squeezes the two boxes (their text shortens) instead of pushing the "more" button out of sight.
+        filterBox.setMinWidth(44);
+        filterBox.setTooltip(new Tooltip(I18n.t("Show")));
         filterBox.setOnAction(e -> {
             mediaFilter = com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.values()[Math.max(0, filterBox.getSelectionModel().getSelectedIndex())];
             renderMediaGrid();
         });
         ComboBox<String> sortBox = new ComboBox<>();
-        sortBox.getItems().addAll("Newest", "Name", "Size");
+        sortBox.getItems().addAll(I18n.t("Newest"), I18n.t("Name"), I18n.t("Size"));
         sortBox.getSelectionModel().select(0);
         sortBox.getStyleClass().add("studio-chip-combo");
-        sortBox.setMinWidth(64);
+        sortBox.setMinWidth(44);
+        sortBox.setTooltip(new Tooltip(I18n.t("Sort by")));
         sortBox.setOnAction(e -> {
             mediaSort = com.vanvatcorporation.doubleclips.ProjectLibrary.Sort.values()[Math.max(0, sortBox.getSelectionModel().getSelectedIndex())];
             renderMediaGrid();
@@ -1495,6 +1498,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         moreBtn.getItems().addAll(newFolderItem, solidItem, unusedItem);
         moreBtn.setMinWidth(Region.USE_PREF_SIZE);
         mediaToolbar.getChildren().addAll(filterBox, sortBox, toolbarSpacer, moreBtn);
+        mediaToolbar.setMinWidth(0);
 
         toastLabel.setStyle("-fx-background-color: rgba(0,0,0,0.82); -fx-text-fill: white; -fx-padding: 6 12 6 12; -fx-background-radius: 14; -fx-font-size: 11px;");
         toastLabel.setMouseTransparent(true);
@@ -2484,16 +2488,20 @@ public class EditorWindow extends Stage implements PropertyContext {
         // They show the project's real settings and open them: a change takes effect here at once (see onVideoSettingsChanged).
         fpsBadge = buildStatBadge(String.valueOf(videoSettings.frameRate));
         resBadge = buildStatBadge(resolutionBadgeText());
-        Label hdrLabel = buildStatBadge(I18n.t("SDR"));
-        for (Label badge : new Label[]{fpsBadge, resBadge, hdrLabel}) {
-            badge.setCursor(javafx.scene.Cursor.HAND);
-            badge.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Video settings")));
-            badge.setOnMouseClicked(e -> openVideoSettings());
-        }
+        aspectBadge = buildStatBadge(AspectRatios.label(videoSettings.videoWidth, videoSettings.videoHeight));
+        // One click on a chip changes just that setting (a short menu); the "more" chip opens all the video settings.
+        quickEdit(fpsBadge, I18n.t("Change the frame rate"), this::frameRateMenu);
+        quickEdit(resBadge, I18n.t("Change the resolution"), this::resolutionMenu);
+        quickEdit(aspectBadge, I18n.t("Change the aspect ratio"), this::aspectRatioMenu);
+        Label moreBadge = buildStatBadge("");
+        moreBadge.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignD.DOTS_HORIZONTAL));
+        moreBadge.setCursor(javafx.scene.Cursor.HAND);
+        moreBadge.setTooltip(new Tooltip(I18n.t("Video settings")));
+        moreBadge.setOnMouseClicked(e -> openVideoSettings());
         // The level bars (left / right) of what is being heard
         AudioMeter audioMeter = new AudioMeter(lr -> { if (timelineRenderer != null) timelineRenderer.audioLevels(lr); });
         Tooltip.install(audioMeter, new Tooltip(I18n.t("Audio level")));
-        HBox specChips = new HBox(fpsBadge, resBadge, hdrLabel);
+        HBox specChips = new HBox(fpsBadge, resBadge, aspectBadge, moreBadge);
         specChips.getStyleClass().add("spec-chips");
         specChips.setMinWidth(Region.USE_PREF_SIZE);
 
@@ -2501,22 +2509,32 @@ public class EditorWindow extends Stage implements PropertyContext {
         fullScreenBtn.setGraphic(new FontIcon(MaterialDesignF.FULLSCREEN));
         fullScreenBtn.getStyleClass().add("transport-button");
         fullScreenBtn.setTooltip(new Tooltip(I18n.t("Full screen")));
+        fullScreenBtn.setOnAction(e -> togglePreviewFullScreen(canvas, panel));
 
         fullScreenBtn.setMinWidth(Region.USE_PREF_SIZE);
         controls.getChildren().addAll(
                 timePill,
                 pbLeft, transport, pbRight,
                 audioMeter, specChips, fullScreenBtn);
-        // A narrow preview keeps what matters: first the start / end buttons go, then the settings chips
-        controls.widthProperty().addListener((o, was, now) -> {
-            double w = now.doubleValue();
-            boolean ends = w >= 640, chips = w >= 520;
-            toStartBtn.setVisible(ends); toStartBtn.setManaged(ends);
-            toEndBtn.setVisible(ends); toEndBtn.setManaged(ends);
-            specChips.setVisible(chips); specChips.setManaged(chips);
-            boolean meter = w >= 420;
-            audioMeter.setVisible(meter); audioMeter.setManaged(meter);
-        });
+        // A narrow preview keeps what matters. The row may be squeezed below what its parts need (min width 0, so it never
+        // pushes the panels beside it away or slides under them); then parts are hidden, least important first, until the
+        // rest fits: the start / end buttons, the level meter, the settings chips, the duration, the frame steps. The current
+        // time, play and full screen always stay.
+        controls.setMinWidth(0);
+        javafx.scene.Node[][] dropOrder = {
+                {toStartBtn, toEndBtn}, {audioMeter}, {specChips}, {timeSep, durationLabel}, {frameBackBtn, frameNextBtn}
+        };
+        Runnable fitControls = () -> {
+            for (javafx.scene.Node[] group : dropOrder) for (javafx.scene.Node n : group) { n.setVisible(true); n.setManaged(true); }
+            double available = controls.getWidth();
+            if (available <= 0) return;
+            for (javafx.scene.Node[] group : dropOrder) {
+                if (rowWidth(controls) <= available) break;
+                for (javafx.scene.Node n : group) { n.setVisible(false); n.setManaged(false); }
+            }
+        };
+        controls.widthProperty().addListener((o, was, now) -> fitControls.run());
+        durationLabel.textProperty().addListener((o, was, now) -> Platform.runLater(fitControls));
 
         // The project's playback row gives way to the source's own while the Source view is up.
         sourceControlsSwap = on -> {
@@ -2528,7 +2546,199 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     private java.util.function.Consumer<Boolean> sourceControlsSwap;
-    private Label fpsBadge, resBadge;
+    private Label fpsBadge, resBadge, aspectBadge;
+
+    /** What the managed children of a row need side by side: their preferred widths, the gaps and the padding. */
+    private static double rowWidth(HBox row) {
+        double w = row.getInsets().getLeft() + row.getInsets().getRight();
+        int shown = 0;
+        for (javafx.scene.Node n : row.getChildren()) {
+            if (!n.isManaged()) continue;
+            if (n instanceof Region r && HBox.getHgrow(r) == Priority.ALWAYS && r.getChildrenUnmodifiable().isEmpty()) {
+                shown++;   // a spacer: it takes only what is left over
+                continue;
+            }
+            w += n.prefWidth(-1);
+            shown++;
+        }
+        return w + row.getSpacing() * Math.max(0, shown - 1);
+    }
+
+    // ── the chips under the player: one click changes that one setting ────────────────────────────────────
+
+    private void quickEdit(Label chip, String tip, java.util.function.Supplier<ContextMenu> menu) {
+        chip.setCursor(javafx.scene.Cursor.HAND);
+        chip.setTooltip(new Tooltip(tip));
+        chip.setOnMouseClicked(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            menu.get().show(chip, javafx.geometry.Side.TOP, 0, -4);
+        });
+    }
+
+    /** The common frame rates (and the project's own, if it is another), then "Custom..." for the full settings. */
+    private ContextMenu frameRateMenu() {
+        ContextMenu menu = new ContextMenu();
+        ToggleGroup group = new ToggleGroup();
+        java.util.TreeSet<Integer> rates = new java.util.TreeSet<>(java.util.List.of(24, 25, 30, 50, 60, 120));
+        rates.add(videoSettings.frameRate);
+        for (int fps : rates) {
+            RadioMenuItem item = new RadioMenuItem(fps + " fps");
+            item.setToggleGroup(group);
+            item.setSelected(fps == videoSettings.frameRate);
+            item.setOnAction(e -> {
+                if (fps == videoSettings.frameRate) return;
+                if (isPlaying) triggerPlayAction();
+                changeProjectFrameRate(fps);
+            });
+            menu.getItems().add(item);
+        }
+        menu.getItems().addAll(new SeparatorMenuItem(), customItem());
+        return menu;
+    }
+
+    /**
+     * The common resolutions in the canvas's own shape: the shorter side becomes 720 / 1080 / 1440 / 2160 and the longer one
+     * keeps the aspect ratio (a vertical 1080 x 1920 goes to 720 x 1280, a square stays square), both sides even.
+     */
+    private ContextMenu resolutionMenu() {
+        ContextMenu menu = new ContextMenu();
+        ToggleGroup group = new ToggleGroup();
+        int w = videoSettings.videoWidth, h = videoSettings.videoHeight;
+        int shortSide = Math.min(w, h);
+        for (int target : new int[]{720, 1080, 1440, 2160}) {
+            int longSide = Math.max(w, h) * target / Math.max(1, shortSide);
+            longSide -= longSide % 2;
+            final int newW = w >= h ? longSide : target, newH = w >= h ? target : longSide;
+            String label = target + "p" + (target == 2160 ? " (4K)" : "") + "   " + newW + " \u00d7 " + newH;
+            RadioMenuItem item = new RadioMenuItem(label);
+            item.setToggleGroup(group);
+            item.setSelected(newW == w && newH == h);
+            item.setOnAction(e -> {
+                if (newW == videoSettings.videoWidth && newH == videoSettings.videoHeight) return;
+                if (isPlaying) triggerPlayAction();
+                videoSettings.videoWidth = newW;
+                videoSettings.videoHeight = newH;
+                onVideoSettingsChanged(new VideoSettingsDialog.Change(true, false, false));
+            });
+            menu.getItems().add(item);
+        }
+        menu.getItems().addAll(new SeparatorMenuItem(), customItem());
+        return menu;
+    }
+
+    /**
+     * The popular aspect ratios (wide, then tall, then square). Picking one keeps the resolution - the shorter side - and
+     * recomputes the longer one, so 1080p stays 1080p: 16:9 is 1920 x 1080, 9:16 is 1080 x 1920, 1:1 is 1080 x 1080.
+     * Any other shape is typed in the Video settings.
+     */
+    private ContextMenu aspectRatioMenu() {
+        ContextMenu menu = new ContextMenu();
+        ToggleGroup group = new ToggleGroup();
+        int w = videoSettings.videoWidth, h = videoSettings.videoHeight;
+        AspectRatios.Preset current = AspectRatios.presetOf(w, h);
+        java.util.List<java.util.List<AspectRatios.Preset>> sections =
+                java.util.List.of(AspectRatios.LANDSCAPE, AspectRatios.PORTRAIT, java.util.List.of(AspectRatios.SQUARE));
+        for (int i = 0; i < sections.size(); i++) {
+            if (i > 0) menu.getItems().add(new SeparatorMenuItem());
+            for (AspectRatios.Preset preset : sections.get(i)) {
+                int[] size = AspectRatios.withRatio(preset, w, h);
+                RadioMenuItem item = new RadioMenuItem(preset.label + "   " + size[0] + " \u00d7 " + size[1], ratioShape(preset));
+                item.setToggleGroup(group);
+                item.setSelected(preset == current);
+                item.setOnAction(e -> {
+                    if (size[0] == videoSettings.videoWidth && size[1] == videoSettings.videoHeight) return;
+                    if (isPlaying) triggerPlayAction();
+                    videoSettings.videoWidth = size[0];
+                    videoSettings.videoHeight = size[1];
+                    onVideoSettingsChanged(new VideoSettingsDialog.Change(true, false, false));
+                });
+                menu.getItems().add(item);
+            }
+        }
+        menu.getItems().addAll(new SeparatorMenuItem(), customItem());
+        return menu;
+    }
+
+    /** A small outline of the ratio's shape (at most 16 x 16) for its menu item. */
+    private static javafx.scene.Node ratioShape(AspectRatios.Preset preset) {
+        double k = 16.0 / Math.max(preset.w, preset.h);
+        javafx.scene.shape.Rectangle r = new javafx.scene.shape.Rectangle(Math.max(3, preset.w * k), Math.max(3, preset.h * k));
+        r.setFill(javafx.scene.paint.Color.TRANSPARENT);
+        r.setStroke(javafx.scene.paint.Color.GRAY);
+        r.setStrokeWidth(1.2);
+        javafx.scene.layout.StackPane box = new javafx.scene.layout.StackPane(r);
+        box.setMinSize(18, 18);
+        box.setPrefSize(18, 18);
+        return box;
+    }
+
+    private MenuItem customItem() {
+        MenuItem more = new MenuItem(I18n.t("More video settings..."));
+        more.setOnAction(e -> openVideoSettings());
+        return more;
+    }
+
+    // ── full screen ───────────────────────────────────────────────────────────────────────────────────────
+
+    private Stage previewFullScreen;
+
+    /**
+     * Shows the preview canvas alone on a full-screen stage: the canvas itself is moved there (so the GPU picture, the
+     * source view and the playback all carry on untouched) and put back where it was when full screen ends. Space plays /
+     * pauses, the arrow keys step a frame, Esc (or a double click) leaves.
+     */
+    private void togglePreviewFullScreen(StackPane canvas, VBox panel) {
+        if (previewFullScreen != null) {
+            previewFullScreen.close();
+            return;
+        }
+        int index = panel.getChildren().indexOf(canvas);
+        if (index < 0) return;
+        javafx.scene.Node clip = canvas.getClip();
+        String style = canvas.getStyle();
+        panel.getChildren().remove(canvas);
+        canvas.setClip(null);
+        canvas.setStyle("-fx-background-color: black; -fx-background-radius: 0; -fx-border-width: 0;");
+        if (previewGizmo != null) previewGizmo.getNode().setVisible(false);   // no selection box over a full-screen picture
+
+        StackPane root = new StackPane(canvas);
+        root.setStyle("-fx-background-color: black;");
+        Scene scene = new Scene(root, javafx.scene.paint.Color.BLACK);
+        if (getScene() != null) scene.getStylesheets().setAll(getScene().getStylesheets());
+        Stage stage = new Stage();
+        stage.initOwner(this);
+        stage.setTitle(getTitle());
+        stage.setScene(scene);
+        stage.setFullScreenExitHint(I18n.t("Esc leaves full screen. Space plays and pauses."));
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            switch (e.getCode()) {
+                case SPACE -> { triggerPlayAction(); e.consume(); }
+                case LEFT -> { seekFromTransport(snapToFrame(currentTime) - 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
+                case RIGHT -> { seekFromTransport(snapToFrame(currentTime) + 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
+                case F -> { stage.close(); e.consume(); }
+                default -> { }
+            }
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_CLICKED, e -> {
+            if (e.getClickCount() == 2) { stage.close(); e.consume(); }
+        });
+        stage.fullScreenProperty().addListener((o, was, now) -> { if (!now) stage.close(); });
+        stage.setOnHidden(e -> {
+            previewFullScreen = null;
+            root.getChildren().remove(canvas);
+            canvas.setClip(clip);
+            canvas.setStyle(style);
+            panel.getChildren().add(Math.min(index, panel.getChildren().size()), canvas);
+            if (previewGizmo != null) {
+                previewGizmo.getNode().setVisible(true);
+                previewGizmo.refresh();
+            }
+            if (relayoutPreview != null) Platform.runLater(relayoutPreview);
+        });
+        previewFullScreen = stage;
+        stage.show();
+        stage.setFullScreen(true);
+    }
     /** Re-fits the preview picture into its canvas (set when the canvas is built). */
     private Runnable relayoutPreview;
 
@@ -2562,6 +2772,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         ProjectRepository.getInstance().saveVideoSettings(project, videoSettings);
         fpsBadge.setText(String.valueOf(videoSettings.frameRate));
         resBadge.setText(resolutionBadgeText());
+        aspectBadge.setText(AspectRatios.label(videoSettings.videoWidth, videoSettings.videoHeight));
         topBarSubtitle.setText(topBarSubtitleText());
         if (change.frameRate) {
             for (Clip clip : timeline.getAllClips()) clip.keyframes.reassignKeyframes(videoSettings.frameRate);

@@ -928,3 +928,15 @@
 "Copy imported media into new projects" = "Sao chép media đã nhập vào dự án mới";
 "On: a copy goes into the project's Clips folder. Off: the project only points at the original file (a moved or deleted file then has to be linked again)" = "Bật: một bản sao được đưa vào thư mục Clips của dự án. Tắt: dự án chỉ trỏ tới tệp gốc (tệp bị di chuyển hoặc xóa sẽ phải liên kết lại)";
 "Some media is lost: link it before exporting" = "Một số media đã mất: hãy liên kết trước khi xuất";
+
+/* Player chips, full screen, media toolbar */
+"Change the frame rate" = "Đổi tốc độ khung hình";
+"Change the resolution" = "Đổi độ phân giải";
+"More video settings..." = "Thêm cài đặt video...";
+"Esc leaves full screen. Space plays and pauses." = "Nhấn Esc để thoát toàn màn hình. Phím cách để phát / tạm dừng.";
+"Unused" = "Chưa dùng";
+"Size" = "Kích thước";
+"Show" = "Hiển thị";
+"Sort by" = "Sắp xếp theo";
+"Aspect ratio" = "Tỉ lệ khung hình";
+"Change the aspect ratio" = "Đổi tỉ lệ khung hình";
