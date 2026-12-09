@@ -35,8 +35,16 @@ public class RetrofitClient {
     private RetrofitClient() {
         cookieJar = new FileCookieJar(StorageHelper.getAuthFile());
 
+        // Request lines only (method, URL, status, time): bodies carry the account's profile (e-mail, birth date) and the
+        // headers its session cookie, and neither belongs in a console or a log file. DOUBLECLIPS_HTTP_LOG=body shows the
+        // bodies again when debugging the API (the cookie and token headers stay hidden even then).
         HttpLoggingInterceptor logging = new HttpLoggingInterceptor();
-        logging.setLevel(HttpLoggingInterceptor.Level.BODY);
+        logging.setLevel("body".equalsIgnoreCase(System.getenv("DOUBLECLIPS_HTTP_LOG"))
+                ? HttpLoggingInterceptor.Level.BODY : HttpLoggingInterceptor.Level.BASIC);
+        logging.redactHeader("Cookie");
+        logging.redactHeader("Set-Cookie");
+        logging.redactHeader("Authorization");
+        logging.redactHeader("X-Refreshed-Token");
 
         OkHttpClient client = new OkHttpClient.Builder()
                 .cookieJar(cookieJar)
