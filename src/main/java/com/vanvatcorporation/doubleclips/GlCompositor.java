@@ -878,6 +878,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             glUniform1i(uKeyCountLoc, 0);
         }
 
+        GlTrace.pass("compositor: draw");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -1015,6 +1016,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform1i(maskLoc("uCrop"), m.crop ? 1 : 0);
         glUniform1f(maskLoc("uCut"), m.cut);
         glUniform1f(maskLoc("uProgress"), m.progress);
+        GlTrace.pass("compositor: maskPass");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glActiveTexture(GL_TEXTURE0); // leave unit 0 active: draw() assumes it
         if (destSlot >= 0) {
@@ -1051,6 +1053,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform1i(uTransStyleLoc, styleToId(style));
         glUniform1f(uTransAspectLoc, (float) width / height);
         glUniform2f(uTransCanvasLoc, width, height);
+        GlTrace.pass("compositor: transitionPass");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glActiveTexture(GL_TEXTURE0); // leave unit 0 active: draw() assumes it
         if (destSlot >= 0) {
@@ -1082,6 +1085,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glBindTexture(GL_TEXTURE_2D, scratchTarget(backdropSlot).texture);
         glUniform1i(uBlendBackdropLoc, 1);
         glUniform1i(uBlendModeLoc, mode);
+        GlTrace.pass("compositor: blendOntoMain");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glActiveTexture(GL_TEXTURE0); // leave unit 0 active: draw() assumes it
         glEnable(GL_BLEND);
@@ -1101,10 +1105,12 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         bindScratchCleared(tempSlot);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(sourceSlot).texture);
         glUniform2f(uBlurDirLoc, 1f, 0f);
+        GlTrace.pass("compositor: blurToSlot");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         bindScratchCleared(destSlot);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(tempSlot).texture);
         glUniform2f(uBlurDirLoc, 0f, 1f);
+        GlTrace.pass("compositor: blurToSlot");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glEnable(GL_BLEND);
         bindMain();
@@ -1201,6 +1207,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform2f(uStrPixelOriginLoc, fx.boxMinU, fx.boxMinV);
         glUniform1f(uStrRedTintLoc, fx.redTint);
         glUniform1f(uStrWhiteMixLoc, fx.whiteMix);
+        GlTrace.pass("compositor: streak");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         if (toMain) useStraightBlend(); else glEnable(GL_BLEND);
         bindMain();
@@ -1274,6 +1281,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform1f(uBlurSigmaLoc, sigma);
         glUniform2f(uBlurDirLoc, dx, dy);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(fromSlot).texture);
+        GlTrace.pass("compositor: gaussianPass");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -1367,6 +1375,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform1i(uFxFrameTapsLoc, taps);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(src).texture);
+        GlTrace.pass("compositor: runLook");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
         int cur = out;
@@ -1425,6 +1434,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     }
 
     private void opDraw() {
+        GlTrace.pass("compositor: opDraw");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 
@@ -1610,6 +1620,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(GROUP_SLOT).texture);
         glUniform1i(uCopyTexLoc, 0);
+        GlTrace.pass("compositor: endClipGroup");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         useStraightBlend();
     }
@@ -1629,6 +1640,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glDisable(GL_BLEND);
         glBindTexture(GL_TEXTURE_2D, scratchTarget(sourceSlot).texture);
         glUniform2f(uBlurDirLoc, 1f, 0f);
+        GlTrace.pass("compositor: blurOntoMain");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glEnable(GL_BLEND);
 
@@ -1637,6 +1649,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         usePremultipliedBlend();
         glBindTexture(GL_TEXTURE_2D, scratchTarget(tempSlot).texture);
         glUniform2f(uBlurDirLoc, 0f, 1f);
+        GlTrace.pass("compositor: blurOntoMain");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         useStraightBlend();
     }
@@ -1695,6 +1708,22 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         out.clear();
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    }
+
+    /**
+     * The preview's read-back: the frame as BGRA (JavaFX's byte order, and the GPU's own, so the driver copies instead of
+     * swizzling), bottom row first, alpha made opaque on the GPU first (only the alpha channel is cleared). Replaces a
+     * per-pixel loop on the CPU.
+     */
+    public void readFrameBgra(ByteBuffer out) {
+        out.clear();
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(false, false, false, true);
+        glClearColor(0f, 0f, 0f, 1f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColorMask(true, true, true, true);
+        glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, out);
     }
 
     void close() {

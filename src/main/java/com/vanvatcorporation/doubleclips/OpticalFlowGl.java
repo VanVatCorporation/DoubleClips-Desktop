@@ -350,6 +350,7 @@ final class OpticalFlowGl {
                 glViewport(0, 0, lw, sh);
                 glUniform1i(uDHorizontal, 1);
                 glBindTexture(GL_TEXTURE_2D, tex[lod - 1]);
+                GlTrace.pass("optical flow: pyramid");
                 glDrawArrays(GL_TRIANGLES, 0, 3);
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo[lod]);
                 glViewport(0, 0, lw, lh);
@@ -410,7 +411,9 @@ final class OpticalFlowGl {
         // Unit 2 holds the coarser level, or nothing: never a texture that is also the target of this very pass (a texture
         // read and written at once is undefined, even when the shader's branch doesn't sample it).
         glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, previousTexture);
+        // "None" is a real 1 x 1 texture, not texture 0: macOS's driver reports a sampler bound to nothing (even unread).
+        glBindTexture(GL_TEXTURE_2D, previousTexture != 0 ? previousTexture : placeholderTexture());
+        GlTrace.pass("optical flow: search");
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -431,6 +434,7 @@ final class OpticalFlowGl {
         glBindTexture(GL_TEXTURE_2D, s.pyrB[lod]);
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, sourceTex);
+        GlTrace.pass("optical flow: Lucas-Kanade");
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -441,6 +445,7 @@ final class OpticalFlowGl {
         glViewport(0, 0, lw, lh);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, sourceTex);
+        GlTrace.pass("optical flow: median");
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -465,6 +470,7 @@ final class OpticalFlowGl {
         glBindTexture(GL_TEXTURE_2D, s.texB);
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, s.finalTex);
+        GlTrace.pass("optical flow: compose");
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
@@ -498,9 +504,25 @@ final class OpticalFlowGl {
             glUniform1f(uMBlend, last ? blur.blend : 0f);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, source);
+            GlTrace.pass("motion blur: smear");
             glDrawArrays(GL_TRIANGLES, 0, 3);
             source = targetTex;
         }
+    }
+
+    private static int placeholder = 0;
+
+    private static int placeholderTexture() {
+        if (placeholder == 0) {
+            int bound = glGetInteger(GL_TEXTURE_BINDING_2D);
+            placeholder = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, placeholder);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA, GL_FLOAT, (java.nio.ByteBuffer) null);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glBindTexture(GL_TEXTURE_2D, bound);
+        }
+        return placeholder;
     }
 
     private static void ensureBase(State s) {

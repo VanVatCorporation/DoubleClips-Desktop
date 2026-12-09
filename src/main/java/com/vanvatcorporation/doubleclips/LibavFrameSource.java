@@ -155,7 +155,7 @@ final class LibavFrameSource {
     }
 
     private volatile boolean cpuOnly = false;
-    private boolean gpuMode = false;
+    private volatile boolean gpuMode = false;
 
     /** The frames must be pixels (they are read on the CPU too): no zero copy for this stream. Call before the first frame. */
     void setCpuOnly() {
@@ -441,19 +441,7 @@ final class LibavFrameSource {
      * new frame is due). False at the end of the file, with nothing written (the caller holds its last frame).
      */
     boolean nextSlot(ByteBuffer next, ByteBuffer current) {
-        if (!producerStarted) {
-            producerStarted = true;
-            gpuMode = !cpuOnly && yuvOut && hwDevice != null && MacVideo.available() && GpuFrames.enabled();
-            // Say once per clip how it decodes, and why not zero-copy when it isn't.
-            String why = gpuMode ? "zero-copy (VideoToolbox frames read by the GPU)"
-                    : hwDevice == null ? "copy: no hardware decoder could be opened"
-                    : cpuOnly ? "copy: optical flow / motion blur reads the frames on the CPU"
-                    : !yuvOut ? "copy: not a 4:2:0 source"
-                    : !MacVideo.available() ? "copy: zero-copy is macOS only for now"
-                    : "copy: zero-copy was turned off";
-            System.err.println("LOG Decoding " + producer.getName().substring("libav-decode ".length()) + ": " + why);
-            producer.start();
-        }
+        start();
         Object token;
         long waitStart = System.nanoTime();
         try {
@@ -485,7 +473,23 @@ final class LibavFrameSource {
         return true;
     }
 
-    private boolean producerStarted = false;
+    private volatile boolean producerStarted = false;
+
+    /** Starts the decode thread (a few frames ahead): the first nextSlot() does it, or a pre-open (the export) does it earlier. */
+    synchronized void start() {
+        if (producerStarted) return;
+        producerStarted = true;
+        gpuMode = !cpuOnly && yuvOut && hwDevice != null && MacVideo.available() && GpuFrames.enabled();
+        // Say once per clip how it decodes, and why not zero-copy when it isn't.
+        String why = gpuMode ? "zero-copy (VideoToolbox frames read by the GPU)"
+                : hwDevice == null ? "copy: no hardware decoder could be opened"
+                : cpuOnly ? "copy: optical flow / motion blur reads the frames on the CPU"
+                : !yuvOut ? "copy: not a 4:2:0 source"
+                : !MacVideo.available() ? "copy: zero-copy is macOS only for now"
+                : "copy: zero-copy was turned off";
+        System.err.println("LOG Decoding " + producer.getName().substring("libav-decode ".length()) + ": " + why);
+        producer.start();
+    }
 
     /** Time the renderer spent waiting for decoded frames (all streams), for the export's timing report. */
     static final java.util.concurrent.atomic.AtomicLong WAIT_NANOS = new java.util.concurrent.atomic.AtomicLong();
