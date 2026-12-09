@@ -85,7 +85,7 @@ final class GlYuv {
             "#version 330 core\n" +
             "uniform sampler2D uSrc;\n" +
             "uniform vec2 uSrcSize;\n" +
-            "uniform int uPlane;\n" +          // 0 = Y, 1 = U (Cb), 2 = V (Cr)
+            "uniform int uPlane;\n" +          // 0 = Y, 1 = U (Cb), 2 = V (Cr), 3 = U and V together (NV12's second plane)
             "out vec4 fragColor;\n" +
             "const vec3 K = vec3(0.2126, 0.7152, 0.0722);\n" +
             "void main() {\n" +
@@ -93,11 +93,12 @@ final class GlYuv {
             "    vec2 src = vec2(p.x, uSrcSize.y - p.y) / uSrcSize;\n" +
             "    vec3 rgb = clamp(texture(uSrc, src).rgb, 0.0, 1.0);\n" +
             "    float y = dot(rgb, K);\n" +
-            "    float v;\n" +
-            "    if (uPlane == 0) v = 16.0 + 219.0 * y;\n" +
-            "    else if (uPlane == 1) v = 128.0 + 224.0 * (rgb.b - y) / 1.8556;\n" +
-            "    else v = 128.0 + 224.0 * (rgb.r - y) / 1.5748;\n" +
-            "    fragColor = vec4(v / 255.0, 0.0, 0.0, 1.0);\n" +
+            "    float cb = 128.0 + 224.0 * (rgb.b - y) / 1.8556;\n" +
+            "    float cr = 128.0 + 224.0 * (rgb.r - y) / 1.5748;\n" +
+            "    if (uPlane == 0) fragColor = vec4((16.0 + 219.0 * y) / 255.0, 0.0, 0.0, 1.0);\n" +
+            "    else if (uPlane == 1) fragColor = vec4(cb / 255.0, 0.0, 0.0, 1.0);\n" +
+            "    else if (uPlane == 2) fragColor = vec4(cr / 255.0, 0.0, 0.0, 1.0);\n" +
+            "    else fragColor = vec4(cb / 255.0, cr / 255.0, 0.0, 1.0);\n" +
             "}\n";
 
     // ---- shared GL objects (one context per process) ------------------------------------------------
@@ -138,6 +139,17 @@ final class GlYuv {
             throw new RuntimeException("YUV shader compile failed: " + log);
         }
         return s;
+    }
+
+    private static int planeTextureRG(int w, int h) {
+        int tex = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, w, h, 0, GL_RG, GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return tex;
     }
 
     private static int planeTexture(int w, int h) {
@@ -370,12 +382,19 @@ final class GlYuv {
      */
     static final class Reader {
         private final int width, height, cw, ch, bytes;
+        /** NV12 (Y, then Cb Cr interleaved: what every hardware encoder takes) instead of yuv420p (three planes). */
+        private final boolean nv12;
+        private final int planes;
         private final int[] planeTex = new int[3], planeFbo = new int[3];
         private final int[] pbo = new int[2];
         private final long[] fence = new long[2];
         private int next = 0, pending = 0;
 
         Reader(int width, int height) {
+            this(width, height, false);
+        }
+
+        Reader(int width, int height, boolean nv12) {
             if (toYuvProgram == 0) {
                 toYuvProgram = program(TO_YUV);
                 uSrc = glGetUniformLocation(toYuvProgram, "uSrc");
@@ -387,11 +406,13 @@ final class GlYuv {
             this.height = height;
             this.cw = (width + 1) / 2;
             this.ch = (height + 1) / 2;
-            this.bytes = YuvFrames.frameBytes(width, height);
+            this.bytes = YuvFrames.frameBytes(width, height);      // the same size either way
+            this.nv12 = nv12;
+            this.planes = nv12 ? 2 : 3;
             Saved saved = new Saved();
             try {
-                for (int i = 0; i < 3; i++) {
-                    planeTex[i] = planeTexture(i == 0 ? width : cw, i == 0 ? height : ch);
+                for (int i = 0; i < planes; i++) {
+                    planeTex[i] = nv12 && i == 1 ? planeTextureRG(cw, ch) : planeTexture(i == 0 ? width : cw, i == 0 ? height : ch);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                     planeFbo[i] = glGenFramebuffers();
@@ -428,20 +449,21 @@ final class GlYuv {
                 glBindTexture(GL_TEXTURE_2D, canvasTexture);
                 glUniform1i(uSrc, 0);
                 glUniform2f(uSrcSize, width, height);
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < planes; i++) {
                     glBindFramebuffer(GL_FRAMEBUFFER, planeFbo[i]);
                     glViewport(0, 0, i == 0 ? width : cw, i == 0 ? height : ch);
-                    glUniform1i(uPlane, i);
+                    glUniform1i(uPlane, nv12 && i == 1 ? 3 : i);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
                 }
                 glPixelStorei(GL_PACK_ALIGNMENT, 1);
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo[next]);
                 long offset = 0;
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < planes; i++) {
                     int pw = i == 0 ? width : cw, ph = i == 0 ? height : ch;
+                    boolean pair = nv12 && i == 1;
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, planeFbo[i]);
-                    glReadPixels(0, 0, pw, ph, GL_RED, GL_UNSIGNED_BYTE, offset);
-                    offset += (long) pw * ph;
+                    glReadPixels(0, 0, pw, ph, pair ? GL_RG : GL_RED, GL_UNSIGNED_BYTE, offset);
+                    offset += (long) pw * ph * (pair ? 2 : 1);
                 }
                 fence[next] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
                 glFlush();
@@ -483,10 +505,105 @@ final class GlYuv {
                 if (fence[i] != 0) glDeleteSync(fence[i]);
                 glDeleteBuffers(pbo[i]);
             }
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < planes; i++) {
                 glDeleteFramebuffers(planeFbo[i]);
                 glDeleteTextures(planeTex[i]);
             }
+        }
+    }
+
+    // ---- canvas straight into an encoder buffer (macOS) ----------------------------------------------
+
+    /**
+     * Zero-copy encoding: the finished canvas is converted to NV12 (BT.709 limited range, top row first) and written straight
+     * into the IOSurface of a VideoToolbox pixel buffer, which then goes to the encoder as it is: no readback, no copy. The planes
+     * of the surface are bound as render targets (CGLTexImageIOSurface2D on rectangle textures).
+     */
+    static final class SurfaceWriter {
+        private final int width, height, cw, ch;
+        private final int yTex, uvTex, yFbo, uvFbo;
+
+        SurfaceWriter(int width, int height) {
+            if (!MacVideo.available()) throw new IllegalStateException("macOS calls unavailable");
+            if (toYuvProgram == 0) {
+                toYuvProgram = program(TO_YUV);
+                uSrc = glGetUniformLocation(toYuvProgram, "uSrc");
+                uSrcSize = glGetUniformLocation(toYuvProgram, "uSrcSize");
+                uPlane = glGetUniformLocation(toYuvProgram, "uPlane");
+            }
+            if (emptyVao == 0) emptyVao = glGenVertexArrays();
+            this.width = width;
+            this.height = height;
+            this.cw = (width + 1) / 2;
+            this.ch = (height + 1) / 2;
+            Saved saved = new Saved();
+            try {
+                yTex = rectangleTexture();
+                uvTex = rectangleTexture();
+                yFbo = glGenFramebuffers();
+                uvFbo = glGenFramebuffers();
+            } finally {
+                saved.restore();
+            }
+        }
+
+        /**
+         * Writes {@code canvasTexture} (width x height, bottom-up RGBA) into the NV12 IOSurface {@code surface} and returns a fence
+         * that is signalled once the GPU has finished: the encoder may read the surface only after {@link #await}.
+         */
+        long render(int canvasTexture, long surface) {
+            Saved saved = new Saved();
+            try {
+                glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_RECTANGLE, yTex);
+                int e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, GL_R8, width, height, GL_RED, GL_UNSIGNED_BYTE, surface, 0);
+                glBindTexture(GL_TEXTURE_RECTANGLE, uvTex);
+                if (e == 0) e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, GL_RG8, cw, ch, GL_RG, GL_UNSIGNED_BYTE, surface, 1);
+                glBindTexture(GL_TEXTURE_RECTANGLE, 0);
+                if (e != 0) throw new IllegalStateException("CGLTexImageIOSurface2D error " + e);
+
+                glDisable(GL_BLEND);
+                glDisable(GL_SCISSOR_TEST);
+                glUseProgram(toYuvProgram);
+                glBindVertexArray(emptyVao);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, canvasTexture);
+                glUniform1i(uSrc, 0);
+                glUniform2f(uSrcSize, width, height);
+                for (int plane = 0; plane < 2; plane++) {
+                    glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? yFbo : uvFbo);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, plane == 0 ? yTex : uvTex, 0);
+                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                        throw new IllegalStateException("IOSurface plane " + plane + " can't be drawn into");
+                    }
+                    glViewport(0, 0, plane == 0 ? width : cw, plane == 0 ? height : ch);
+                    glUniform1i(uPlane, plane == 0 ? 0 : 3);
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                }
+                long fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                glFlush();
+                return fence;
+            } finally {
+                saved.restore();
+            }
+        }
+
+        /** Waits until the GPU has written the surface of {@code fence}'s frame. */
+        static void await(long fence) {
+            while (true) {
+                int r = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
+                if (r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED) break;
+                if (r == GL_WAIT_FAILED) throw new IllegalStateException("glClientWaitSync failed");
+            }
+            glDeleteSync(fence);
+        }
+
+        void close() {
+            glDeleteFramebuffers(yFbo);
+            glDeleteFramebuffers(uvFbo);
+            glDeleteTextures(yTex);
+            glDeleteTextures(uvTex);
         }
     }
 }

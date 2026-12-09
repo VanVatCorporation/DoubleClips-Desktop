@@ -589,7 +589,22 @@ public final class OpenGLFrameIO {
      * Streaming ffmpeg encoder fed raw RGBA frames on stdin. Video only - audio
      * is mixed separately and muxed on afterwards (same as Android).
      */
-    public static final class VideoEncoder {
+    /** Where finished frames go: the ffmpeg process ({@link VideoEncoder}) or the in-process encoder (LibavVideoEncoder). */
+    public interface VideoSink {
+        void startAsync(int frameBytes, int buffers);
+
+        ByteBuffer acquire() throws IOException, InterruptedException;
+
+        void submit(ByteBuffer frame) throws IOException;
+
+        void finish() throws IOException, InterruptedException;
+
+        void abort();
+
+        String errorTail();
+    }
+
+    public static final class VideoEncoder implements VideoSink {
         private final Process process;
         private final WritableByteChannel channel;
         private final StderrTail stderr;

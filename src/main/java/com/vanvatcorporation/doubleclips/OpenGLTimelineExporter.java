@@ -182,8 +182,27 @@ public final class OpenGLTimelineExporter {
 
         /** Reading the canvas back as yuv420p, converted on the GPU and read asynchronously; null when this compositor can't. */
         default YuvReadback yuvReadback() {
+            return yuvReadback(false);
+        }
+
+        /** The same, as NV12 when {@code nv12} (Y then Cb Cr interleaved: what the hardware encoders take). */
+        default YuvReadback yuvReadback(boolean nv12) {
             return null;
         }
+
+        /** Drawing the canvas straight into encoder buffers (macOS zero copy); null when this compositor can't. */
+        default SurfaceTarget surfaceTarget() {
+            return null;
+        }
+    }
+
+    /** The canvas converted to NV12 and written into an IOSurface on the GPU, see GlYuv.SurfaceWriter. */
+    public interface SurfaceTarget {
+        /** Starts writing the finished canvas into {@code ioSurface}; returns a fence for {@link #await}. */
+        long render(long ioSurface);
+
+        /** Waits until the GPU has finished the frame of {@code fence} (then the encoder may read it). */
+        void await(long fence);
     }
 
     /**
@@ -408,14 +427,52 @@ public final class OpenGLTimelineExporter {
 
         prepareClipAnimations(timeline, listener);
 
-        // The canvas goes to the encoder as yuv420p made on the GPU (read asynchronously, so the GPU draws the next frame while
-        // this one is encoded); only a compositor that can't do that falls back to RGBA converted and flipped by ffmpeg.
-        YuvReadback yuv = compositor.yuvReadback();
-        OpenGLFrameIO.VideoEncoder encoder = new OpenGLFrameIO.VideoEncoder(
-                ffmpegPath, width, height, frameRate, encoderArgs, outputPath, yuv != null);
-        // Frames go to the encoder on a thread of its own (VideoEncoder.startAsync): the loop draws the next frame meanwhile.
+        // Where the canvas goes, best first (each falls back to the next):
+        //  1. read back as NV12 on the GPU into the in-process hardware encoder (no ffmpeg process, no pipe);
+        //  2. read back as yuv420p (or RGBA) into an ffmpeg process through a pipe (software encoders: libx264).
+        // Opt-in only (DOUBLECLIPS_ZEROCOPY_ENCODE=1), macOS: drawn straight into VideoToolbox buffers the encoder takes as they
+        // are. Measured on an M1 Pro it was no faster (the hardware encoder itself is the limit, the copies already overlapped on
+        // their own threads) and it stalled now and then (the GPU and the encoder taking turns on the same buffers), so it is
+        // kept for testing, not used by default.
+        YuvReadback yuv = null;
+        SurfaceTarget target = null;
+        LibavVideoEncoder inProcess = null;
+        if (MacVideo.available() && "1".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
+            inProcess = LibavVideoEncoder.open(outputPath, width, height, frameRate, encoderArgs, true);
+            if (inProcess != null) {
+                target = compositor.surfaceTarget();
+                boolean usable = target != null;
+                if (usable) {
+                    try {
+                        inProcess.discard(inProcess.nextSurface());      // the pool's buffers must be IOSurfaces the GPU can draw into
+                    } catch (IOException | RuntimeException e) {
+                        log(listener, "Zero-copy encoding unavailable: " + e.getMessage());
+                        usable = false;
+                    }
+                }
+                if (!usable) {
+                    inProcess.abort();
+                    inProcess = null;
+                    target = null;
+                }
+            }
+        }
+        if (inProcess == null) {
+            YuvReadback nv12 = compositor.yuvReadback(true);
+            if (nv12 != null) {
+                inProcess = LibavVideoEncoder.open(outputPath, width, height, frameRate, encoderArgs, false);
+                if (inProcess != null) yuv = nv12;
+            }
+        }
+        if (inProcess == null) yuv = compositor.yuvReadback(false);
+        OpenGLFrameIO.VideoSink encoder = inProcess != null ? inProcess
+                : new OpenGLFrameIO.VideoEncoder(ffmpegPath, width, height, frameRate, encoderArgs, outputPath, yuv != null);
+        // Frames go to the encoder on a thread of its own (startAsync): the loop draws the next frame meanwhile.
         encoder.startAsync(yuv != null ? yuv.frameBytes() : width * height * 4, 3);
-        log(listener, yuv != null ? "Canvas read back as YUV on the GPU" : "Canvas read back as RGBA");
+        log(listener, target != null ? "Canvas drawn straight into the encoder's buffers (zero copy)"
+                : yuv != null ? "Canvas read back as YUV on the GPU" + (inProcess != null ? " (NV12, in-process encoder)" : "")
+                : "Canvas read back as RGBA");
+        java.util.ArrayDeque<Object[]> inFlight = new java.util.ArrayDeque<>();   // zero copy: {surface, fence} the GPU is still drawing
         int written = 0;
         // Where the time goes (logged every few seconds): waiting for decoded frames, drawing, waiting for the GPU readback,
         // writing to the encoder (a slow encoder shows up here, the pipe blocks when it is behind).
@@ -458,7 +515,21 @@ public final class OpenGLTimelineExporter {
                 long t1 = System.nanoTime();
                 long readNanos = 0, encoderWaitNanos = 0;
 
-                if (yuv != null) {
+                if (target != null) {
+                    long a = System.nanoTime();
+                    LibavVideoEncoder.Surface surface = inProcess.nextSurface();   // waits only when the encoder is behind
+                    long b = System.nanoTime();
+                    inFlight.add(new Object[]{surface, target.render(surface.ioSurface)});
+                    encoderWaitNanos = b - a;
+                    if (inFlight.size() > 1) {
+                        Object[] oldest = inFlight.poll();
+                        long c = System.nanoTime();
+                        target.await((Long) oldest[1]);                         // waits only when the GPU is behind
+                        readNanos = System.nanoTime() - c;
+                        inProcess.submitSurface((LibavVideoEncoder.Surface) oldest[0]);
+                        written++;
+                    }
+                } else if (yuv != null) {
                     yuv.submit();
                     if (yuv.pending() > 1) {
                         long a = System.nanoTime();
@@ -509,6 +580,12 @@ public final class OpenGLTimelineExporter {
                 }
             }
             // The frames still on their way back from the GPU.
+            while (target != null && !inFlight.isEmpty()) {
+                Object[] oldest = inFlight.poll();
+                target.await((Long) oldest[1]);
+                inProcess.submitSurface((LibavVideoEncoder.Surface) oldest[0]);
+                written++;
+            }
             while (yuv != null && yuv.pending() > 0) {
                 ByteBuffer frame = encoder.acquire();
                 yuv.collect(frame);
@@ -519,6 +596,10 @@ public final class OpenGLTimelineExporter {
             if (listener != null) listener.onProgress(frameIndex, totalFrames);
             log(listener, "Timeline export " + (completed ? "finished" : "stopped") + ", " + frameIndex + " frames -> " + outputPath);
         } catch (IOException | RuntimeException e) {
+            for (Object[] item; (item = inFlight.poll()) != null; ) {
+                target.await((Long) item[1]);
+                inProcess.discard((LibavVideoEncoder.Surface) item[0]);
+            }
             encoder.abort();
             throw e;
         } finally {
