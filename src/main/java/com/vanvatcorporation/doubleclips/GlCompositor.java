@@ -1642,14 +1642,39 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     }
 
     private GlYuv.Reader yuvReader;
+    private boolean yuvReaderNv12 = false;
     private boolean yuvReaderBroken = false;
 
+    private GlYuv.SurfaceWriter surfaceWriter;
+
     @Override
-    public OpenGLTimelineExporter.YuvReadback yuvReadback() {
+    public OpenGLTimelineExporter.SurfaceTarget surfaceTarget() {
+        if (surfaceWriter == null) {
+            try {
+                surfaceWriter = new GlYuv.SurfaceWriter(width, height);
+            } catch (RuntimeException e) {
+                System.err.println("LOG Zero-copy encoding unavailable on this GPU: " + e.getMessage());
+                return null;
+            }
+        }
+        final GlYuv.SurfaceWriter writer = surfaceWriter;
+        return new OpenGLTimelineExporter.SurfaceTarget() {
+            @Override public long render(long ioSurface) { return writer.render(colorTex, ioSurface); }
+            @Override public void await(long fence) { GlYuv.SurfaceWriter.await(fence); }
+        };
+    }
+
+    @Override
+    public OpenGLTimelineExporter.YuvReadback yuvReadback(boolean nv12) {
         if (yuvReaderBroken) return null;
+        if (yuvReader != null && yuvReaderNv12 != nv12) {
+            yuvReader.close();
+            yuvReader = null;
+        }
         if (yuvReader == null) {
             try {
-                yuvReader = new GlYuv.Reader(width, height);
+                yuvReader = new GlYuv.Reader(width, height, nv12);
+                yuvReaderNv12 = nv12;
             } catch (RuntimeException e) {
                 yuvReaderBroken = true;
                 System.err.println("LOG GPU YUV readback unavailable, the encoder converts the frames: " + e.getMessage());
@@ -1676,6 +1701,10 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         if (yuvReader != null) {
             yuvReader.close();
             yuvReader = null;
+        }
+        if (surfaceWriter != null) {
+            surfaceWriter.close();
+            surfaceWriter = null;
         }
         for (GlTarget t : scratch) {
             if (t != null) {
