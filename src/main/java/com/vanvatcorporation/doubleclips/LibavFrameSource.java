@@ -360,6 +360,61 @@ final class LibavFrameSource {
     private static final Object REPEAT = new Object(), END = new Object();
     private static final int POOL = 3;
     private final int frameBytes;
+
+    // ---- what a file is, without an ffmpeg process ----------------------------------------------------
+
+    /** Frame rate, pixel format and colour space of a file's video stream (what the ffmpeg banner used to be read for). */
+    static final class Probe {
+        final double fps;            // 0 when unknown
+        final String pixelFormat;    // "yuv420p", "yuv420p10le"... ("" when unknown)
+        final String colorSpace;     // "bt709", "bt2020nc"... (null when unspecified)
+
+        Probe(double fps, String pixelFormat, String colorSpace) {
+            this.fps = fps;
+            this.pixelFormat = pixelFormat;
+            this.colorSpace = colorSpace;
+        }
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Probe> PROBES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Reads the file's header with the libraries (one open, no process; cached per file). Same values the ffmpeg banner showed:
+     * the average frame rate ("fps"), else the real base rate ("tbr"). Null when it can't be read (the caller asks ffmpeg).
+     */
+    static Probe probe(String path) {
+        java.io.File f = new java.io.File(path);
+        String key = f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified();
+        Probe cached = PROBES.get(key);
+        if (cached != null) return cached;
+        AVFormatContext fmt = new AVFormatContext(null);
+        if (avformat_open_input(fmt, path, (org.bytedeco.ffmpeg.avformat.AVInputFormat) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null) < 0) return null;
+        try {
+            if (avformat_find_stream_info(fmt, (PointerPointer<?>) null) < 0) return null;
+            int index = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, (PointerPointer<?>) null, 0);
+            if (index < 0) return null;
+            AVStream stream = fmt.streams(index);
+            double fps = 0;
+            org.bytedeco.ffmpeg.avutil.AVRational avg = stream.avg_frame_rate(), real = stream.r_frame_rate();
+            if (avg != null && avg.num() > 0 && avg.den() > 0) fps = av_q2d(avg);
+            if ((fps <= 0.5 || fps >= 1000) && real != null && real.num() > 0 && real.den() > 0) fps = av_q2d(real);
+            if (fps <= 0.5 || fps >= 1000) fps = 0;
+            AVCodecParameters par = stream.codecpar();
+            BytePointer name = av_get_pix_fmt_name(par.format());
+            String pixelFormat = name == null || name.isNull() ? "" : name.getString();
+            int space = par.color_space();
+            String colorSpace = null;
+            if (space != AVCOL_SPC_UNSPECIFIED && space != AVCOL_SPC_RESERVED) {
+                BytePointer n = av_color_space_name(space);
+                if (n != null && !n.isNull()) colorSpace = n.getString();
+            }
+            Probe result = new Probe(fps, pixelFormat, colorSpace);
+            PROBES.put(key, result);
+            return result;
+        } finally {
+            avformat_close_input(fmt);
+        }
+    }
     private final java.util.concurrent.BlockingQueue<ByteBuffer> free = new java.util.concurrent.LinkedBlockingQueue<>();
     private final java.util.concurrent.BlockingQueue<Object> ready = new java.util.concurrent.ArrayBlockingQueue<>(POOL + 2);
     private final Thread producer;

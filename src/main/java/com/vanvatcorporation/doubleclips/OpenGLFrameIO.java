@@ -291,10 +291,14 @@ public final class OpenGLFrameIO {
             if (!new File(inputPath).isFile()) {
                 throw new IOException("Input file not found: " + inputPath);
             }
+            long openStart = System.nanoTime();
             this.width = Math.max(1, width);
             this.height = Math.max(1, height);
+            // The file's header read in-process when the libraries are there (no ffmpeg process for every clip opened).
+            LibavFrameSource.Probe probe = LibavFrameSource.available() ? LibavFrameSource.probe(inputPath) : null;
             this.sourceFps = knownFps && fallbackFps > 0
                     ? fallbackFps
+                    : probe != null && probe.fps > 0 ? probe.fps
                     : probeFrameRate(ffmpegPath, inputPath, fallbackFps > 0 ? fallbackFps : 30.0);
             // Start the stream on the source frame that is on screen at firstTargetSec
             // (the greatest frame with pts <= target, Android's rule), not on the first
@@ -306,7 +310,9 @@ public final class OpenGLFrameIO {
             final boolean masked = maskPath != null && new File(maskPath).isFile();
             // A 4:2:0 source travels as yuv420p (1.5 bytes a pixel instead of 4, and no RGB conversion on the CPU: the GPU does it).
             // A cut-out (it gets an alpha) and anything that isn't 4:2:0 (RGB, 4:4:4, alpha video) stay RGBA, exactly as before.
-            VideoColor color = masked ? null : probeColor(ffmpegPath, inputPath);
+            VideoColor color = masked ? null
+                    : probe != null && !probe.pixelFormat.isEmpty() ? new VideoColor(probe.pixelFormat, probe.colorSpace)
+                    : probeColor(ffmpegPath, inputPath);
             boolean yuvOut = color != null && color.isYuv420();
             // In-process decoding when FFmpeg's libraries are there (no process per open/seek, no pipe per frame, hardware decoding).
             // A cut-out joins a mask video while decoding (alphamerge): that stays with the ffmpeg process, as does anything the
@@ -335,6 +341,7 @@ public final class OpenGLFrameIO {
                 this.process = null;
                 this.stderr = null;
                 this.channel = null;
+                OPEN_NANOS.addAndGet(System.nanoTime() - openStart);
                 return;
             }
 
@@ -394,7 +401,11 @@ public final class OpenGLFrameIO {
             this.stderr = new StderrTail(process);
             InputStream stdout = process.getInputStream();
             this.channel = Channels.newChannel(stdout);
+            OPEN_NANOS.addAndGet(System.nanoTime() - openStart);
         }
+
+        /** Time spent opening clips (probe, open, seek set-up), for the export's timing report. */
+        public static final java.util.concurrent.atomic.AtomicLong OPEN_NANOS = new java.util.concurrent.atomic.AtomicLong();
 
         /**
          * Makes {@link #frame()} hold the frame that belongs on screen at
