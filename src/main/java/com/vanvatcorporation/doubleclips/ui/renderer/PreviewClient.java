@@ -39,7 +39,6 @@ public final class PreviewClient {
 
     private static final int MAGIC = 0x44434652; // "DCFR", must match PreviewWorker
     private static final int FRAME_BUFFERS = 3;
-    private static final int MAX_PREVIEW_EDGE = 1280;
     private static final long READY_TIMEOUT_SECONDS = 25;
     private static final Gson GSON = new GsonBuilder().excludeFieldsWithoutExposeAnnotation().create();
 
@@ -97,8 +96,13 @@ public final class PreviewClient {
      * @param frameRate                the project frame rate; playback requests are throttled to it
      */
     public PreviewClient(Listener listener, int canvasWidth, int canvasHeight, int frameRate) {
+        this(listener, canvasWidth, canvasHeight, frameRate, 1280);
+    }
+
+    /** @param maxEdge the longest side the picture is drawn at (the "Preview quality" setting); a smaller canvas stays its own size */
+    public PreviewClient(Listener listener, int canvasWidth, int canvasHeight, int frameRate, int maxEdge) {
         this.listener = listener;
-        double k = Math.min(1.0, MAX_PREVIEW_EDGE / (double) Math.max(1, Math.max(canvasWidth, canvasHeight)));
+        double k = Math.min(1.0, Math.max(64, maxEdge) / (double) Math.max(1, Math.max(canvasWidth, canvasHeight)));
         this.previewWidth = Math.max(2, (int) Math.round(canvasWidth * k));
         this.previewHeight = Math.max(2, (int) Math.round(canvasHeight * k));
         this.frameIntervalNanos = (long) (1_000_000_000.0 / Math.max(1, frameRate) * 0.8);

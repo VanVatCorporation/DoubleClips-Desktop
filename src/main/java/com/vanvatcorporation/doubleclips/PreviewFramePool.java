@@ -44,7 +44,8 @@ import java.util.function.Consumer;
  */
 final class PreviewFramePool {
 
-    static final int DECODE_MAX_EDGE = 1280;
+    /** Set by the worker from the preview's own size (the "Preview quality"): decoding bigger than it is drawn is wasted. */
+    static volatile int DECODE_MAX_EDGE = 1280;
     static final long FORWARD_WINDOW_FRAMES = 45;
     static final int MAX_VIDEO_STREAMS = 10;
     static final int MAX_IMAGES = 16;
