@@ -373,7 +373,9 @@ final class PreviewFramePool {
     private double fpsFor(String path) {
         Double cached = fpsCache.get(path);
         if (cached != null) return cached;
-        double fps = OpenGLFrameIO.probeFrameRate(ffmpegPath, path, 30.0);
+        // The header read in-process when the libraries are there; an ffmpeg process otherwise.
+        LibavFrameSource.Probe probe = LibavFrameSource.available() ? LibavFrameSource.probe(path) : null;
+        double fps = probe != null && probe.fps > 0 ? probe.fps : OpenGLFrameIO.probeFrameRate(ffmpegPath, path, 30.0);
         fpsCache.put(path, fps);
         return fps;
     }

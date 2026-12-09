@@ -421,6 +421,7 @@ public final class OpenGLTimelineExporter {
         // writing to the encoder (a slow encoder shows up here, the pipe blocks when it is behind).
         long tFrame = 0, tDraw = 0, tRead = 0, tWrite = 0, reportAt = System.nanoTime() + 5_000_000_000L;
         long waitBase = LibavFrameSource.WAIT_NANOS.get();
+        long openBase = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get();
         int reportFrames = 0;
 
         int frameIndex = 0;
@@ -488,13 +489,15 @@ public final class OpenGLTimelineExporter {
                 reportFrames++;
                 if (t3 >= reportAt && reportFrames > 0) {
                     long wait = LibavFrameSource.WAIT_NANOS.get() - waitBase;
+                    long open = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get() - openBase;
                     double ms = 1e6 * reportFrames;
                     log(listener, String.format(Locale.US,
-                            "timing per frame: %.2f ms total (%.0f fps) = decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f",
-                            tFrame / ms, 1e9 * reportFrames / tFrame, wait / ms, (tDraw - wait) / ms, tRead / ms, tWrite / ms));
+                            "timing per frame: %.2f ms total (%.0f fps) = opening clips %.2f + decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f",
+                            tFrame / ms, 1e9 * reportFrames / tFrame, open / ms, wait / ms, (tDraw - wait - open) / ms, tRead / ms, tWrite / ms));
                     tFrame = tDraw = tRead = tWrite = 0;
                     reportFrames = 0;
                     waitBase = LibavFrameSource.WAIT_NANOS.get();
+                    openBase = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get();
                     reportAt = t3 + 5_000_000_000L;
                 }
 
