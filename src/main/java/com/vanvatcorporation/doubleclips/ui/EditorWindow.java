@@ -154,6 +154,9 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     // Playback engine
     private AnimationTimer playbackTimer;
+    /** The playback timing line (logged every 5 s while playing): ticks and the time spent in them. */
+    private long playbackReportStart, playbackWorkNanos;
+    private int playbackTicks;
     private long lastTimerUpdate = 0;
 
     // Background operations
@@ -541,6 +544,7 @@ public class EditorWindow extends Stage implements PropertyContext {
                     long deltaNs = now - lastTimerUpdate;
                     float deltaSec = (deltaNs / 1_000_000_000f) * previewSpeed;
                     clockTick = true;
+                    long work = System.nanoTime();
                     try {
                         if (isPlayingInReverse) {
                             updateCurrentTime(currentTime - deltaSec);
@@ -549,7 +553,25 @@ public class EditorWindow extends Stage implements PropertyContext {
                         }
                     } finally {
                         clockTick = false;
+                        playbackTicks++;
+                        playbackWorkNanos += System.nanoTime() - work;
                     }
+                    if (now - playbackReportStart >= 5_000_000_000L) {
+                        if (playbackReportStart > 0 && playbackTicks > 0) {
+                            double seconds = (now - playbackReportStart) / 1e9;
+                            com.vanvatcorporation.doubleclips.manager.LoggingManager.LogToPersistentDataPath(String.format(java.util.Locale.US,
+                                    "Editor playback: %.0f ticks/s, %.1f ms apart; the playhead update takes %.2f ms of that,"
+                                            + " the rest is JavaFX laying out and drawing the window",
+                                    playbackTicks / seconds, seconds * 1000 / playbackTicks, playbackWorkNanos / 1e6 / playbackTicks));
+                        }
+                        playbackReportStart = now;
+                        playbackTicks = 0;
+                        playbackWorkNanos = 0;
+                    }
+                } else {
+                    playbackReportStart = now;
+                    playbackTicks = 0;
+                    playbackWorkNanos = 0;
                 }
                 lastTimerUpdate = now;
             }
