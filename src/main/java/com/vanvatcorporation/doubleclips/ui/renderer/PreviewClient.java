@@ -427,7 +427,10 @@ public final class PreviewClient {
             if (toShow == null) return;
             WritableImage target = images[nextImage];
             if (target != null && !closing && (int) target.getWidth() == w && (int) target.getHeight() == h) {
-                target.getPixelWriter().setPixels(0, 0, w, h, PixelFormat.getByteBgraInstance(), toShow, 0, w * 4);
+                // Premultiplied: what a WritableImage stores, so the pixels are copied as they are. The worker sends every pixel
+                // opaque, where premultiplied and straight BGRA are the same bytes - the straight format made JavaFX convert
+                // each pixel of every frame (up to 8 MB a frame) on this thread for nothing.
+                target.getPixelWriter().setPixels(0, 0, w, h, PixelFormat.getByteBgraPreInstance(), toShow, 0, w * 4);
                 image = target;
                 nextImage ^= 1;
                 listener.onFrame(); // the view switches to the image that was just completed
