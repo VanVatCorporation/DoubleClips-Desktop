@@ -142,10 +142,14 @@ public class ProfilePane extends VBox {
                 templatesButton(I18n.t("Liked Templates"), I18n.t("Templates you liked"), new FontIcon(MaterialDesignH.HEART), "tile-pink", TemplateFeedSource.liked()),
                 templatesButton(I18n.t("Saved Templates"), I18n.t("Templates you saved"), new FontIcon(MaterialDesignB.BOOKMARK), "tile-purple", TemplateFeedSource.bookmarked())));
 
+        VBox assets = section(I18n.t("ASSETS"), group(
+                assetsButton(I18n.t("Liked Assets"), I18n.t("Assets you liked"), new FontIcon(MaterialDesignH.HEART), "tile-pink", com.vanvatcorporation.doubleclips.ui.AssetsBrowser.MODE_HEARTED),
+                assetsButton(I18n.t("Saved Assets"), I18n.t("Assets you saved"), new FontIcon(MaterialDesignB.BOOKMARK), "tile-purple", com.vanvatcorporation.doubleclips.ui.AssetsBrowser.MODE_BOOKMARKED)));
+
         VBox logout = new VBox(group(createLogoutButton()));
         logout.setMaxWidth(COLUMN_WIDTH);
 
-        accountBox = new VBox(24, templates, logout);
+        accountBox = new VBox(24, templates, assets, logout);
         accountBox.setAlignment(Pos.TOP_CENTER);
 
         // --- Layout: a scrolling column, so a short window never cuts the list off ---
@@ -246,6 +250,13 @@ public class ProfilePane extends VBox {
             ref[0] = new TemplateCollectionOverlay(source, v -> DoubleClipsDesktop.getInstance().hideOverlay(ref[0]));
             DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
         });
+        return btn;
+    }
+
+    /** A row that opens the account's Liked / Saved assets in their own window. */
+    private Button assetsButton(String title, String subtitle, FontIcon icon, String tileClass, int mode) {
+        Button btn = row(title, subtitle, icon, tileClass, false);
+        btn.setOnAction(e -> new com.vanvatcorporation.doubleclips.ui.AssetCollectionWindow(mode).show());
         return btn;
     }
 

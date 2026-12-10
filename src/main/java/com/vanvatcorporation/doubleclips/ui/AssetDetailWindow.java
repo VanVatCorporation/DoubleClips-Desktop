@@ -41,7 +41,10 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 import org.kordamp.ikonli.javafx.FontIcon;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignB;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignC;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignD;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignH;
 
 import java.io.File;
 import java.io.IOException;
@@ -559,7 +562,76 @@ public final class AssetDetailWindow {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox row = new HBox(10, getButton, saveButton, spacer, more);
         row.setAlignment(Pos.CENTER_LEFT);
+        return new VBox(10, buildSocial(), row);
+    }
+
+    // ---- heart, bookmark, comments ---------------------------------------------------------------------------
+
+    private final Button heartButton = new Button();
+    private final Button bookmarkButton = new Button();
+    private final Button commentsButton = new Button();
+    private boolean hearted, bookmarked;
+    private int heartCount, bookmarkCount;
+
+    private Region buildSocial() {
+        heartCount = asset.heartCount;
+        bookmarkCount = asset.bookmarkCount;
+        for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton}) b.getStyleClass().add("button-transparent");
+        heartButton.setOnAction(e -> toggleSocial(true));
+        bookmarkButton.setOnAction(e -> toggleSocial(false));
+        commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, stage));
+        drawSocial();
+        if (DoubleClipsDrive.hasSession()) {
+            Thread t = new Thread(() -> {
+                try {
+                    boolean[] flags = DoubleClipsDrive.assets.states(java.util.Collections.singletonList(asset.id)).get(asset.id);
+                    if (flags != null) Platform.runLater(() -> { hearted = flags[0]; bookmarked = flags[1]; drawSocial(); });
+                } catch (IOException | RuntimeException ignored) { /* the buttons simply start unlit */ }
+            }, "asset-states");
+            t.setDaemon(true);
+            t.start();
+        }
+        HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton);
+        row.setAlignment(Pos.CENTER_LEFT);
         return row;
+    }
+
+    private void drawSocial() {
+        heartButton.setText(AssetUi.count(heartCount));
+        heartButton.setGraphic(new FontIcon(hearted ? MaterialDesignH.HEART : MaterialDesignH.HEART_OUTLINE));
+        if (hearted) ((FontIcon) heartButton.getGraphic()).setIconColor(javafx.scene.paint.Color.web("#ff3b30"));
+        bookmarkButton.setText(AssetUi.count(bookmarkCount));
+        bookmarkButton.setGraphic(new FontIcon(bookmarked ? MaterialDesignB.BOOKMARK : MaterialDesignB.BOOKMARK_OUTLINE));
+        commentsButton.setText(AssetUi.count(asset.commentCount));
+        commentsButton.setGraphic(new FontIcon(MaterialDesignC.COMMENT_OUTLINE));
+    }
+
+    private void toggleSocial(boolean heart) {
+        if (!DoubleClipsDrive.hasSession()) { showNotice(I18n.t("Sign in to heart, bookmark or see your lists of assets."), true); return; }
+        final boolean was = heart ? hearted : bookmarked;
+        final int wasCount = heart ? heartCount : bookmarkCount;
+        final boolean want = !was;
+        if (heart) { hearted = want; heartCount = Math.max(0, heartCount + (want ? 1 : -1)); }
+        else { bookmarked = want; bookmarkCount = Math.max(0, bookmarkCount + (want ? 1 : -1)); }
+        drawSocial();
+        Thread t = new Thread(() -> {
+            try {
+                AssetsClient.Toggle r = heart ? DoubleClipsDrive.assets.heart(asset, want) : DoubleClipsDrive.assets.bookmark(asset, want);
+                Platform.runLater(() -> {
+                    if (heart) { hearted = r.active; heartCount = r.count; } else { bookmarked = r.active; bookmarkCount = r.count; }
+                    drawSocial();
+                });
+            } catch (IOException | RuntimeException e) {
+                String message = DriveError.describe(e);
+                Platform.runLater(() -> {
+                    if (heart) { hearted = was; heartCount = wasCount; } else { bookmarked = was; bookmarkCount = wasCount; }
+                    drawSocial();
+                    showNotice(message, true);
+                });
+            }
+        }, "asset-social");
+        t.setDaemon(true);
+        t.start();
     }
 
     private Region buildDisclaimer() {

@@ -34,7 +34,7 @@ import java.util.function.Consumer;
  *
  * Everything runs on the JavaFX thread (TemplateRepository calls back there).
  */
-final class TemplateCommentsPane extends VBox {
+public final class TemplateCommentsPane extends VBox {
 
     private final TemplateData data;
     private final TemplateRepository repo = TemplateRepository.getInstance();
@@ -56,7 +56,7 @@ final class TemplateCommentsPane extends VBox {
     private int nextPage = 1;
     private int session;
 
-    TemplateCommentsPane(TemplateData data) {
+    public TemplateCommentsPane(TemplateData data) {
         super(10);
         this.data = data;
         this.commentsEnabled = data.isCommentsEnabled();
