@@ -280,7 +280,7 @@ public class TemplatePreviewOverlay extends StackPane {
         rebuildAbout();
 
         int n = Math.max(data.getCommentCount(), data.getComments().size());   // the server's count; the list fills when opened
-        Tab commentsTab = new Tab(I18n.t("Comments") + (n > 0 ? " (" + n + ")" : ""), scroll(buildComments()));
+        Tab commentsTab = new Tab(I18n.t("Comments") + (n > 0 ? " (" + n + ")" : ""), scroll(new TemplateCommentsPane(data)));
 
         tabs.getTabs().addAll(clipsTab, aboutTab, commentsTab);
         return tabs;
