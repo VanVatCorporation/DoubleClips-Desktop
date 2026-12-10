@@ -72,6 +72,7 @@ public final class PostAssetWindow {
     private final ComboBox<AssetKind> kindBox = new ComboBox<>();
     private final TextField titleField = new TextField();
     private final TextField tagsField = new TextField();
+    private final javafx.scene.control.CheckBox allowComments = new javafx.scene.control.CheckBox(I18n.t("Let people comment on this"));
     private final TextArea descriptionField = new TextArea();
     private final ImageView previewView = new ImageView();
     private final CheckBox rights = new CheckBox(I18n.t("I own this file or have the right to share it"));
@@ -145,7 +146,8 @@ public final class PostAssetWindow {
         descriptionField.setPrefRowCount(4);
         descriptionField.setWrapText(true);
         titleField.textProperty().addListener((o, a, b) -> refresh());
-        VBox detailsBox = new VBox(8, sectionTitle(I18n.t("Details")), kindBox, titleField, tagsField, descriptionField);
+        allowComments.setSelected(true);
+        VBox detailsBox = new VBox(8, sectionTitle(I18n.t("Details")), kindBox, titleField, tagsField, descriptionField, allowComments);
 
         // ---- picture
         previewView.setFitWidth(220);
@@ -401,6 +403,7 @@ public final class PostAssetWindow {
         final String title = titleField.getText().trim();
         final String description = descriptionField.getText().trim();
         final List<String> tags = AssetsClient.splitTags(tagsField.getText());
+        final boolean commentsOn = allowComments.isSelected();
         final byte[] picture = preview;
         setWorking(true, I18n.t("Posting\u2026"));
 
@@ -443,7 +446,7 @@ public final class PostAssetWindow {
                 }
                 if (target == null) return;
                 status(I18n.t("Posting\u2026"));
-                MyAsset asset = DoubleClipsDrive.assets.publish(target, kind, title, description, tags);
+                MyAsset asset = DoubleClipsDrive.assets.publish(target, kind, title, description, tags, commentsOn);
                 if (picture != null) {
                     try {
                         DoubleClipsDrive.assets.uploadPreview(asset.id, picture);

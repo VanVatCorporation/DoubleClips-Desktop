@@ -349,8 +349,10 @@ public final class MyAssetsWindow {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.initOwner(stage);
         dialog.setTitle(I18n.t("Edit asset"));
+        javafx.scene.control.CheckBox allowComments = new javafx.scene.control.CheckBox(I18n.t("Let people comment on this"));
+        allowComments.setSelected(asset.commentsEnabled);
         VBox form = new VBox(8, new Label(I18n.t("Title")), titleField, new Label(I18n.t("Tags (comma separated)")), tagsField,
-                new Label(I18n.t("Description")), descriptionField);
+                new Label(I18n.t("Description")), descriptionField, allowComments);
         form.setPrefWidth(420);
         dialog.getDialogPane().setContent(form);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
@@ -363,9 +365,10 @@ public final class MyAssetsWindow {
         final String title = titleField.getText().trim();
         final String description = descriptionField.getText().trim();
         final List<String> tags = AssetsClient.splitTags(tagsField.getText());
+        final boolean commentsOn = allowComments.isSelected();
         Thread t = new Thread(() -> {
             try {
-                MyAsset updated = DoubleClipsDrive.assets.update(asset, title, description, tags);
+                MyAsset updated = DoubleClipsDrive.assets.update(asset, title, description, tags, commentsOn);
                 Platform.runLater(() -> replace(updated));
             } catch (IOException | RuntimeException e) {
                 String message = DriveError.describe(e);

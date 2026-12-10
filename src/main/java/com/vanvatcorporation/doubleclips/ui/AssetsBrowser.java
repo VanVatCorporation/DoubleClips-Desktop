@@ -118,6 +118,11 @@ public final class AssetsBrowser extends VBox {
         modeChips.put(MODE_BOOKMARKED, saved);
         chips.getChildren().addAll(liked, saved);
         for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
+        // Packs is its own window: the button opens it instead of filtering the grid
+        Button packs = new Button(I18n.t("Packs"));
+        packs.getStyleClass().add("app-button");
+        packs.setOnAction(e -> PacksWindow.show(target, packs.getScene() == null ? null : packs.getScene().getWindow()));
+        chips.getChildren().add(packs);
         // one chip is always on: pressing the selected one again keeps it
         group.selectedToggleProperty().addListener((o, was, now) -> { if (now == null && was != null) group.selectToggle(was); });
         HBox.setHgrow(chips, Priority.ALWAYS);

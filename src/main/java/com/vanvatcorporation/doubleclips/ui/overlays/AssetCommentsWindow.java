@@ -15,9 +15,14 @@ import javafx.stage.Window;
 public final class AssetCommentsWindow {
     private AssetCommentsWindow() { }
 
-    public static void show(String assetId, String assetTitle, Window owner) {
+    public static void show(String assetId, String assetTitle, Window owner) { open("asset-" + assetId, assetTitle, owner); }
+
+    /** The comments of a pack: the same pane under the id "pack-&lt;packId&gt;". */
+    public static void showPack(String packId, String packTitle, Window owner) { open("pack-" + packId, packTitle, owner); }
+
+    private static void open(String key, String assetTitle, Window owner) {
         TemplateData target = new TemplateData();
-        target.setTemplateId("asset-" + assetId);
+        target.setTemplateId(key);
         target.setCommentsEnabled(true);
 
         ScrollPane scroll = new ScrollPane(new TemplateCommentsPane(target));

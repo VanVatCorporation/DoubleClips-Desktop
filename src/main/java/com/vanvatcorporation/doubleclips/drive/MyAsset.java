@@ -27,6 +27,8 @@ public final class MyAsset {
     public final long size;
     public final String previewUrl;
     public final long downloads;
+    /** The author lets people comment (default true; older servers send nothing). */
+    public final boolean commentsEnabled;
     public final int reportCount;
     public final Instant createdAt;
     /** One of the STATE_ values (an unknown word counts as deleted, the same fallback as iOS). */
@@ -48,6 +50,7 @@ public final class MyAsset {
         size = DriveJson.lng(o, "size", 0);
         previewUrl = drive.absoluteUrl(DriveJson.str(o, "previewUrl"));
         downloads = DriveJson.lng(o, "downloads", 0);
+        commentsEnabled = !(o.has("commentsEnabled") && o.get("commentsEnabled").isJsonPrimitive() && !o.get("commentsEnabled").getAsBoolean());
         reportCount = (int) DriveJson.lng(o, "reportCount", 0);
         Instant created = DriveJson.date(o, "createdAt");
         createdAt = created == null ? Instant.EPOCH : created;
