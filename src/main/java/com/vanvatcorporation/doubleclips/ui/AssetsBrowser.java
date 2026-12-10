@@ -56,6 +56,12 @@ public final class AssetsBrowser extends VBox {
     private final List<CommunityAsset> items = new ArrayList<>();
     private final Map<String, Node> cards = new HashMap<>();
 
+    /** What the grid lists: the whole catalog, or just what I hearted / bookmarked (needs an account). */
+    public static final int MODE_ALL = 0, MODE_HEARTED = 1, MODE_BOOKMARKED = 2;
+    private int mode = MODE_ALL;
+    private final Map<Integer, ToggleButton> modeChips = new HashMap<>();
+    private ComboBox<String> sortBoxRef;
+
     private AssetKind kind;                       // null = every kind
     private String sort = AssetsClient.SORT_NEW;
     private String query;
@@ -104,13 +110,20 @@ public final class AssetsBrowser extends VBox {
     private Node buildToolbar() {
         FlowPane chips = new FlowPane(6, 6);
         ToggleGroup group = new ToggleGroup();
-        chips.getChildren().add(chip(I18n.t("All"), null, group, true));
-        for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, group, false));
+        chips.getChildren().add(chip(I18n.t("All"), null, MODE_ALL, group, true));
+        // My lists sit next to the kinds, so they are one click away in the editor's window too
+        ToggleButton liked = chip(I18n.t("Liked"), null, MODE_HEARTED, group, false);
+        ToggleButton saved = chip(I18n.t("Saved"), null, MODE_BOOKMARKED, group, false);
+        modeChips.put(MODE_HEARTED, liked);
+        modeChips.put(MODE_BOOKMARKED, saved);
+        chips.getChildren().addAll(liked, saved);
+        for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
         // one chip is always on: pressing the selected one again keeps it
         group.selectedToggleProperty().addListener((o, was, now) -> { if (now == null && was != null) group.selectToggle(was); });
         HBox.setHgrow(chips, Priority.ALWAYS);
 
         ComboBox<String> sortBox = new ComboBox<>();
+        sortBoxRef = sortBox;
         sortBox.getItems().addAll(I18n.t("Newest"), I18n.t("Most downloaded"));
         sortBox.getSelectionModel().select(0);
         sortBox.setOnAction(e -> {
@@ -130,16 +143,28 @@ public final class AssetsBrowser extends VBox {
         return new VBox(8, chips, controls);
     }
 
-    private ToggleButton chip(String text, AssetKind chipKind, ToggleGroup group, boolean selected) {
+    private ToggleButton chip(String text, AssetKind chipKind, int chipMode, ToggleGroup group, boolean selected) {
         ToggleButton b = new ToggleButton(text);
         b.setToggleGroup(group);
         b.setSelected(selected);
-        b.setOnAction(e -> {
-            if (kind == chipKind) return;
-            kind = chipKind;
-            start();
-        });
+        b.setOnAction(e -> pick(chipKind, chipMode));
         return b;
+    }
+
+    private void pick(AssetKind chipKind, int chipMode) {
+        if (kind == chipKind && mode == chipMode) return;
+        kind = chipKind;
+        mode = chipMode;
+        if (sortBoxRef != null) { sortBoxRef.setVisible(mode == MODE_ALL); sortBoxRef.setManaged(mode == MODE_ALL); }
+        start();
+    }
+
+    /** Opens on my hearted / bookmarked assets (the Profile rows). */
+    public void showMode(int wanted) {
+        ToggleButton chip = modeChips.get(wanted);
+        if (chip == null) return;
+        chip.setSelected(true);
+        pick(null, wanted);
     }
 
     private Node buildGrid() {
@@ -211,10 +236,21 @@ public final class AssetsBrowser extends VBox {
         updateStatus();
         final int gen = generation;
         final AssetKind askedKind = kind;
+        final int askedMode = mode;
         final String askedQuery = query, askedSort = sort, askedCursor = cursor;
+        if (askedMode != MODE_ALL && !DoubleClipsDrive.hasSession()) {
+            // my lists need an account
+            loading = false;
+            hasMore = false;
+            errorText = I18n.t("Sign in to see your liked and saved assets.");
+            updateStatus();
+            return;
+        }
         Thread t = new Thread(() -> {
             try {
-                AssetsClient.Page page = DoubleClipsDrive.assets.list(askedKind, askedQuery, askedSort, askedCursor);
+                AssetsClient.Page page = askedMode == MODE_HEARTED ? DoubleClipsDrive.assets.hearted(askedCursor)
+                        : askedMode == MODE_BOOKMARKED ? DoubleClipsDrive.assets.bookmarked(askedCursor)
+                        : DoubleClipsDrive.assets.list(askedKind, askedQuery, askedSort, askedCursor);
                 Platform.runLater(() -> onPage(gen, page));
             } catch (IOException | RuntimeException e) {
                 String message = DriveError.describe(e);
@@ -279,7 +315,8 @@ public final class AssetsBrowser extends VBox {
         else if (loading && grid.getChildren().isEmpty()) text = I18n.t("Loading\u2026");
         else if (loading) text = I18n.t("Loading more\u2026");
         else if (grid.getChildren().isEmpty() && !hasMore) {
-            text = query.isEmpty() ? I18n.t("No assets yet") : I18n.t("No assets found");
+            text = mode == MODE_HEARTED ? I18n.t("You have not liked any asset yet.") : mode == MODE_BOOKMARKED ? I18n.t("You have not saved any asset yet.")
+                    : query.isEmpty() ? I18n.t("No assets yet") : I18n.t("No assets found");
         }
         statusLabel.setText(text == null ? "" : text);
         statusLabel.setManaged(text != null);

@@ -982,3 +982,16 @@
 "Shorter than the template's clip: it will repeat." = "Ngắn hơn clip của mẫu: sẽ được lặp lại.";
 "Shorter than the template's clip: it will hold its last picture." = "Ngắn hơn clip của mẫu: sẽ giữ khung hình cuối.";
 "Shorter than the template's clip: it will be slowed down to fit." = "Ngắn hơn clip của mẫu: sẽ được làm chậm để vừa khít.";
+"Liked" = "Đã thích";
+"Saved" = "Đã lưu";
+"Liked assets" = "Tài nguyên đã thích";
+"Saved assets" = "Tài nguyên đã lưu";
+"You have not liked any asset yet." = "Bạn chưa thích tài nguyên nào.";
+"You have not saved any asset yet." = "Bạn chưa lưu tài nguyên nào.";
+"Sign in to see your liked and saved assets." = "Đăng nhập để xem tài nguyên đã thích và đã lưu.";
+"Sign in to heart, bookmark or see your lists of assets." = "Đăng nhập để thích, lưu hoặc xem danh sách tài nguyên của bạn.";
+"ASSETS" = "TÀI NGUYÊN";
+"Liked Assets" = "Tài nguyên đã thích";
+"Assets you liked" = "Tài nguyên bạn đã thích";
+"Saved Assets" = "Tài nguyên đã lưu";
+"Assets you saved" = "Tài nguyên bạn đã lưu";

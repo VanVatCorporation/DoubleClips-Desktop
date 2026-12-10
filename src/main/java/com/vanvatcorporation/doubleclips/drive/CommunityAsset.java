@@ -23,6 +23,8 @@ public final class CommunityAsset {
     /** An absolute link to the poster's small JPEG, or null. */
     public final String previewUrl;
     public final long downloads;
+    /** Hearts, bookmarks and comments, as the server counts them (0 from an older server). */
+    public final int heartCount, bookmarkCount, commentCount;
     public final Instant createdAt;
 
     private CommunityAsset(DriveClient drive, JsonObject o) {
@@ -49,6 +51,9 @@ public final class CommunityAsset {
         mimeType = DriveJson.str(o, "mimeType");
         previewUrl = drive.absoluteUrl(DriveJson.str(o, "previewUrl"));
         downloads = DriveJson.lng(o, "downloads", 0);
+        heartCount = (int) DriveJson.lng(o, "heartCount", 0);
+        bookmarkCount = (int) DriveJson.lng(o, "bookmarkCount", 0);
+        commentCount = (int) DriveJson.lng(o, "commentCount", 0);
         Instant created = DriveJson.date(o, "createdAt");
         createdAt = created == null ? Instant.EPOCH : created;
     }
