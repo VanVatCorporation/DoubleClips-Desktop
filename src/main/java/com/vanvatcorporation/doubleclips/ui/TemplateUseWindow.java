@@ -101,6 +101,8 @@ public final class TemplateUseWindow extends Stage {
     private final Button backBtn = AppUi.button("Back to groups", MaterialDesignC.CHEVRON_LEFT, false);
     private final Button nextBtn = AppUi.button("Next: check every clip", null, true);
     private final Button exportBtn = AppUi.button("Export", null, true);
+    /** Opens the filled template in the editor as a project (only when the author lets viewers edit it). */
+    private final Button editBtn = AppUi.button("Edit", null, false);
 
     private TemplateUseWindow(TemplateData data) {
         this.data = data;
@@ -112,7 +114,7 @@ public final class TemplateUseWindow extends Stage {
         subtitle.getStyleClass().add("storage-subtitle");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(12, backBtn, new VBox(3, title, subtitle), spacer, exportBtn);
+        HBox header = new HBox(12, backBtn, new VBox(3, title, subtitle), spacer, editBtn, exportBtn);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(18, 24, 14, 24));
 
@@ -174,7 +176,8 @@ public final class TemplateUseWindow extends Stage {
 
         backBtn.setOnAction(e -> { model.stage = TemplateUseModel.Stage.GROUPS; render(); });
         nextBtn.setOnAction(e -> { model.stage = TemplateUseModel.Stage.CLIPS; render(); });
-        exportBtn.setOnAction(e -> startExport());
+        exportBtn.setOnAction(e -> startExport(false));
+        editBtn.setOnAction(e -> startExport(true));
         setOnHidden(e -> {
             thumbs.shutdown();
             if (current == this) current = null;
@@ -259,6 +262,9 @@ public final class TemplateUseWindow extends Stage {
         exportBtn.setManaged(!groupsStage);
         exportBtn.setDisable(busy || info == null || timelineProblem != null);
         exportBtn.setText(preparing ? "Preparing\u2026" : "Export");
+        editBtn.setVisible(!groupsStage && data.isEditable());
+        editBtn.setManaged(editBtn.isVisible());
+        editBtn.setDisable(busy || info == null || timelineProblem != null);
         nextBtn.setVisible(groupsStage);
         nextBtn.setDisable(!model.groupsFilled() || importing);
         importingRow.setVisible(importing);
@@ -395,9 +401,13 @@ public final class TemplateUseWindow extends Stage {
             StackPane.setMargin(length, new Insets(0, 0, 8, 8));
             face.getChildren().add(length);
             if (slot.endsEarly()) {
-                Label warn = new Label("!");
+                Label warn = new Label(slot.shortFix == null ? "!" : "\u2713");
                 warn.getStyleClass().add("tpl-warn");
-                javafx.scene.control.Tooltip.install(warn, new javafx.scene.control.Tooltip(I18n.t("Shorter than the template's clip: it will end early.")));
+                String tip = slot.shortFix == null ? I18n.t("Shorter than the template's clip: it will end early.")
+                        : slot.shortFix == TemplateUseModel.ShortFix.LOOP ? I18n.t("Shorter than the template's clip: it will repeat.")
+                        : slot.shortFix == TemplateUseModel.ShortFix.FREEZE ? I18n.t("Shorter than the template's clip: it will hold its last picture.")
+                        : I18n.t("Shorter than the template's clip: it will be slowed down to fit.");
+                javafx.scene.control.Tooltip.install(warn, new javafx.scene.control.Tooltip(tip));
                 StackPane.setAlignment(warn, Pos.TOP_RIGHT);
                 StackPane.setMargin(warn, new Insets(8, 8, 0, 0));
                 face.getChildren().add(warn);
@@ -437,7 +447,41 @@ public final class TemplateUseWindow extends Stage {
     // ================================================================================== choosing
 
     private void openProperties(int index) {
-        TemplateClipDialog.show(this, model, index, thumbs, this::render);
+        TemplateClipDialog.show(this, model, index, thumbs, () -> { askShortChoices(); render(); });
+    }
+
+    /**
+     * A video shorter than the template's clip: ask once what to do (repeat it / hold its last picture / slow it down / don't use it).
+     * "Do the same for the other short clips" answers the rest without asking again.
+     */
+    private void askShortChoices() {
+        boolean applyToRest = false;
+        TemplateUseModel.ShortFix rest = null;
+        for (int index : model.shortWithoutChoice()) {
+            if (!model.slots.get(index).needsShortChoice()) continue;   // an earlier answer already covered it
+            if (applyToRest && rest != null) { model.setShortFix(index, rest); continue; }
+
+            TemplateUseModel.Slot slot = model.slots.get(index);
+            ButtonType loop = new ButtonType(I18n.t("Repeat it"));
+            ButtonType freeze = new ButtonType(I18n.t("Hold the last picture"));
+            ButtonType stretch = new ButtonType(I18n.t("Slow it down"));
+            ButtonType cancel = new ButtonType(I18n.t("Don't use it"), javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+            Alert a = new Alert(Alert.AlertType.NONE, "", loop, freeze, stretch, cancel);
+            a.setTitle(I18n.t("Use template"));
+            a.setHeaderText(String.format(Locale.ROOT, I18n.t("Clip %d is shorter than the template's clip"), index + 1));
+            a.setContentText(String.format(Locale.ROOT, I18n.t("Your video is %.1fs and the template keeps this clip for %.1fs. What should happen for the rest?"),
+                    slot.trimmedLength(), slot.targetDuration));
+            javafx.scene.control.CheckBox same = new javafx.scene.control.CheckBox(I18n.t("Do the same for the other short clips"));
+            a.getDialogPane().setExpandableContent(null);
+            a.getDialogPane().setContent(new VBox(10, new Label(a.getContentText()), same));
+            a.initOwner(this);
+            ButtonType answer = a.showAndWait().orElse(cancel);
+            if (answer == cancel) { model.clear(index); continue; }
+            TemplateUseModel.ShortFix fix = answer == loop ? TemplateUseModel.ShortFix.LOOP
+                    : answer == freeze ? TemplateUseModel.ShortFix.FREEZE : TemplateUseModel.ShortFix.STRETCH;
+            model.setShortFix(index, fix);
+            if (same.isSelected()) { applyToRest = true; rest = fix; }
+        }
     }
 
     private static List<String> patterns(Set<String> extensions) {
@@ -485,6 +529,7 @@ public final class TemplateUseWindow extends Stage {
                 if (tileMode) model.fillEntries(index, files, reader);
                 else model.fill(index, files, reader);
                 importing = false;
+                askShortChoices();
                 render();
             });
         }, "TemplateUseRead");
@@ -521,7 +566,7 @@ public final class TemplateUseWindow extends Stage {
         a.show();
     }
 
-    private void startExport() {
+    private void startExport(boolean asProject) {
         if (preparing || activeExport != null) return;
         if (timelineProblem != null || info == null) {
             alert(Alert.AlertType.INFORMATION, I18n.t("The template isn't ready"), timelineProblem != null ? timelineProblem : "Its timeline is still loading.");
@@ -539,8 +584,14 @@ public final class TemplateUseWindow extends Stage {
         final VideoSettings settings = buildSettings();
         Thread t = new Thread(() -> {
             try {
-                TemplateRenderer.Prepared prepared = TemplateRenderer.prepare(data, picks, settings, line -> Platform.runLater(() -> appendLog(line)));
-                Platform.runLater(() -> openExport(prepared, settings));
+                java.util.function.Consumer<String> log = line -> Platform.runLater(() -> appendLog(line));
+                if (asProject) {
+                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepareAsProject(data, picks, settings, log);
+                    Platform.runLater(() -> openInEditor(prepared));
+                } else {
+                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepare(data, picks, settings, log);
+                    Platform.runLater(() -> openExport(prepared, settings));
+                }
             } catch (TemplateRenderer.RenderError e) {
                 Platform.runLater(() -> prepareFailed(e.getMessage()));
             } catch (RuntimeException e) {
@@ -557,6 +608,15 @@ public final class TemplateUseWindow extends Stage {
         appendLog(message);
         render();
         alert(Alert.AlertType.ERROR, I18n.t("Couldn't prepare the template"), message);
+    }
+
+    /** "Edit": the template is now a project of the person's own; the editor opens on it. */
+    private void openInEditor(TemplateRenderer.Prepared prepared) {
+        preparing = false;
+        // Using the template to edit it counts as using it.
+        com.vanvatcorporation.doubleclips.auth.TemplateRepository.getInstance().postUse(data);
+        close();
+        DoubleClipsDesktop.getInstance().openEditor(prepared.project);
     }
 
     /** The export window is the normal one; the working folder goes when it closes. */

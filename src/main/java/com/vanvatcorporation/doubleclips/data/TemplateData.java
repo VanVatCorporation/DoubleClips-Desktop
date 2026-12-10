@@ -33,6 +33,8 @@ public class TemplateData implements Serializable {
     private int commentCount;
     /** false = the author turned comments off: the list is still readable, nobody can add to it. Older servers send nothing = on. */
     private boolean commentsEnabled = true;
+    /** The author lets viewers open the filled template in the editor. Older servers send nothing = yes. */
+    private boolean editable = true;
     public boolean isLiked;
     public boolean isBookmarked;
     private ArrayList<TemplateComment> comments = new ArrayList<>();
@@ -57,6 +59,8 @@ public class TemplateData implements Serializable {
     public int getBookmarkCount() { return bookmarkCount; }
     public int getCommentCount() { return commentCount; }
     public boolean isCommentsEnabled() { return commentsEnabled; }
+    public boolean isEditable() { return editable; }
+    public void setEditable(boolean on) { this.editable = on; }
     public void setCommentsEnabled(boolean on) { this.commentsEnabled = on; }
     /** The timeline's address, or "" when the server has none: a null, "null", or anything that is not an http(s) address counts as none. */
     public String getTemplateTimelineLink() { return cleanLink(templateTimelineLink); }

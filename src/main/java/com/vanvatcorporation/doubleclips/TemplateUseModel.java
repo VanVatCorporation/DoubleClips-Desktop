@@ -26,6 +26,9 @@ public final class TemplateUseModel {
 
     public enum Kind { EMPTY, VIDEO, IMAGE }
 
+    /** What a video that is shorter than the template's clip does for the rest of the clip's time. */
+    public enum ShortFix { LOOP, FREEZE, STRETCH }
+
     /** First stage = one tile per group, second = every clip. */
     public enum Stage { GROUPS, CLIPS }
 
@@ -46,6 +49,11 @@ public final class TemplateUseModel {
         public boolean detached;
         /** Where the template's own clip starts inside its source (seconds): where a grouped clip starts by default. */
         public double sourceTrim;
+        /** The person's answer to "this video is shorter than the clip"; null = not asked yet (the clip just ends early). */
+        public ShortFix shortFix;
+
+        /** A video that is too short and has not been given an answer yet. */
+        public boolean needsShortChoice() { return endsEarly() && shortFix == null; }
 
         public boolean isFilled() { return kind != Kind.EMPTY; }
         public double trimmedLength() { return Math.max(0, endTrim - startTrim); }
@@ -246,6 +254,7 @@ public final class TemplateUseModel {
             slot.typeDescription = origin.typeDescription;
             slot.mediaDuration = origin.mediaDuration;
             slot.targetDuration = slots.get(m).targetDuration;
+            slot.shortFix = origin.shortFix;
             slot.group = slots.get(m).group;
             slot.sourceTrim = slots.get(m).sourceTrim;
             applyDefaultTrim(slot);
@@ -305,6 +314,19 @@ public final class TemplateUseModel {
         log.accept("Tile cleared.");
     }
 
+    /** Slot numbers (0-based) of the filled videos that are shorter than their clip and have no answer yet. */
+    public List<Integer> shortWithoutChoice() {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < slots.size(); i++) if (slots.get(i).needsShortChoice()) out.add(i);
+        return out;
+    }
+
+    public void setShortFix(int index, ShortFix fix) {
+        if (index < 0 || index >= slots.size()) return;
+        slots.get(index).shortFix = fix;
+        log.accept("Clip " + (index + 1) + ": a short video will " + (fix == null ? "end early" : fix.name().toLowerCase(Locale.ROOT)) + ".");
+    }
+
     public void setTrim(int index, double start, double end) {
         if (index < 0 || index >= slots.size() || slots.get(index).kind != Kind.VIDEO) return;
         slots.get(index).startTrim = start;
@@ -317,7 +339,7 @@ public final class TemplateUseModel {
     /** One pick per slot, in slot order (call when {@link #missing()} is empty). */
     public List<TemplateRenderer.SlotPick> picks() {
         List<TemplateRenderer.SlotPick> out = new ArrayList<>();
-        for (Slot s : slots) out.add(new TemplateRenderer.SlotPick(s.path, s.kind == Kind.VIDEO, s.startTrim, s.endTrim));
+        for (Slot s : slots) out.add(new TemplateRenderer.SlotPick(s.path, s.kind == Kind.VIDEO, s.startTrim, s.endTrim, s.shortFix));
         return out;
     }
 }
