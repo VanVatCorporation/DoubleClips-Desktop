@@ -303,6 +303,36 @@ public class TemplateRepository {
     // ---- comments ------------------------------------------------------------------------------------------------
 
     public static final int COMMENT_MAX_CHARS = 5000;
+    public static final int COMMENT_MAX_FILES = 5;
+
+    /** The server's MIME type for a file it takes as a comment attachment (by extension), else null. Same list as the web and the phones. */
+    public static String commentMime(java.io.File f) {
+        String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+        int dot = n.lastIndexOf('.');
+        String ext = dot < 0 ? "" : n.substring(dot + 1);
+        switch (ext) {
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "png": return "image/png";
+            case "gif": return "image/gif";
+            case "webp": return "image/webp";
+            case "mp4": return "video/mp4";
+            case "webm": return "video/webm";
+            case "mov": return "video/quicktime";
+            case "mp3": return "audio/mpeg";
+            case "wav": return "audio/wav";
+            case "ogg": return "audio/ogg";
+            default: return null;
+        }
+    }
+
+    /** null = the file can be attached, else the reason (images 5 MB, video 50 MB, audio 10 MB). */
+    public static String checkCommentFile(java.io.File f) {
+        String mime = commentMime(f);
+        if (mime == null) return "Only images, videos and audio can be attached";
+        long max = mime.startsWith("video/") ? 50L << 20 : mime.startsWith("audio/") ? 10L << 20 : 5L << 20;
+        if (f.length() > max) return "That file is too large (images 5 MB, video 50 MB, audio 10 MB)";
+        return null;
+    }
 
     public static final class Comment {
         public String id, username, text, replyTo;
@@ -394,12 +424,21 @@ public class TemplateRepository {
         return okhttp3.RequestBody.create(value, okhttp3.MediaType.parse("text/plain; charset=utf-8"));
     }
 
-    /** Posts a text comment (or a reply); the template's comment count is updated everywhere. */
-    public void postComment(TemplateData d, String text, String replyTo, Runnable onDone, Consumer<String> onError) {
+    /** Posts a comment (or a reply) with up to 5 attachments; the template's comment count is updated everywhere. */
+    public void postComment(TemplateData d, String text, String replyTo, List<java.io.File> files, Runnable onDone, Consumer<String> onError) {
         final String user = viewer();
         if (user == null) { onError.accept("Please log in first"); return; }
         ensureOwner();
-        api.postComment(part(d.getTemplateId()), part(user), part(text), replyTo == null ? null : part(replyTo)).enqueue(new Callback<JsonObject>() {
+        List<okhttp3.MultipartBody.Part> media = new java.util.ArrayList<>();
+        if (files != null) {
+            for (java.io.File f : files) {
+                String mime = commentMime(f);
+                if (mime == null) { onError.accept("Only images, videos and audio can be attached"); return; }
+                media.add(okhttp3.MultipartBody.Part.createFormData("mediaFiles", f.getName(),
+                        okhttp3.RequestBody.create(okhttp3.MediaType.parse(mime), f)));
+            }
+        }
+        api.postComment(part(d.getTemplateId()), part(user), part(text), replyTo == null ? null : part(replyTo), media).enqueue(new Callback<JsonObject>() {
             @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
                 final JsonObject o = response.isSuccessful() ? response.body() : null;
                 final String msg = o == null ? errorOf(response) : null;

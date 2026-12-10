@@ -961,6 +961,12 @@
 "Log in to comment" = "Đăng nhập để bình luận";
 "Couldn't load the comments" = "Không tải được bình luận";
 "Load more" = "Tải thêm";
-"Loading..." = "Đang tải..."
-"Please log in first" = "Vui lòng đăng nhập trước"
-"Reply" = "Trả lời"
+"Loading..." = "Đang tải...";
+"Please log in first" = "Vui lòng đăng nhập trước";
+"Reply" = "Trả lời";
+"Attach files" = "Đính kèm tệp";
+"Images, videos and audio" = "Ảnh, video và âm thanh";
+"%d file(s) attached - click to remove" = "Đã đính kèm %d tệp - bấm để xóa";
+"You can attach up to %d files" = "Bạn chỉ có thể đính kèm tối đa %d tệp";
+"Only images, videos and audio can be attached" = "Chỉ có thể đính kèm ảnh, video và âm thanh";
+"That file is too large (images 5 MB, video 50 MB, audio 10 MB)" = "Tệp quá lớn (ảnh 5 MB, video 50 MB, âm thanh 10 MB)";
