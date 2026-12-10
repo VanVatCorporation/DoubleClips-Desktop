@@ -970,3 +970,15 @@
 "You can attach up to %d files" = "Bạn chỉ có thể đính kèm tối đa %d tệp";
 "Only images, videos and audio can be attached" = "Chỉ có thể đính kèm ảnh, video và âm thanh";
 "That file is too large (images 5 MB, video 50 MB, audio 10 MB)" = "Tệp quá lớn (ảnh 5 MB, video 50 MB, âm thanh 10 MB)";
+"Edit" = "Chỉnh sửa";
+"Let viewers edit this template" = "Cho phép mọi người chỉnh sửa mẫu này";
+"Repeat it" = "Lặp lại";
+"Hold the last picture" = "Giữ khung hình cuối";
+"Slow it down" = "Làm chậm lại";
+"Don't use it" = "Không dùng";
+"Clip %d is shorter than the template's clip" = "Clip %d ngắn hơn clip của mẫu";
+"Your video is %.1fs and the template keeps this clip for %.1fs. What should happen for the rest?" = "Video của bạn dài %.1fs còn mẫu giữ clip này %.1fs. Phần còn lại nên thế nào?";
+"Do the same for the other short clips" = "Làm tương tự cho các clip ngắn khác";
+"Shorter than the template's clip: it will repeat." = "Ngắn hơn clip của mẫu: sẽ được lặp lại.";
+"Shorter than the template's clip: it will hold its last picture." = "Ngắn hơn clip của mẫu: sẽ giữ khung hình cuối.";
+"Shorter than the template's clip: it will be slowed down to fit." = "Ngắn hơn clip của mẫu: sẽ được làm chậm để vừa khít.";

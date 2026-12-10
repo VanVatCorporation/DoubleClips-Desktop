@@ -83,6 +83,7 @@ public class TemplateRenderSelfTest {
         trimChecks();
         resourceChecks();
         prepareChecks();
+        shortFixChecks();
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -322,6 +323,56 @@ public class TemplateRenderSelfTest {
 
     private static TemplateRenderer.Probe fakeProbe() {
         return f -> f.getName().endsWith(".mp4") ? new TemplateRenderer.MediaFacts(1920, 1080, 10, true) : new TemplateRenderer.MediaFacts(800, 800, 0, false);
+    }
+
+    /** A video of 1.5 s in a 4 s slot, once per way of filling the rest. */
+    private static void shortFixChecks() throws Exception {
+        File root = Files.createTempDirectory("work").toFile();
+        File in = Files.createTempDirectory("in").toFile();
+        File userVideo = new File(in, "short.mp4"); Files.write(userVideo.toPath(), new byte[]{1, 2, 3});
+        File userPhoto = new File(in, "me.png"); Files.write(userPhoto.toPath(), new byte[]{4, 5});
+        VideoSettings settings = new VideoSettings(1080, 1920, 30, 18, Integer.MAX_VALUE, "medium", "zerolatency");
+        TemplateRenderer.ResourceFetcher fetcher = (names, clips, fonts, l) -> { };
+        TemplateRenderer.FrameGrabber saved = TemplateRenderer.frameGrabber;
+        TemplateRenderer.frameGrabber = (video, seconds, out) -> {
+            try { Files.write(out.toPath(), new byte[]{9}); return true; } catch (IOException e) { return false; }
+        };
+        try {
+            for (TemplateUseModel.ShortFix fix : TemplateUseModel.ShortFix.values()) {
+                TemplateTimelineInfo info = sampleInfo();
+                List<TemplateRenderer.SlotPick> picks = Arrays.asList(
+                        new TemplateRenderer.SlotPick(userVideo.getPath(), true, 0, 1.5, fix),
+                        new TemplateRenderer.SlotPick(userPhoto.getPath(), false, 0, 0));
+                TemplateRenderer.Prepared p = TemplateRenderer.prepare(info, template("t1", 1L, ""), picks, settings, fetcher, fakeProbe(), root, s -> { });
+                Track track = p.timeline.tracks.get(0);
+                if (fix == TemplateUseModel.ShortFix.STRETCH) {
+                    Clip c = info.slots.get(0).clip;
+                    check("short/stretch: the clip lasts the whole slot, slowed down", near(c.duration, 4, 1e-3) && near(c.videoProperties.valueSpeed, 0.375, 1e-3), c.duration + " @" + c.videoProperties.valueSpeed);
+                } else if (fix == TemplateUseModel.ShortFix.LOOP) {
+                    List<Clip> videos = new ArrayList<>();
+                    for (Clip c : track.clips) if (c.type == ClipType.VIDEO) videos.add(c);
+                    check("short/loop: three pieces 1.5 + 1.5 + 1.0 s one after the other",
+                            videos.size() == 3 && near(videos.get(1).startTime, 1.5, 1e-3) && near(videos.get(2).startTime, 3.0, 1e-3)
+                                    && near(videos.get(2).duration, 1.0, 1e-3), videos.size() + " pieces");
+                } else {
+                    Clip hold = null;
+                    for (Clip c : track.clips) if (c.getClipName().startsWith("template-freeze-")) hold = c;
+                    check("short/freeze: a still of the last picture follows for the missing 2.5 s",
+                            hold != null && hold.type == ClipType.IMAGE && near(hold.startTime, 1.5, 1e-3) && near(hold.duration, 2.5, 1e-3)
+                                    && new File(p.directory, "Clips/" + hold.getClipName()).isFile(), hold == null ? "none" : hold.getClipName());
+                }
+                TemplateRenderer.cleanup(p.directory);
+            }
+            // a video that is long enough is left alone whatever the answer
+            TemplateTimelineInfo info = sampleInfo();
+            TemplateRenderer.Prepared p = TemplateRenderer.prepare(info, template("t1", 1L, ""), Arrays.asList(
+                    new TemplateRenderer.SlotPick(userVideo.getPath(), true, 0, 0, TemplateUseModel.ShortFix.LOOP),
+                    new TemplateRenderer.SlotPick(userPhoto.getPath(), false, 0, 0)), settings, fetcher, fakeProbe(), root, s -> { });
+            check("short: a long enough video gets no extra pieces", p.timeline.tracks.get(0).clips.size() == 2, String.valueOf(p.timeline.tracks.get(0).clips.size()));
+            TemplateRenderer.cleanup(p.directory);
+        } finally {
+            TemplateRenderer.frameGrabber = saved;
+        }
     }
 
     private static void prepareChecks() throws Exception {

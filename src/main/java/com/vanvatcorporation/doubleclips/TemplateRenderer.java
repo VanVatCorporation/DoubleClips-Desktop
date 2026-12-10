@@ -51,8 +51,13 @@ public final class TemplateRenderer {
         public final String path;
         public final boolean isVideo;
         public final double startTrim, endTrim;
+        /** What to do when the video is shorter than the template's clip (null = the clip just ends early). */
+        public final TemplateUseModel.ShortFix shortFix;
         public SlotPick(String path, boolean isVideo, double startTrim, double endTrim) {
-            this.path = path; this.isVideo = isVideo; this.startTrim = startTrim; this.endTrim = endTrim;
+            this(path, isVideo, startTrim, endTrim, null);
+        }
+        public SlotPick(String path, boolean isVideo, double startTrim, double endTrim, TemplateUseModel.ShortFix shortFix) {
+            this.path = path; this.isVideo = isVideo; this.startTrim = startTrim; this.endTrim = endTrim; this.shortFix = shortFix;
         }
     }
 
@@ -92,6 +97,47 @@ public final class TemplateRenderer {
      */
     public static Prepared prepare(TemplateData template, List<SlotPick> picks, VideoSettings settings,
                                    Consumer<String> log) throws RenderError {
+        return prepareIn(new File(System.getProperty("java.io.tmpdir")), template, picks, settings, log);
+    }
+
+    /**
+     * "Edit": the same preparation, but the result is a real project in the projects folder (named after the template), saved
+     * with its timeline and settings, ready to open in the editor. The caller must NOT {@link #cleanup} it.
+     */
+    public static Prepared prepareAsProject(TemplateData template, List<SlotPick> picks, VideoSettings settings,
+                                            Consumer<String> log) throws RenderError {
+        File projects = com.vanvatcorporation.doubleclips.constants.Constants.getProjectsDirectory();
+        Prepared prepared = prepareIn(projects, template, picks, settings, log);
+        try {
+            String title = prepared.project.getProjectTitle();
+            String safe = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+            if (safe.isEmpty()) safe = "Template";
+            File target = new File(projects, safe);
+            for (int n = 1; target.exists(); n++) target = new File(projects, safe + " (" + n + ")");
+            if (!prepared.directory.renameTo(target)) throw new RenderError("The project folder couldn't be created.");
+            prepared.project.setProjectPath(target.getAbsolutePath());
+            prepared.project.setProjectTitle(target.getName());
+            new File(target, com.vanvatcorporation.doubleclips.constants.Constants.DEFAULT_CLIP_TEMP_DIRECTORY).mkdirs();
+            new File(target, "Clips/Temp/frames").mkdirs();
+            new File(target, com.vanvatcorporation.doubleclips.constants.Constants.DEFAULT_PREVIEW_CLIP_DIRECTORY).mkdirs();
+            MediaLinks.initNewProject(target.getAbsolutePath(),
+                    com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().isImportCopiesMedia());   // later imports follow the app setting
+            ProjectRepository.getInstance().saveVideoSettings(prepared.project, settings);
+            ProjectRepository.getInstance().saveTimeline(prepared.project, prepared.timeline, settings);
+            ProjectRepository.getInstance().refreshProjects();
+            log.accept("Project \"" + target.getName() + "\" created.");
+            return new Prepared(prepared.project, prepared.timeline, target);
+        } catch (RenderError e) {
+            cleanup(prepared.directory);
+            throw e;
+        } catch (RuntimeException e) {
+            cleanup(prepared.directory);
+            throw new RenderError("The project couldn't be created: " + e.getMessage());
+        }
+    }
+
+    private static Prepared prepareIn(File workRoot, TemplateData template, List<SlotPick> picks, VideoSettings settings,
+                                      Consumer<String> log) throws RenderError {
         log.accept("Loading the template's timeline\u2026");
         TemplateTimelineInfo info;
         try {
@@ -107,7 +153,7 @@ public final class TemplateRenderer {
                     MediaHelper.MediaInfo m = MediaHelper.probeMediaInfo(file.getPath());
                     return new MediaFacts(m.width, m.height, m.duration, m.hasAudio);
                 },
-                new File(System.getProperty("java.io.tmpdir")), log);
+                workRoot, log);
 
         try {
             ProjectRepository.getInstance().saveVideoSettings(prepared.project, settings);
@@ -180,6 +226,9 @@ public final class TemplateRenderer {
 
                 if (pick.isVideo) {
                     TemplateRetarget.fitVideo(clip, media.duration, media.hasAudio, slot.duration, pick.startTrim, pick.endTrim);
+                    if (pick.shortFix != null && clip.duration < slot.duration - 0.05) {
+                        applyShortFix(timeline, clip, pick.shortFix, slot.duration, destination, clipsDir, i + 1, log);
+                    }
                 } else {
                     TemplateRetarget.fitImage(clip, slot.duration);
                 }
@@ -195,6 +244,83 @@ public final class TemplateRenderer {
         } catch (RenderError | RuntimeException e) {
             deleteTree(directory);
             throw e;
+        }
+    }
+
+    // ---- a video shorter than the template's clip ---------------------------------------------------------
+
+    /** Writes the frame of {@code video} at {@code seconds} to {@code out}; true when the picture exists afterwards. */
+    public interface FrameGrabber { boolean grab(File video, double seconds, File out); }
+
+    /** Replaceable by a test: the real one asks FFmpeg. */
+    static volatile FrameGrabber frameGrabber = (video, seconds, out) -> {
+        com.vanvatcorporation.doubleclips.FFmpegEdit.generateThumbnail(video.getPath(), out.getPath(), (float) seconds, -1, -1);
+        return out.isFile() && out.length() > 0;
+    };
+
+    /**
+     * The clip is shorter than the slot: fill the rest of the slot's time the way the person chose.
+     * STRETCH slows the clip down so it lasts the whole slot (not below the slowest speed the editor allows), LOOP puts copies of it
+     * one after the other, FREEZE holds the last picture as a still. Whatever cannot be done leaves the clip ending early.
+     */
+    static void applyShortFix(Timeline timeline, Clip clip, TemplateUseModel.ShortFix fix, double slotDuration,
+                              File videoFile, File clipsDir, int number, Consumer<String> log) {
+        final float slot = (float) slotDuration;
+        final float source = Math.max(0.05f, clip.originalDuration - clip.startClipTrim - clip.endClipTrim);   // source seconds the clip plays
+        final float length = clip.duration;
+        com.vanvatcorporation.doubleclips.data.editing.Track track = null;
+        for (com.vanvatcorporation.doubleclips.data.editing.Track t : timeline.tracks) if (t.clips.contains(clip)) { track = t; break; }
+
+        switch (fix) {
+            case STRETCH: {
+                float speed = Math.max((float) com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap.MIN_SPEED, source / slot);
+                clip.videoProperties.valueSpeed = speed;
+                clip.setDuration(Math.min(slot, Math.max(TemplateRetarget.MIN_LENGTH, clip.fittedDuration())));
+                log.accept(String.format(Locale.ROOT, "Clip %d stretched to %.1fs (speed %.2fx).", number, clip.duration, speed));
+                break;
+            }
+            case LOOP: {
+                if (track == null || length <= 0.05f) return;
+                int at = track.clips.indexOf(clip);
+                float filled = length;
+                int copies = 0;
+                while (filled < slot - 0.02f && copies < 200) {
+                    Clip copy = new Clip(clip);
+                    copy.startTime = clip.startTime + filled;
+                    float remaining = slot - filled;
+                    if (remaining < length) {
+                        // the last copy plays only the first part of the source
+                        double playSource = clip.timeMap().sourceOffset(remaining);
+                        float span = (float) Math.max(TemplateRetarget.MIN_LENGTH, Math.min(source, playSource));
+                        copy.endClipTrim = Math.max(0f, copy.originalDuration - copy.startClipTrim - span);
+                        copy.setDuration(Math.max(TemplateRetarget.MIN_LENGTH, Math.min(remaining, copy.fittedDuration())));
+                    }
+                    track.clips.add(at + 1 + copies, copy);
+                    filled += copy.duration;
+                    copies++;
+                }
+                log.accept("Clip " + number + " repeated " + copies + " more time(s) to fill " + String.format(Locale.ROOT, "%.1fs.", slot));
+                break;
+            }
+            case FREEZE: {
+                if (track == null) return;
+                // The last picture the clip shows: a frame before the end of what it plays.
+                double lastSecond = Math.max(0, clip.originalDuration - clip.endClipTrim - 0.05);
+                File still = new File(clipsDir, "template-freeze-" + number + ".png");
+                boolean ok;
+                try { ok = frameGrabber.grab(videoFile, lastSecond, still); } catch (RuntimeException e) { ok = false; }
+                if (!ok) { log.accept("Clip " + number + ": the last picture couldn't be read, the clip ends early."); return; }
+                Clip hold = new Clip(clip);
+                hold.setType(ClipType.IMAGE);
+                hold.setClipName(still.getName());
+                hold.startTime = clip.startTime + length;
+                hold.videoProperties.valueSpeed = 1f;
+                TemplateRetarget.fitImage(hold, slot - length);
+                int at = track.clips.indexOf(clip);
+                track.clips.add(at + 1, hold);
+                log.accept(String.format(Locale.ROOT, "Clip %d holds its last picture for %.1fs.", number, slot - length));
+                break;
+            }
         }
     }
 
