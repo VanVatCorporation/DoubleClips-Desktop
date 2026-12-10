@@ -3,6 +3,7 @@ package com.vanvatcorporation.doubleclips.auth;
 import com.google.gson.JsonObject;
 import retrofit2.Call;
 import retrofit2.http.Body;
+import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
 import retrofit2.http.GET;
 import retrofit2.http.Multipart;
@@ -75,11 +76,12 @@ public interface TemplateApiService {
     @GET("/doubleclips/api/fetch-comments/{templateId}")
     Call<JsonObject> fetchComments(@Path("templateId") String templateId, @Query("page") int page, @Query("limit") int limit, @Query("viewer") String viewer);
 
-    // Fields: templateId, username, commentText, replyToCommentId (optional). Attachments are not sent from the desktop app yet.
+    // Fields: templateId, username, commentText, replyToCommentId (optional), mediaFiles (up to 5 images / videos / audio files).
     @Multipart
     @POST("/doubleclips/api/post-comment")
     Call<JsonObject> postComment(@Part("templateId") RequestBody templateId, @Part("username") RequestBody username,
-                                 @Part("commentText") RequestBody commentText, @Part("replyToCommentId") RequestBody replyTo);
+                                 @Part("commentText") RequestBody commentText, @Part("replyToCommentId") RequestBody replyTo,
+                                 @Part java.util.List<MultipartBody.Part> mediaFiles);
 
     // Body: { username, commentId, liked: true|false }
     @POST("/doubleclips/api/toggle-comment-like")

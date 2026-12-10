@@ -47,6 +47,9 @@ final class TemplateCommentsPane extends VBox {
     private final Button cancelReply = new Button("✕");
     private final TextArea input = new TextArea();
     private final Button sendBtn = new Button(I18n.t("Post"));
+    private final Button attachBtn = new Button("\uD83D\uDCCE");
+    private final Label attachedLabel = new Label();
+    private final List<java.io.File> attachments = new ArrayList<>();
     private TemplateRepository.Comment replyTarget;
     private boolean commentsEnabled;
     private boolean loading, hasMore = true, posting, firstDone;
@@ -72,10 +75,15 @@ final class TemplateCommentsPane extends VBox {
         input.setPrefRowCount(2);
         input.textProperty().addListener((o, was, now) -> {
             if (now != null && now.length() > TemplateRepository.COMMENT_MAX_CHARS) input.setText(now.substring(0, TemplateRepository.COMMENT_MAX_CHARS));
-            sendBtn.setDisable(posting || input.getText() == null || input.getText().trim().isEmpty());
+            updateSend();
         });
         sendBtn.getStyleClass().add("button-primary");
         sendBtn.setDisable(true);
+        attachBtn.getStyleClass().add("button-transparent");
+        attachBtn.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Attach files")));
+        attachBtn.setOnAction(e -> pickFiles());
+        attachedLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px; -fx-cursor: hand;");
+        attachedLabel.setOnMouseClicked(e -> { attachments.clear(); refreshAttachments(); });
         sendBtn.setOnAction(e -> post());
 
         getChildren().addAll(inputBox, status, listBox, moreBtn);
@@ -113,10 +121,44 @@ final class TemplateCommentsPane extends VBox {
             bar.setAlignment(Pos.CENTER_LEFT);
             inputBox.getChildren().add(bar);
         }
-        HBox row = new HBox(8, input, sendBtn);
+        inputBox.getChildren().add(attachedLabel);
+        refreshAttachments();
+        HBox row = new HBox(8, input, attachBtn, sendBtn);
         row.setAlignment(Pos.BOTTOM_LEFT);
         HBox.setHgrow(input, Priority.ALWAYS);
         inputBox.getChildren().add(row);
+    }
+
+    private void updateSend() {
+        boolean empty = (input.getText() == null || input.getText().trim().isEmpty()) && attachments.isEmpty();
+        sendBtn.setDisable(posting || empty);
+    }
+
+    private void refreshAttachments() {
+        attachedLabel.setText(attachments.isEmpty() ? "" : String.format(I18n.t("%d file(s) attached - click to remove"), attachments.size()));
+        attachedLabel.setVisible(!attachments.isEmpty());
+        attachedLabel.setManaged(!attachments.isEmpty());
+        updateSend();
+    }
+
+    private void pickFiles() {
+        if (attachments.size() >= TemplateRepository.COMMENT_MAX_FILES) {
+            toast(String.format(I18n.t("You can attach up to %d files"), TemplateRepository.COMMENT_MAX_FILES));
+            return;
+        }
+        javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+        chooser.setTitle(I18n.t("Attach files"));
+        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(I18n.t("Images, videos and audio"),
+                "*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp", "*.mp4", "*.webm", "*.mov", "*.mp3", "*.wav", "*.ogg"));
+        List<java.io.File> picked = chooser.showOpenMultipleDialog(getScene() == null ? null : getScene().getWindow());
+        if (picked == null) return;
+        for (java.io.File f : picked) {
+            if (attachments.size() >= TemplateRepository.COMMENT_MAX_FILES) { toast(String.format(I18n.t("You can attach up to %d files"), TemplateRepository.COMMENT_MAX_FILES)); break; }
+            String problem = TemplateRepository.checkCommentFile(f);
+            if (problem != null) { toast(problem); continue; }
+            if (!attachments.contains(f)) attachments.add(f);
+        }
+        refreshAttachments();
     }
 
     // ---- loading ----
@@ -249,19 +291,20 @@ final class TemplateCommentsPane extends VBox {
 
     private void post() {
         String text = input.getText() == null ? "" : input.getText().trim();
-        if (text.isEmpty() || posting || !commentsEnabled) return;
+        if ((text.isEmpty() && attachments.isEmpty()) || posting || !commentsEnabled) return;
         posting = true;
         sendBtn.setDisable(true);
         final String parent = replyTarget == null ? null : replyTarget.id;
-        repo.postComment(data, text, parent, () -> {
+        repo.postComment(data, text, parent, new ArrayList<>(attachments), () -> {
             posting = false;
             input.clear();
+            attachments.clear();
             replyTarget = null;
             rebuildInput();
             reload();   // from the newest again: the new comment is on top (or under its parent)
         }, error -> {
             posting = false;
-            sendBtn.setDisable(input.getText().trim().isEmpty());
+            updateSend();
             toast(error);
         });
     }
