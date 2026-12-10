@@ -300,6 +300,176 @@ public class TemplateRepository {
         });
     }
 
+    // ---- comments ------------------------------------------------------------------------------------------------
+
+    public static final int COMMENT_MAX_CHARS = 5000;
+
+    public static final class Comment {
+        public String id, username, text, replyTo;
+        public long createdAt;
+        public int likeCount;
+        public boolean isLiked;
+        /** "type|url" per attachment (shown, not posted, from the desktop app). */
+        public final List<String> media = new java.util.ArrayList<>();
+    }
+
+    public static final class CommentPage {
+        public final List<Comment> comments = new java.util.ArrayList<>();
+        public boolean hasMore, commentsEnabled = true;
+    }
+
+    private static String str(JsonObject o, String name) {
+        return o.has(name) && !o.get(name).isJsonNull() ? o.get(name).getAsString() : null;
+    }
+
+    private static String errorOf(Response<?> response) {
+        try {
+            if (response.errorBody() != null) {
+                String raw = response.errorBody().string();
+                JsonObject o = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
+                String m = str(o, "error");
+                if (m == null) m = str(o, "message");
+                if (m != null) return m;
+            }
+        } catch (Exception ignored) { }
+        return "Request failed (" + response.code() + ")";
+    }
+
+    private void setCommentCount(TemplateData d, int n) {
+        State s = stateOf(d).copy();
+        s.commentCount = n;
+        states.put(key(d.getTemplateId()), s);
+        notifyChanged(d.getTemplateId());
+    }
+
+    /** One page (1-based) of a template's comments, newest first. */
+    public void fetchComments(TemplateData d, int page, Consumer<CommentPage> onDone, Consumer<String> onError) {
+        ensureOwner();
+        api.fetchComments(d.getTemplateId(), page, 30, viewer()).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                final JsonObject o = response.isSuccessful() ? response.body() : null;
+                if (o == null) {
+                    final String msg = errorOf(response);
+                    Platform.runLater(() -> onError.accept(msg));
+                    return;
+                }
+                final CommentPage result = new CommentPage();
+                result.hasMore = o.has("hasMore") && o.get("hasMore").getAsBoolean();
+                result.commentsEnabled = !o.has("commentsEnabled") || o.get("commentsEnabled").isJsonNull() || o.get("commentsEnabled").getAsBoolean();
+                if (o.has("comments") && o.get("comments").isJsonArray()) {
+                    for (com.google.gson.JsonElement e : o.getAsJsonArray("comments")) {
+                        if (!e.isJsonObject()) continue;
+                        JsonObject j = e.getAsJsonObject();
+                        Comment c = new Comment();
+                        c.id = str(j, "commentId");
+                        if (c.id == null) continue;
+                        c.username = str(j, "username") == null ? "" : str(j, "username");
+                        c.text = str(j, "commentText") == null ? "" : str(j, "commentText");
+                        c.replyTo = str(j, "replyToCommentId");
+                        if (j.has("created_at") && !j.get("created_at").isJsonNull()) c.createdAt = j.get("created_at").getAsLong();
+                        if (j.has("likeCount") && !j.get("likeCount").isJsonNull()) c.likeCount = j.get("likeCount").getAsInt();
+                        c.isLiked = j.has("isLiked") && !j.get("isLiked").isJsonNull() && j.get("isLiked").getAsBoolean();
+                        if (j.has("media") && j.get("media").isJsonArray()) {
+                            for (com.google.gson.JsonElement m : j.getAsJsonArray("media")) {
+                                if (!m.isJsonObject()) continue;
+                                String link = str(m.getAsJsonObject(), "mediaUrl");
+                                if (link == null) continue;
+                                String type = str(m.getAsJsonObject(), "mediaType");
+                                c.media.add((type == null ? "file" : type) + "|" + (link.startsWith("http") ? link : "https://app.vanvatcorp.com" + link));
+                            }
+                        }
+                        result.comments.add(c);
+                    }
+                }
+                Platform.runLater(() -> onDone.accept(result));
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
+                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                Platform.runLater(() -> onError.accept(msg));
+            }
+        });
+    }
+
+    private static okhttp3.RequestBody part(String value) {
+        return okhttp3.RequestBody.create(value, okhttp3.MediaType.parse("text/plain; charset=utf-8"));
+    }
+
+    /** Posts a text comment (or a reply); the template's comment count is updated everywhere. */
+    public void postComment(TemplateData d, String text, String replyTo, Runnable onDone, Consumer<String> onError) {
+        final String user = viewer();
+        if (user == null) { onError.accept("Please log in first"); return; }
+        ensureOwner();
+        api.postComment(part(d.getTemplateId()), part(user), part(text), replyTo == null ? null : part(replyTo)).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                final JsonObject o = response.isSuccessful() ? response.body() : null;
+                final String msg = o == null ? errorOf(response) : null;
+                Platform.runLater(() -> {
+                    if (o == null) { onError.accept(msg); return; }
+                    if (o.has("commentCount") && !o.get("commentCount").isJsonNull()) setCommentCount(d, o.get("commentCount").getAsInt());
+                    onDone.run();
+                });
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
+                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                Platform.runLater(() -> onError.accept(msg));
+            }
+        });
+    }
+
+    /** Sets (not flips) the viewer's like on a comment; answers the comment's new like count. */
+    public void setCommentLike(String commentId, boolean liked, Consumer<Integer> onDone, Consumer<String> onError) {
+        final String user = viewer();
+        if (user == null) { onError.accept("Please log in first"); return; }
+        Map<String, Object> body = new HashMap<>();
+        body.put("username", user);
+        body.put("commentId", commentId);
+        body.put("liked", liked);
+        api.setCommentLike(body).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                final JsonObject o = response.isSuccessful() ? response.body() : null;
+                final String msg = o == null ? errorOf(response) : null;
+                Platform.runLater(() -> {
+                    if (o == null) { onError.accept(msg); return; }
+                    onDone.accept(o.has("likeCount") && !o.get("likeCount").isJsonNull() ? o.get("likeCount").getAsInt() : -1);
+                });
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
+                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                Platform.runLater(() -> onError.accept(msg));
+            }
+        });
+    }
+
+    /** Deletes the viewer's own comment; answers every deleted id (its replies go with it). */
+    public void deleteComment(TemplateData d, String commentId, Consumer<Set<String>> onDone, Consumer<String> onError) {
+        final String user = viewer();
+        if (user == null) { onError.accept("Please log in first"); return; }
+        ensureOwner();
+        Map<String, Object> body = new HashMap<>();
+        body.put("username", user);
+        body.put("commentId", commentId);
+        api.deleteComment(body).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                final JsonObject o = response.isSuccessful() ? response.body() : null;
+                final String msg = o == null ? errorOf(response) : null;
+                Platform.runLater(() -> {
+                    if (o == null) { onError.accept(msg); return; }
+                    Set<String> gone = new HashSet<>();
+                    gone.add(commentId);
+                    if (o.has("deletedIds") && o.get("deletedIds").isJsonArray()) {
+                        for (com.google.gson.JsonElement e : o.getAsJsonArray("deletedIds")) gone.add(e.getAsString());
+                    }
+                    if (o.has("commentCount") && !o.get("commentCount").isJsonNull()) setCommentCount(d, o.get("commentCount").getAsInt());
+                    onDone.accept(gone);
+                });
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
+                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                Platform.runLater(() -> onError.accept(msg));
+            }
+        });
+    }
+
     private static void readCounts(JsonObject o, State s) {
         if (o.has("viewCount") && !o.get("viewCount").isJsonNull()) s.viewCount = o.get("viewCount").getAsInt();
         if (o.has("useCount") && !o.get("useCount").isJsonNull()) s.useCount = o.get("useCount").getAsInt();

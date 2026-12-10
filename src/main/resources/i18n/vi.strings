@@ -952,3 +952,15 @@
 "Up to %s px, smoother playback" = "Tối đa %s px, phát mượt hơn";
 "Up to %s px, smoothest playback" = "Tối đa %s px, phát mượt nhất";
 "Leave full screen (Esc)" = "Thoát toàn màn hình (Esc)";
+"Let viewers comment" = "Cho phép mọi người bình luận";
+"Comments are turned off" = "Bình luận đã bị tắt";
+"Add a comment..." = "Thêm bình luận...";
+"Replying to @%s" = "Đang trả lời @%s";
+"Delete this comment?" = "Xóa bình luận này?";
+"Its replies will be deleted too." = "Các câu trả lời của nó cũng sẽ bị xóa.";
+"Log in to comment" = "Đăng nhập để bình luận";
+"Couldn't load the comments" = "Không tải được bình luận";
+"Load more" = "Tải thêm";
+"Loading..." = "Đang tải..."
+"Please log in first" = "Vui lòng đăng nhập trước"
+"Reply" = "Trả lời"

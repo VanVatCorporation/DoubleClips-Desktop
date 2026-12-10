@@ -3,7 +3,11 @@ package com.vanvatcorporation.doubleclips.auth;
 import com.google.gson.JsonObject;
 import retrofit2.Call;
 import retrofit2.http.Body;
+import okhttp3.RequestBody;
 import retrofit2.http.GET;
+import retrofit2.http.Multipart;
+import retrofit2.http.Part;
+import retrofit2.http.Path;
 import retrofit2.http.POST;
 import retrofit2.http.Query;
 
@@ -64,4 +68,24 @@ public interface TemplateApiService {
     // Body: { templateId, username? } - the template was actually used (exported).
     @POST("/doubleclips/api/increment-use")
     Call<JsonObject> incrementUse(@Body Map<String, Object> body);
+
+    // ---- comments ----
+
+    /** One page of comments, newest first (replies are in the same list: replyToCommentId). Also says whether comments are on. */
+    @GET("/doubleclips/api/fetch-comments/{templateId}")
+    Call<JsonObject> fetchComments(@Path("templateId") String templateId, @Query("page") int page, @Query("limit") int limit, @Query("viewer") String viewer);
+
+    // Fields: templateId, username, commentText, replyToCommentId (optional). Attachments are not sent from the desktop app yet.
+    @Multipart
+    @POST("/doubleclips/api/post-comment")
+    Call<JsonObject> postComment(@Part("templateId") RequestBody templateId, @Part("username") RequestBody username,
+                                 @Part("commentText") RequestBody commentText, @Part("replyToCommentId") RequestBody replyTo);
+
+    // Body: { username, commentId, liked: true|false }
+    @POST("/doubleclips/api/toggle-comment-like")
+    Call<JsonObject> setCommentLike(@Body Map<String, Object> body);
+
+    // Body: { username, commentId } - the author only; the replies go with it.
+    @POST("/doubleclips/api/delete-comment")
+    Call<JsonObject> deleteComment(@Body Map<String, Object> body);
 }

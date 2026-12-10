@@ -45,6 +45,7 @@ public class PostTemplateWindow extends Stage {
 
     private final TextField titleInput;
     private final TextArea descriptionInput;
+    private javafx.scene.control.CheckBox allowCommentsBox;
     private final ProgressBar progressBar;
     private final Label progressLabel;
     private final Label successTemplateIdText;
@@ -155,7 +156,11 @@ public class PostTemplateWindow extends Stage {
             if (mediaPlayer != null) mediaPlayer.play();
         });
 
-        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, uploadBtn, backBtn2);
+        allowCommentsBox = new javafx.scene.control.CheckBox(I18n.t("Let viewers comment"));
+        allowCommentsBox.setSelected(true);
+        allowCommentsBox.setStyle("-fx-text-fill: white;");
+
+        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, allowCommentsBox, uploadBtn, backBtn2);
 
         // --- STEP 3: Progress View ---
         step3 = new VBox(24);
@@ -325,6 +330,7 @@ public class PostTemplateWindow extends Stage {
             if (timelineJson != null && !timelineJson.isEmpty()) field.put("templateTimelineJson", timelineJson);
         }
         field.put("templateTotalClips", String.valueOf(totalClip));
+        field.put("commentsEnabled", allowCommentsBox.isSelected() ? "true" : "false");
 
 
         progressLabel.setText(I18n.t("Uploading template..."));
