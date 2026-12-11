@@ -187,7 +187,8 @@ public class HomePane extends VBox {
         Label dateLabel = new Label(DateHelper.convertTimestampToDateTimeStringFormat(project.getProjectTimestamp()));
         dateLabel.getStyleClass().add("text-muted");
 
-        String stats = DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()) + " • " + 
+        String stats = project.isCreator() ? creatorStats(project)
+                : DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()) + " • " +
                        String.format("%.2f MB", project.getProjectSize() / (1024.0 * 1024.0));
         Label statsLabel = new Label(stats);
         statsLabel.getStyleClass().add("text-muted");
@@ -222,6 +223,18 @@ public class HomePane extends VBox {
         return card;
     }
 
+    /** "Package project • 4 items" for a creator project (reads the draft; a damaged one just says so). */
+    private static String creatorStats(ProjectData project) {
+        String label = I18n.t("Package project");
+        try {
+            String draft = new String(java.nio.file.Files.readAllBytes(new File(project.getProjectPath(),
+                    com.vanvatcorporation.doubleclips.CreatorProject.FILE).toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            return label + " • " + I18n.f("%d items", com.vanvatcorporation.doubleclips.CreatorProject.items(draft).size());
+        } catch (Exception e) {
+            return label;
+        }
+    }
+
     private ContextMenu createContextMenu(ProjectData project) {
         ContextMenu menu = new ContextMenu();
         
@@ -245,6 +258,11 @@ public class HomePane extends VBox {
         deleteItem.getStyleClass().add("danger"); // Assumes some CSS support or just visual distinction
         deleteItem.setOnAction(e -> showDeleteConfirmation(project));
         
+        if (project.isCreator()) {
+            // sharing / backing up a package project is done from its own window (export, post as an asset)
+            menu.getItems().addAll(editItem, new SeparatorMenuItem(), revealItem, new SeparatorMenuItem(), cloneItem, deleteItem);
+            return menu;
+        }
         menu.getItems().addAll(editItem, shareItem, uploadItem, new SeparatorMenuItem(), revealItem, new SeparatorMenuItem(), cloneItem, deleteItem);
         return menu;
     }

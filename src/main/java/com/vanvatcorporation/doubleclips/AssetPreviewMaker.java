@@ -30,6 +30,9 @@ public final class AssetPreviewMaker {
     public static final int MAX_BYTES = 200_000;
     private static final int EDGE = 640;
 
+    /** The preview picture (JPEG, under the post limit) of a package draft, or null. */
+    public static byte[] jpegForPackage(String json) { return encode(packageCard(json)); }
+
     /** The picture for a file of this kind, or null when the kind has none or the file can't give one. */
     public static byte[] jpegFor(File file, AssetKind kind) {
         try {
@@ -37,6 +40,7 @@ public final class AssetPreviewMaker {
                 case IMAGE: return encode(ImageIO.read(file));     // webp / heic have no reader here: null, the user picks a picture
                 case VIDEO: return encode(videoFrame(file));
                 case FONT: return encode(fontSample(file));
+                case PACKAGE: return encode(packageCard(file));
                 default: return null;
             }
         } catch (IOException | RuntimeException | LinkageError e) {
@@ -108,6 +112,77 @@ public final class AssetPreviewMaker {
         } catch (Exception | LinkageError e) {
             return null;
         }
+    }
+
+    /** A package has no picture of its own: a card with its name and what it holds (the same idea as the font sample line). */
+    static BufferedImage packageCard(File file) {
+        try {
+            String json = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            return packageCard(json);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The card for a package json (a draft may be half-finished: names it can't read are left out). */
+    public static BufferedImage packageCard(String json) {
+        try {
+            String name = CreatorProject.meta(json, "name");
+            String author = CreatorProject.meta(json, "author");
+            java.util.List<CreatorProject.Item> items = CreatorProject.items(json);
+            int[] counts = new int[CreatorProject.SECTIONS.length];
+            for (CreatorProject.Item it : items) for (int i = 0; i < counts.length; i++) if (CreatorProject.SECTIONS[i].equals(it.section)) counts[i]++;
+            BufferedImage img = new BufferedImage(EDGE, 360, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setPaint(new java.awt.GradientPaint(0, 0, new Color(38, 32, 92), EDGE, 360, new Color(168, 62, 140)));
+                g.fillRect(0, 0, EDGE, 360);
+                g.setColor(new Color(255, 255, 255, 40));
+                g.fillRoundRect(36, 36, 88, 88, 24, 24);
+                g.setColor(Color.WHITE);
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 54));
+                g.drawString("{ }", 54, 100);
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 40));
+                g.drawString(fit(g, name.isEmpty() ? "Package" : name, EDGE - 72), 36, 188);
+                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 24));
+                g.setColor(new Color(255, 255, 255, 210));
+                StringBuilder what = new StringBuilder();
+                String[] labels = {"animation", "effect", "transition", "text animation"};
+                for (int i = 0; i < counts.length; i++) {
+                    if (counts[i] == 0) continue;
+                    if (what.length() > 0) what.append("  \u00b7  ");
+                    what.append(counts[i]).append(' ').append(labels[i]).append(counts[i] == 1 ? "" : "s");
+                }
+                g.drawString(fit(g, what.toString(), EDGE - 72), 36, 232);
+                int y = 276;
+                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 20));
+                g.setColor(new Color(255, 255, 255, 170));
+                StringBuilder names = new StringBuilder();
+                for (CreatorProject.Item it : items) {
+                    if (it.name.isEmpty()) continue;
+                    if (names.length() > 0) names.append(", ");
+                    names.append(it.name);
+                    if (names.length() > 90) break;
+                }
+                g.drawString(fit(g, names.toString(), EDGE - 72), 36, y);
+                if (!author.isEmpty()) g.drawString(fit(g, "by " + author, EDGE - 72), 36, y + 36);
+            } finally {
+                g.dispose();
+            }
+            return img;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String fit(Graphics2D g, String text, int width) {
+        java.awt.FontMetrics fm = g.getFontMetrics();
+        if (fm.stringWidth(text) <= width) return text;
+        String t = text;
+        while (t.length() > 1 && fm.stringWidth(t + "\u2026") > width) t = t.substring(0, t.length() - 1);
+        return t + "\u2026";
     }
 
     // ---- JPEG under the cap ------------------------------------------------------------------------------

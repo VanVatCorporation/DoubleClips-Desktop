@@ -1798,7 +1798,9 @@ public class EditorWindow extends Stage implements PropertyContext {
             ContextMenu menu = new ContextMenu();
             MenuItem delete = new MenuItem(I18n.t("Delete folder..."));
             delete.setOnAction(e -> mediaActions.deleteFolder(folder));
-            menu.getItems().add(delete);
+            MenuItem openFolder = new MenuItem(I18n.t("Open folder in file manager"));
+            openFolder.setOnAction(e -> mediaActions.openClipsFolder(folder));
+            menu.getItems().addAll(openFolder, new SeparatorMenuItem(), delete);
             box.setOnContextMenuRequested(e -> { menu.show(box, e.getScreenX(), e.getScreenY()); e.consume(); });
         }
         box.setOnMouseClicked(e -> {
@@ -1845,7 +1847,26 @@ public class EditorWindow extends Stage implements PropertyContext {
         replace.setOnAction(e -> mediaActions.replace(item));
         MenuItem delete = new MenuItem(I18n.t("Delete"));
         delete.setOnAction(e -> mediaActions.delete(item));
-        menu.getItems().addAll(add, new SeparatorMenuItem(), rename, move, replace, new SeparatorMenuItem(), delete);
+        MenuItem duplicate = new MenuItem(I18n.t("Duplicate"));
+        duplicate.setOnAction(e -> mediaActions.duplicate(item));
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String manager = os.contains("win") ? "Explorer" : os.contains("mac") ? "Finder" : "file manager";
+        boolean pointer = mediaActions.isPointer(item);
+        MenuItem reveal = new MenuItem(I18n.f(pointer ? "Show original file in %s" : "Show in %s", manager));
+        reveal.setOnAction(e -> mediaActions.revealInFileManager(item));
+        MenuItem openFile = new MenuItem(I18n.t("Open with default app"));
+        openFile.setOnAction(e -> mediaActions.openWithDefaultApp(item));
+        MenuItem openClips = new MenuItem(I18n.t("Open Clips folder"));
+        openClips.setOnAction(e -> mediaActions.openClipsFolder(com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(item.name)));
+        MenuItem copyPath = new MenuItem(I18n.t("Copy path"));
+        copyPath.setOnAction(e -> mediaActions.copyPath(item));
+        // a file that is gone (a pointer whose original was moved) can still be renamed or deleted, but not shown or opened
+        boolean present = item.file.exists();
+        reveal.setDisable(!present);
+        openFile.setDisable(!present);
+        duplicate.setDisable(!present);
+        menu.getItems().addAll(add, new SeparatorMenuItem(), rename, move, duplicate, replace, new SeparatorMenuItem(),
+                reveal, openFile, openClips, copyPath, new SeparatorMenuItem(), delete);
         box.setOnContextMenuRequested(e -> {
             menu.show(box, e.getScreenX(), e.getScreenY());
             e.consume();

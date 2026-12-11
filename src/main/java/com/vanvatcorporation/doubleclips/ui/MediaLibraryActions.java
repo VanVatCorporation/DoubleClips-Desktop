@@ -331,6 +331,96 @@ public final class MediaLibraryActions {
         host.rebuildProxies(replacement, newKind.clipType(), info, finish);
     }
 
+    // ---- outside the app: file manager, default app, path, copy -------------------------------------------------------
+
+    /** True when the media is a pointer to a file elsewhere (the Media tab's "keep the original" import) rather than a file in Clips. */
+    public boolean isPointer(Item item) {
+        return com.vanvatcorporation.doubleclips.MediaLinks.of(host.projectPath()).isLink(item.name);
+    }
+
+    /** Shows the file in Explorer / Finder / the file manager. For a pointer that is the ORIGINAL file, wherever it lives. */
+    public void revealInFileManager(Item item) {
+        if (!item.file.exists()) { error("The file is missing: " + item.file.getAbsolutePath()); return; }
+        reveal(item.file);
+    }
+
+    /** Opens the project's Clips folder itself (or the folder the Media tab is showing). */
+    public void openClipsFolder(String folder) {
+        File dir = folder == null || folder.isEmpty() ? ProjectLibrary.clipsDirectory(host.projectPath())
+                : new File(ProjectLibrary.clipsDirectory(host.projectPath()), folder);
+        if (!dir.isDirectory()) dir = ProjectLibrary.clipsDirectory(host.projectPath());
+        openInSystem(dir);
+    }
+
+    /** Opens the file with the computer's default app for it. */
+    public void openWithDefaultApp(Item item) {
+        if (!item.file.exists()) { error("The file is missing: " + item.file.getAbsolutePath()); return; }
+        openInSystem(item.file);
+    }
+
+    public void copyPath(Item item) {
+        javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+        content.putString(item.file.getAbsolutePath());
+        javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+        host.toast("Path copied");
+    }
+
+    /** Makes a copy next to the file (for a pointer: a local copy of the original), with its own preview proxies. */
+    public void duplicate(Item item) {
+        final String newName;
+        try {
+            newName = ProjectLibrary.duplicate(item.name, item.file, host.projectPath());
+        } catch (LibraryException e) {
+            error(e.getMessage());
+            return;
+        }
+        host.toast("Copying...");
+        final File copy = new File(ProjectLibrary.clipsDirectory(host.projectPath()), newName);
+        new Thread(() -> {
+            MediaHelper.MediaInfo info = MediaHelper.probeMediaInfo(copy.getAbsolutePath());
+            Platform.runLater(() -> host.rebuildProxies(copy, item.kind.clipType(), info, () -> {
+                host.reloadLibrary();
+                host.toast("Copied as " + newName);
+            }));
+        }, "media-duplicate-probe").start();
+    }
+
+    private static void reveal(File file) {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        try {
+            if (os.contains("win")) {
+                new ProcessBuilder("explorer.exe", "/select,", file.getAbsolutePath()).start();
+            } else if (os.contains("mac")) {
+                new ProcessBuilder("open", "-R", file.getAbsolutePath()).start();
+            } else {
+                openInSystem(file.getParentFile());     // most Linux file managers can't select a file; open its folder
+            }
+        } catch (java.io.IOException e) {
+            openInSystem(file.getParentFile());
+        }
+    }
+
+    private static void openInSystem(File fileOrFolder) {
+        new Thread(() -> {
+            try {
+                if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN)) {
+                    java.awt.Desktop.getDesktop().open(fileOrFolder);
+                    return;
+                }
+            } catch (Exception ignored) {
+                // fall through to the command line openers
+            }
+            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+            try {
+                if (os.contains("win")) new ProcessBuilder("explorer.exe", fileOrFolder.getAbsolutePath()).start();
+                else if (os.contains("mac")) new ProcessBuilder("open", fileOrFolder.getAbsolutePath()).start();
+                else new ProcessBuilder("xdg-open", fileOrFolder.getAbsolutePath()).start();
+            } catch (java.io.IOException ignored) {
+                // nothing else to try
+            }
+        }, "open-in-system").start();
+    }
+
     // ---- solid colour -----------------------------------------------------------------------------------------------
 
     public void solidColor() {

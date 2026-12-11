@@ -81,6 +81,16 @@ public final class TextPresets {
         list.add(animated("spin-letters", "Spin Letters", "#FF4FD8", "#6A0057", 3f, "CHARACTER", 0.6f, "CENTER_OUT", "spin-in", "fade-out"));
         list.add(animated("shuffle", "Shuffle", "#7CE0FF", "#00334D", 3f, "CHARACTER", 0.8f, "RANDOM", "tilt-in", "fade-out"));
 
+        // Text animations that came in an installed package (read-only, like the built-ins).
+        for (SharedPackage.TextAnimation t : SharedPackage.textAnimations()) {
+            TextStyleData d = animated(t.id, t.name, t.colorHex != null ? t.colorHex : "#FFFFFF",
+                    t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f,
+                    "none".equals(t.unit) ? null : t.unit.toUpperCase(java.util.Locale.ROOT), t.stagger,
+                    "centerOut".equals(t.order) ? "CENTER_OUT" : t.order.toUpperCase(java.util.Locale.ROOT), t.inId, t.outId);
+            d.author = t.author;
+            list.add(d);
+        }
+
         for (TextStyleData d : list) d.withAndroidFields(); // both spellings + the engines each one needs
         return list;
     }

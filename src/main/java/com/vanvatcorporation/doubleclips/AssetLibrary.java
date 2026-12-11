@@ -98,6 +98,25 @@ public final class AssetLibrary {
         }
     }
 
+    // ---- shared packages ---------------------------------------------------------------------------------
+
+    private static final int MAX_PACKAGE_BYTES = SharedPackage.MAX_CHARS * 2;
+
+    /** Installs a downloaded shared package (animations, effects, transitions, text animations) and returns its name. */
+    public static String installPackage(File file) throws InstallException {
+        try {
+            if (file.length() > MAX_PACKAGE_BYTES) throw new InstallException("This package file is too big.");
+            if (file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) {
+                return ClipAnimationAssets.importPackage(CreatorProject.readBundlePackage(file)).name;   // a bundle from a package project
+            }
+            return ClipAnimationAssets.importPackage(readUtf8(file)).name;
+        } catch (ClipAnimationLoader.FormatException e) {
+            throw new InstallException(e.getMessage());
+        } catch (IOException e) {
+            throw new InstallException("Couldn't read the package: " + e.getMessage());
+        }
+    }
+
     // ---- fonts -------------------------------------------------------------------------------------------
 
     /**

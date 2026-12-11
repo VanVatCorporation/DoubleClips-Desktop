@@ -41,6 +41,9 @@ public class CreateProjectOverlay extends StackPane {
     
     // State management
     private boolean isProcessing = false;
+    /** True when step 2 makes a package (creator) project instead of an editing project. */
+    private boolean creatorMode = false;
+    private Label step2TitleLabel, step2SubLabel;
     private File lastExtractedFolder = null;
 
     public CreateProjectOverlay() {
@@ -68,9 +71,11 @@ public class CreateProjectOverlay extends StackPane {
         VBox newProjectCard = createOptionCard(MaterialDesignP.PLUS, I18n.t("New Project"));
         VBox importProjectCard = createOptionCard(MaterialDesignF.FOLDER_UPLOAD, I18n.t("Import Project"));
 
+        VBox packageCard = createOptionCard(MaterialDesignP.PACKAGE_VARIANT, I18n.t("Package"));
         HBox.setHgrow(newProjectCard, Priority.ALWAYS);
         HBox.setHgrow(importProjectCard, Priority.ALWAYS);
-        options.getChildren().addAll(newProjectCard, importProjectCard);
+        HBox.setHgrow(packageCard, Priority.ALWAYS);
+        options.getChildren().addAll(newProjectCard, importProjectCard, packageCard);
         step1.getChildren().addAll(step1Title, options);
 
         // --- STEP 2: Project Form ---
@@ -83,6 +88,9 @@ public class CreateProjectOverlay extends StackPane {
         step2Title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold;");
         Label step2Sub = new Label(I18n.t("Give your project a name to get started."));
         step2Sub.getStyleClass().add("text-muted");
+        step2Sub.setWrapText(true);
+        step2TitleLabel = step2Title;
+        step2SubLabel = step2Sub;
 
         titleInput = new TextField();
         titleInput.setPromptText(I18n.t("Project title..."));
@@ -150,7 +158,8 @@ public class CreateProjectOverlay extends StackPane {
         step4.getChildren().addAll(warningIcon, step4Title, step4Sub, recoverBtn, discardBtn);
 
         // --- Event Handlers (after all steps are initialized) ---
-        newProjectCard.setOnMouseClicked(e -> { if (!isProcessing) goToStep(step1, step2); });
+        newProjectCard.setOnMouseClicked(e -> { if (!isProcessing) { setCreatorMode(false); goToStep(step1, step2); } });
+        packageCard.setOnMouseClicked(e -> { if (!isProcessing) { setCreatorMode(true); goToStep(step1, step2); } });
         importProjectCard.setOnMouseClicked(e -> { if (!isProcessing) handleImport(); });
 
         cardContainer.getChildren().addAll(step1, step2, step3, step4);
@@ -189,11 +198,25 @@ public class CreateProjectOverlay extends StackPane {
         ttIn.play();
     }
 
+    private void setCreatorMode(boolean on) {
+        creatorMode = on;
+        step2TitleLabel.setText(I18n.t(on ? "New Package" : "New Project"));
+        step2SubLabel.setText(I18n.t(on
+                ? "A package holds animations, effects, transitions and text animations you can share. Give it a name."
+                : "Give your project a name to get started."));
+    }
+
     private void handleCreate() {
         String name = titleInput.getText().trim();
         if (!name.isEmpty()) {
-            ProjectRepository.getInstance().createNewProject(name);
-            close();
+            if (creatorMode) {
+                com.vanvatcorporation.doubleclips.data.ProjectData created = ProjectRepository.getInstance().createCreatorProject(name);
+                close();
+                if (created != null) DoubleClipsDesktop.getInstance().openCreator(created);
+            } else {
+                ProjectRepository.getInstance().createNewProject(name);
+                close();
+            }
         }
     }
 

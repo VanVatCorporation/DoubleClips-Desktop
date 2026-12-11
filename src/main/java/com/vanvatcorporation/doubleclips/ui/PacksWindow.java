@@ -75,6 +75,11 @@ public final class PacksWindow extends Stage {
     private String cursor;
     private boolean loading;
 
+    /** Opens one pack's own window (a collection card in the normal asset list). */
+    public static void showPack(CommunityPack card, AssetTarget target, Window owner) {
+        new PackDetail(owner, card, false, target, () -> { }).show();
+    }
+
     public static void show(AssetTarget target, Window owner) {
         PacksWindow w = new PacksWindow(target, owner);
         w.show();
