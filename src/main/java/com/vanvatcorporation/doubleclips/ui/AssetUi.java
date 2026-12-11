@@ -5,6 +5,7 @@ import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignF;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignI;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignM;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignS;
 
 import java.util.Locale;
@@ -21,6 +22,7 @@ final class AssetUi {
             case FONT: return MaterialDesignF.FORMAT_TEXT;
             case EFFECT: return MaterialDesignS.STAR;
             case FOLDER: return MaterialDesignF.FOLDER;
+            case COLLECTION: return MaterialDesignP.PLAYLIST_PLAY;
             default: return MaterialDesignF.FOLDER;
         }
     }

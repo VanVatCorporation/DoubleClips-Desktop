@@ -88,6 +88,17 @@ public final class PostAssetWindow {
         new PostAssetWindow(owner, onPosted).stage.show();
     }
 
+    /** Opens the window with this local file already chosen (a package exported from a package project, say). */
+    public static void showFile(Window owner, File file, String title, Runnable onPosted) {
+        PostAssetWindow w = new PostAssetWindow(owner, onPosted);
+        w.local = file;
+        w.localFolder = null;
+        w.node = null;
+        if (title != null) w.titleField.setText(title);
+        w.adopt(file.getName(), file);
+        w.stage.show();
+    }
+
     private PostAssetWindow(Window owner, Runnable onPosted) {
         this.onPosted = onPosted;
 
@@ -129,7 +140,7 @@ public final class PostAssetWindow {
         VBox fileBox = new VBox(8, sectionTitle(I18n.t("File")), fileLabel, new HBox(8, fromDrive, fromComputer), new HBox(8, folderFromComputer));
 
         // ---- details
-        kindBox.getItems().addAll(AssetKind.values());
+        for (AssetKind k : AssetKind.values()) if (k != AssetKind.COLLECTION) kindBox.getItems().add(k);   // collections are made in the collection editor, not posted as a file
         kindBox.getSelectionModel().select(AssetKind.IMAGE);
         kindBox.setConverter(new StringConverter<AssetKind>() {
             @Override public String toString(AssetKind k) { return k == null ? "" : I18n.t(k.singular); }

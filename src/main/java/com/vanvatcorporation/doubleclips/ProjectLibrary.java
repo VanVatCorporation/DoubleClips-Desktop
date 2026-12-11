@@ -271,6 +271,21 @@ public final class ProjectLibrary {
         }
     }
 
+    /**
+     * A copy of a media file next to it ("a copy.mp4", "a copy (1).mp4"...) as a real file in Clips; returns its name. For media kept as a
+     * pointer, {@code source} is the original file, so this also makes a local copy of it.
+     */
+    public static String duplicate(String name, File source, String projectPath) throws LibraryException {
+        String folder = parentOf(name), leaf = leafOf(name);
+        File directory = folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
+        if (!source.isFile()) throw new LibraryException("The file is missing, so it can't be copied.");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        String ext = extensionOf(leaf), stem = stemOf(leaf);
+        String unique = uniqueName(ext.isEmpty() ? stem + " copy" : stem + " copy." + ext, directory);
+        copy(source, new File(directory, unique));
+        return join(folder, unique);
+    }
+
     // ---- import ---------------------------------------------------------------------------------------
 
     /**
@@ -338,7 +353,7 @@ public final class ProjectLibrary {
         }
     }
 
-    private static void copy(File source, File destination) throws LibraryException {
+    static void copy(File source, File destination) throws LibraryException {
         try {
             Files.copy(source.toPath(), destination.toPath(), StandardCopyOption.COPY_ATTRIBUTES);
         } catch (IOException e) {

@@ -719,6 +719,9 @@ public final class AssetDetailWindow {
                 case PACK:
                     showNotice(I18n.f("Animation pack \u201c%s\u201d installed. Its animations are in the animation lists.", AssetLibrary.installPack(file)), false);
                     break;
+                case PACKAGE:
+                    showNotice(I18n.f("Package \u201c%s\u201d installed. Its animations, effects, transitions and text styles are in their lists.", AssetLibrary.installPackage(file)), false);
+                    break;
                 case FOLDER:
                     break;   // handled by getFolder()
                 default:

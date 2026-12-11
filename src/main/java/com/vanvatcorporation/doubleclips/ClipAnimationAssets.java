@@ -171,7 +171,19 @@ public final class ClipAnimationAssets {
         List<String> problems = new ArrayList<>(loadBuiltIns()); // pack ids are checked against the built-ins
         packsLoaded = true;
         problems.addAll(ClipAnimationPacks.loadInstalled(packsDir()));
+        problems.addAll(SharedPackage.loadInstalled(packagesDir())); // after the packs: a package may use their animations
         return problems;
+    }
+
+    /** Where installed shared packages (one .json each, see {@link SharedPackage}) are kept. */
+    public static File packagesDir() {
+        return new File(new File(StorageHelper.getAppDirectory(), "assets"), "packages");
+    }
+
+    /** Installs a shared package .json; throws FormatException with a message fit to show. */
+    public static synchronized SharedPackage.Info importPackage(String json) throws ClipAnimationLoader.FormatException {
+        loadAll();
+        return SharedPackage.install(json, packagesDir());
     }
 
     /** Installs the animation pack .zip the user picked. Throws a PackException whose message is fit to show. */

@@ -118,8 +118,8 @@ public final class AssetsBrowser extends VBox {
         modeChips.put(MODE_BOOKMARKED, saved);
         chips.getChildren().addAll(liked, saved);
         for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
-        // Packs is its own window: the button opens it instead of filtering the grid
-        Button packs = new Button(I18n.t("Packs"));
+        // Collections are ordinary assets (their own kind chip, and mixed into All). This button only manages MY collections: make, edit, liked, saved.
+        Button packs = new Button(I18n.t("My collections"));
         packs.getStyleClass().add("app-button");
         packs.setOnAction(e -> PacksWindow.show(target, packs.getScene() == null ? null : packs.getScene().getWindow()));
         chips.getChildren().add(packs);
@@ -394,7 +394,9 @@ public final class AssetsBrowser extends VBox {
         Label owner = new Label(a.ownerName == null ? "" : "@" + a.ownerName);
         owner.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         FontIcon kindIcon = new FontIcon(AssetUi.icon(a.kind));
-        Label meta = new Label(I18n.t(a.kind.singular) + (a.kind.isFolder() ? "" : " \u00b7 " + AssetUi.size(a.size)) + " \u00b7 \u2193 " + AssetUi.count(a.downloads));
+        String middle = a.kind == AssetKind.COLLECTION ? " \u00b7 " + I18n.f("%d assets", a.itemCount)
+                : (a.kind.isFolder() ? "" : " \u00b7 " + AssetUi.size(a.size));
+        Label meta = new Label(I18n.t(a.kind.singular) + middle + " \u00b7 \u2193 " + AssetUi.count(a.downloads));
         meta.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         HBox metaRow = new HBox(6, kindIcon, meta);
         metaRow.setAlignment(Pos.CENTER_LEFT);
@@ -402,8 +404,23 @@ public final class AssetsBrowser extends VBox {
         card.getChildren().addAll(thumb, new VBox(3, title, owner, metaRow));
         card.setOnMouseClicked(e -> {
             Window owningWindow = getScene() == null ? null : getScene().getWindow();
+            if (a.kind == AssetKind.COLLECTION) { openCollection(a, owningWindow); return; }
             AssetDetailWindow.show(a, target, owningWindow);
         });
         return card;
+    }
+
+    /** A collection card opens the pack window; the full card (items) comes from the server first. */
+    private void openCollection(CommunityAsset a, Window owner) {
+        Thread t = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.drive.CommunityPack pack = DoubleClipsDrive.assets.pack(a.id);
+                Platform.runLater(() -> PacksWindow.showPack(pack, target, owner));
+            } catch (Exception e) {
+                Platform.runLater(() -> new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR, String.valueOf(e.getMessage())).show());
+            }
+        }, "open-collection");
+        t.setDaemon(true);
+        t.start();
     }
 }

@@ -104,6 +104,31 @@ public class ProjectRepository {
         }
     }
 
+    /** A package (creator) project: a folder with project.properties (kind creator) and the draft package. */
+    public ProjectData createCreatorProject(String title) {
+        File projectsDir = Constants.getProjectsDirectory();
+        File projectFolder = new File(projectsDir, title);
+        int count = 1;
+        while (projectFolder.exists()) {
+            projectFolder = new File(projectsDir, title + " (" + count + ")");
+            count++;
+        }
+        if (!projectFolder.mkdirs()) return null;
+        ProjectData data = new ProjectData(projectFolder.getAbsolutePath(), projectFolder.getName(), new Date().getTime(), 0, 0);
+        data.setProjectKind("creator");
+        try {
+            Files.write(new File(projectFolder, com.vanvatcorporation.doubleclips.CreatorProject.FILE).toPath(),
+                    com.vanvatcorporation.doubleclips.CreatorProject.create(projectFolder.getName(), null)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            e.printStackTrace();
+            return null;
+        }
+        saveProjectProperties(data);
+        refreshProjects();
+        return data;
+    }
+
     public void deleteProject(ProjectData project) {
         try {
             FileHelper.deleteDirectory(Paths.get(project.getProjectPath()));

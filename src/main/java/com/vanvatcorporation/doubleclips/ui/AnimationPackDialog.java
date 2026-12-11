@@ -66,6 +66,19 @@ public final class AnimationPackDialog {
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Animation pack (.zip)", "*.zip"));
             File file = chooser.showOpenDialog(dialog.getDialogPane().getScene().getWindow());
             if (file == null) return;
+            if (com.vanvatcorporation.doubleclips.CreatorProject.isBundle(file)) {
+                // a package bundle (from a package project), not an animation pack
+                try {
+                    String name = ClipAnimationAssets.importPackage(
+                            com.vanvatcorporation.doubleclips.CreatorProject.readBundlePackage(file)).name;
+                    reload.run();
+                    onChanged.run();
+                    info(dialog, I18n.t("Package"), "Installed \"" + name + "\".");
+                } catch (com.vanvatcorporation.doubleclips.ClipAnimationLoader.FormatException ex) {
+                    error(dialog, I18n.t("Couldn't install the package"), ex.getMessage());
+                }
+                return;
+            }
             try {
                 ClipAnimationPacks.InstallResult installed = ClipAnimationAssets.importPack(file);
                 String what = installed.replacedVersion > 0

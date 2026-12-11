@@ -158,7 +158,13 @@ public class DoubleClipsDesktop extends Application {
         AppShutdown.shutdownAndExit(0);
     }
 
+    /** A package (creator) project opens its own window; the main window stays. */
+    public void openCreator(com.vanvatcorporation.doubleclips.data.ProjectData project) {
+        com.vanvatcorporation.doubleclips.ui.CreatorProjectWindow.show(primaryStage, project);
+    }
+
     public void openEditor(com.vanvatcorporation.doubleclips.data.ProjectData project) {
+        if (project.isCreator()) { openCreator(project); return; }
         primaryStage.hide();
         com.vanvatcorporation.doubleclips.ui.EditorWindow editor = new com.vanvatcorporation.doubleclips.ui.EditorWindow(project);
         editor.show();
