@@ -301,6 +301,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Load persistences early
         this.timeline = ProjectRepository.getInstance().loadTimeline(project);
         this.videoSettings = ProjectRepository.getInstance().loadVideoSettings(project);
+        if (videoSettings != null && videoSettings.frameRate > 0) com.vanvatcorporation.doubleclips.Formulas.fps = videoSettings.frameRate;
 
 
         for (Clip clip : timeline.getAllClips())
@@ -1982,6 +1983,25 @@ public class EditorWindow extends Stage implements PropertyContext {
                     throws com.vanvatcorporation.doubleclips.AssetLibrary.InstallException {
                 return addAssetFile(file, kind);
             }
+            @Override public String scriptClipName() { return selectedClip == null ? null : selectedClip.getClipName(); }
+            @Override public String applyScript(com.vanvatcorporation.doubleclips.ScriptAsset script)
+                    throws com.vanvatcorporation.doubleclips.AssetLibrary.InstallException {
+                final Clip clip = selectedClip;
+                if (clip == null) throw new com.vanvatcorporation.doubleclips.AssetLibrary.InstallException(I18n.t("Select a clip first."));
+                final java.util.Map<String, String> before = clip.formulas == null ? null : new java.util.LinkedHashMap<>(clip.formulas);
+                final java.util.Map<String, String> after = before == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(before);
+                after.putAll(script.formulas);
+                executePropertyChange("Apply script", () -> {
+                    clip.formulas = new java.util.LinkedHashMap<>(after);
+                    refreshTimelineUI();
+                    saveProject();
+                }, () -> {
+                    clip.formulas = before == null ? null : new java.util.LinkedHashMap<>(before);
+                    refreshTimelineUI();
+                    saveProject();
+                });
+                return I18n.f("Script \u201c%s\u201d applied. Find its formulas under the clip's properties (f(x)).", script.name);
+            }
         });
         assetsWindow.show();
     }
@@ -3270,6 +3290,13 @@ public class EditorWindow extends Stage implements PropertyContext {
         textTool.setTooltip(new Tooltip(I18n.t("Add Text Clip")));
         textTool.setOnAction(e -> handleAddText());
 
+        // Advanced editing (experimental): only there while the setting is on
+        Button scriptTool = buildToolBtn(MaterialDesignF.FUNCTION_VARIANT);
+        scriptTool.setTooltip(new Tooltip(I18n.t("Add Script Clip (experimental)")));
+        scriptTool.setOnAction(e -> handleAddScript());
+        scriptTool.visibleProperty().bind(com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().advancedEditingProperty());
+        scriptTool.managedProperty().bind(scriptTool.visibleProperty());
+
         Button micBtn = buildToolBtn(MaterialDesignM.MICROPHONE);
         micBtn.setTooltip(new Tooltip(I18n.t("Voiceover")));
         micBtn.setOnAction(e -> openVoiceover());
@@ -3291,7 +3318,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         toolbar.getChildren().addAll(selectTool, sliceTool, detachTool, toolDivider(),
                 trimLeft, trimRight, deleteTool, toolDivider(),
                 groupTool, ungroupTool, toolDivider(),
-                textTool, toolDivider(),
+                textTool, scriptTool, toolDivider(),
                 keyframeBtn, clearKfBtn,
                 toolSpacer, micBtn, previewOptionsBtn, toolDivider(), zoomOutBtn, zoomSlider, zoomInBtn);
 
@@ -5296,6 +5323,20 @@ public class EditorWindow extends Stage implements PropertyContext {
     private static float defaultClipDuration() {
         return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getDefaultClipDuration();
     }
+    /** Advanced editing (experimental): a Script clip, a timeline clip that holds a render script. */
+    private void handleAddScript() {
+        Clip scriptClip = new Clip("Script", currentTime, defaultClipDuration(), 0, ClipType.SCRIPT, false, 0, 0);
+        scriptClip.scriptSource = "# Runs every frame while the playhead is on this clip.\n"
+                + "# Example: fade in the clip on track 0 over this script clip's length.\n"
+                + "c = timeline.track(0).clipAt(timeline.time)\n"
+                + "if c:\n"
+                + "    c.opacity = progress\n";
+        historyManager.execute(new AddClipCommand(timeline, scriptClip, 0, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+    }
+
     private void handleAddText() {
         Clip textClip = new Clip("Text", currentTime, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
         textClip.textContent = "New Text";

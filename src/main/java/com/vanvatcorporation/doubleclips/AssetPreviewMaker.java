@@ -41,6 +41,7 @@ public final class AssetPreviewMaker {
                 case VIDEO: return encode(videoFrame(file));
                 case FONT: return encode(fontSample(file));
                 case PACKAGE: return encode(packageCard(file));
+                case SCRIPT: return encode(scriptCard(file));
                 default: return null;
             }
         } catch (IOException | RuntimeException | LinkageError e) {
@@ -115,6 +116,37 @@ public final class AssetPreviewMaker {
     }
 
     /** A package has no picture of its own: a card with its name and what it holds (the same idea as the font sample line). */
+    /** The card for a script file: its name and the properties it drives. */
+    static BufferedImage scriptCard(File file) {
+        try {
+            ScriptAsset script = ScriptAsset.parse(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+            BufferedImage img = new BufferedImage(EDGE, 360, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setPaint(new java.awt.GradientPaint(0, 0, new Color(18, 62, 74), EDGE, 360, new Color(30, 150, 120)));
+                g.fillRect(0, 0, EDGE, 360);
+                g.setColor(Color.WHITE);
+                g.setFont(new Font(Font.SERIF, Font.ITALIC | Font.BOLD, 72));
+                g.drawString("f(x)", 36, 110);
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 40));
+                g.drawString(fit(g, script.name, EDGE - 72), 36, 188);
+                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 24));
+                g.setColor(new Color(255, 255, 255, 210));
+                g.drawString(fit(g, String.join(" \u00b7 ", script.formulas.keySet()), EDGE - 72), 36, 232);
+                g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 20));
+                g.setColor(new Color(255, 255, 255, 150));
+                g.drawString("Script (Experimental)", 36, 300);
+            } finally {
+                g.dispose();
+            }
+            return img;
+        } catch (IOException | ScriptAsset.BadScript | RuntimeException e) {
+            return null;
+        }
+    }
+
     static BufferedImage packageCard(File file) {
         try {
             String json = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);

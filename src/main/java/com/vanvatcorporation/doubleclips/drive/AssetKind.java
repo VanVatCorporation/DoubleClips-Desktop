@@ -12,6 +12,8 @@ public enum AssetKind {
     PACK("pack", "Packs", "Animation pack", "zip"),
     /** One .json with animations, effects, transitions and text animations together (SharedPackage). */
     PACKAGE("package", "Packages", "Package", "json"),
+    /** Advanced editing (experimental): one .json of formulas for a clip (ScriptAsset). Hidden everywhere while Advanced editing is off. */
+    SCRIPT("script", "Scripts", "Script", "json"),
     /** A posted Drive folder (video, image and audio files, sub-folders kept): added to a project whole as Clips/&lt;folder&gt;/. */
     FOLDER("folder", "Folders", "Folder"),
     /** A pack of other assets (a playlist): listed among the normal assets, opened as a pack, never posted as a file. */

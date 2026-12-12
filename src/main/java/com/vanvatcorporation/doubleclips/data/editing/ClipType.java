@@ -8,5 +8,7 @@ public enum ClipType {
     TEXT,
     SCENE_3D,
     // Synced from Android. Appended last so nothing ordinal-based shifts (Gson stores enums by name).
-    TRANSITION
+    TRANSITION,
+    // Advanced editing (experimental): a timeline clip that holds a render script. Appended last, like TRANSITION.
+    SCRIPT
 }

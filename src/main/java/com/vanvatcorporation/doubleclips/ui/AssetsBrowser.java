@@ -117,7 +117,10 @@ public final class AssetsBrowser extends VBox {
         modeChips.put(MODE_HEARTED, liked);
         modeChips.put(MODE_BOOKMARKED, saved);
         chips.getChildren().addAll(liked, saved);
-        for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
+        for (AssetKind k : AssetKind.values()) {
+            if (k == AssetKind.SCRIPT && !com.vanvatcorporation.doubleclips.Formulas.enabled) continue;   // scripts are hidden while Advanced editing is off
+            chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
+        }
         // Collections are ordinary assets (their own kind chip, and mixed into All). This button only manages MY collections: make, edit, liked, saved.
         Button packs = new Button(I18n.t("My collections"));
         packs.getStyleClass().add("app-button");

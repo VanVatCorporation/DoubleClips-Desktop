@@ -76,6 +76,16 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
      * (see {@link KeyframeChannels}); a property no keyframe holds keeps the clip's static value.
      */
     public float getValueAtTime(Clip clip, float playheadTime, ValueType valueType) {
+        float plain = plainValueAtTime(clip, playheadTime, valueType);
+        // Advanced editing: a formula on this property replaces the value (never when the setting is off or the formula fails).
+        if (clip.formulas != null) plain = com.vanvatcorporation.doubleclips.Formulas.number(clip, valueType.name(), playheadTime, plain);
+        // A render script (Script clip) that wrote this property for the frame being computed wins over the formula.
+        Float scripted = com.vanvatcorporation.doubleclips.ScriptFrame.override(clip, valueType);
+        return scripted != null ? scripted : plain;
+    }
+
+    /** The value without any formula: the keyframed value, or the clip's static one. */
+    public float plainValueAtTime(Clip clip, float playheadTime, ValueType valueType) {
         float staticValue = clip.videoProperties.getValue(valueType);
         if (keyframes.isEmpty()) return staticValue;
         return KeyframeChannels.valueAt(new Reader(valueType), playheadTime - clip.startTime, staticValue);
@@ -149,7 +159,7 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
     public VideoProperties resolve(Clip clip, float playheadTime) {
         VideoProperties p = new VideoProperties(clip.videoProperties);
         if (keyframes.isEmpty()) return p;
-        for (ValueType t : ValueType.CHANNELS) p.setValue(getValueAtTime(clip, playheadTime, t), t);
+        for (ValueType t : ValueType.CHANNELS) p.setValue(plainValueAtTime(clip, playheadTime, t), t);
         // A keyframe made from this look must carry the clip's plain volume, not an old "all properties" keyframe's volume
         // (always 1), unless the volume really is keyframed.
         if (!VolumeCurve.isAnimated(clip)) p.setValue(VolumeCurve.plain(clip), ValueType.Volume);
@@ -221,7 +231,7 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
         if (getKeyframeAtTime(clip, playheadTime, type) != null) {
             removeKey(clip, playheadTime, type);
         } else {
-            setKey(clip, playheadTime, type, getValueAtTime(clip, playheadTime, type), frameRate);
+            setKey(clip, playheadTime, type, plainValueAtTime(clip, playheadTime, type), frameRate);
         }
     }
 

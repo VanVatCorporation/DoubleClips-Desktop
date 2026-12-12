@@ -556,6 +556,7 @@
 .clip-effect .clip-bg { -fx-fill: #d9921f; }
 .clip-scene .clip-bg { -fx-fill: #cf4a8c; }
 .clip-transition .clip-bg { -fx-fill: #6e7280; }
+.clip-script .clip-bg { -fx-fill: #2f8f83; }
 
 .clip-thumb-tile { -fx-background-color: #23252f; -fx-border-color: rgba(255, 255, 255, 0.05); }
 .clip-text .clip-thumb-tile, .clip-audio .clip-thumb-tile, .clip-effect .clip-thumb-tile, .clip-scene .clip-thumb-tile {

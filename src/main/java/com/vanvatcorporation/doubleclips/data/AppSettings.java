@@ -38,6 +38,12 @@ public class AppSettings {
     public static final float MAX_CLIP_DURATION = 3600f;
     private final javafx.beans.property.FloatProperty defaultClipDuration = new javafx.beans.property.SimpleFloatProperty();
 
+    /**
+     * Advanced editing (EXPERIMENTAL): formulas on clip properties. Hidden in Settings until unlocked (tap the About title 7 times), off by
+     * default, and only on this computer. While it is off no formula ever runs and scripts stay hidden.
+     */
+    private final BooleanProperty advancedEditing = new SimpleBooleanProperty();
+
     private final StringProperty deleteKeybind = new SimpleStringProperty();
     private final StringProperty selectAllKeybind = new SimpleStringProperty();
     private final StringProperty undoKeybind = new SimpleStringProperty();
@@ -64,6 +70,8 @@ public class AppSettings {
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
         previewQuality.set(normalQuality(prefs.get("preview_quality", "high")));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
+        advancedEditing.set(prefs.getBoolean("advanced_editing", false));
+        com.vanvatcorporation.doubleclips.Formulas.enabled = advancedEditing.get();
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
         selectAllKeybind.set(prefs.get("select_all_keybind", "Shortcut+A"));
         undoKeybind.set(prefs.get("undo_keybind", "Shortcut+Z"));
@@ -87,6 +95,10 @@ public class AppSettings {
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
         previewQuality.addListener((obs, oldVal, newVal) -> prefs.put("preview_quality", normalQuality(newVal)));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
+        advancedEditing.addListener((obs, oldVal, newVal) -> {
+            prefs.putBoolean("advanced_editing", newVal);
+            com.vanvatcorporation.doubleclips.Formulas.enabled = newVal;
+        });
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
         undoKeybind.addListener((obs, oldVal, newVal) -> prefs.put("undo_keybind", newVal));
@@ -174,6 +186,16 @@ public class AppSettings {
     public boolean isPreviewHardwareDecode() { return previewHardwareDecode.get(); }
     public void setPreviewHardwareDecode(boolean value) { previewHardwareDecode.set(value); }
     public BooleanProperty previewHardwareDecodeProperty() { return previewHardwareDecode; }
+
+    public boolean isAdvancedEditing() { return advancedEditing.get(); }
+    public void setAdvancedEditing(boolean value) { advancedEditing.set(value); }
+    public BooleanProperty advancedEditingProperty() { return advancedEditing; }
+    /** The Advanced editing group is shown in Settings only after the About title was tapped 7 times (kept, like Android's developer options). */
+    public boolean isAdvancedEditingUnlocked() { return prefs.getBoolean("advanced_editing_unlocked", false); }
+    public void setAdvancedEditingUnlocked(boolean v) { prefs.putBoolean("advanced_editing_unlocked", v); }
+    /** The first-enable warning (it can break projects; make a backup) was already accepted. */
+    public boolean isAdvancedEditingWarned() { return prefs.getBoolean("advanced_editing_warned", false); }
+    public void setAdvancedEditingWarned(boolean v) { prefs.putBoolean("advanced_editing_warned", v); }
 
     public boolean isImportCopiesMedia() { return importCopiesMedia.get(); }
     public void setImportCopiesMedia(boolean value) { importCopiesMedia.set(value); }

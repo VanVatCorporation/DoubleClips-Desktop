@@ -246,7 +246,47 @@ public class SettingsOverlay extends StackPane {
                 com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("privacy")));
         aboutGroup.getChildren().add(new HBox(18, appTerms, appPrivacy));
 
-        content.getChildren().addAll(generalGroup, editingGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, aboutGroup);
+        // --- ADVANCED EDITING (EXPERIMENTAL): hidden until the ABOUT title is tapped 7 times, like a developer mode ---
+        VBox advancedGroup = createGroup(I18n.t("ADVANCED EDITING (EXPERIMENTAL)"));
+        HBox advancedRow = createSettingRow(I18n.t("Advanced editing (Experimental)"),
+                I18n.t("Formulas on clip properties (text, position, scale, opacity...) and scripts from Assets. Experimental: it can break projects, and only this computer has it switched on."),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignF.FUNCTION_VARIANT));
+        ToggleSwitch advancedSwitch = new ToggleSwitch();
+        advancedSwitch.setSelected(settings.isAdvancedEditing());
+        advancedSwitch.selectedProperty().addListener((obs, was, now) -> {
+            if (now && !settings.isAdvancedEditing() && !settings.isAdvancedEditingWarned()) {
+                javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING,
+                        I18n.t("Advanced editing is EXPERIMENTAL. Formulas and scripts can break your projects or make them behave unexpectedly. Back up your projects before using it (Home > project menu > Backup).\n\nTurn it on?"),
+                        javafx.scene.control.ButtonType.YES, javafx.scene.control.ButtonType.CANCEL);
+                a.setTitle(I18n.t("Advanced editing (Experimental)"));
+                a.setHeaderText(I18n.t("Experimental feature"));
+                if (a.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL) != javafx.scene.control.ButtonType.YES) {
+                    advancedSwitch.setSelected(false);
+                    return;
+                }
+                settings.setAdvancedEditingWarned(true);
+            }
+            settings.setAdvancedEditing(now);
+        });
+        advancedRow.getChildren().add(advancedSwitch);
+        advancedGroup.getChildren().add(advancedRow);
+        advancedGroup.setVisible(settings.isAdvancedEditingUnlocked());
+        advancedGroup.setManaged(settings.isAdvancedEditingUnlocked());
+        // The 7 taps on the ABOUT title.
+        final int[] taps = {0};
+        javafx.scene.Node aboutTitle = aboutGroup.getChildren().isEmpty() ? null : aboutGroup.getChildren().get(0);
+        if (aboutTitle != null) {
+            aboutTitle.setOnMouseClicked(ev -> {
+                if (settings.isAdvancedEditingUnlocked()) return;
+                if (++taps[0] >= 7) {
+                    settings.setAdvancedEditingUnlocked(true);
+                    advancedGroup.setVisible(true);
+                    advancedGroup.setManaged(true);
+                }
+            });
+        }
+
+        content.getChildren().addAll(generalGroup, editingGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, advancedGroup, aboutGroup);
         scrollPane.setContent(content);
 
         settingsCard.getChildren().addAll(header, scrollPane);

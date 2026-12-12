@@ -244,7 +244,7 @@ public class ClipRenderer {
         }
         
         if (clip.type == ClipType.TEXT && viewNode instanceof Label label) {
-            String currentText = clip.textContent != null ? clip.textContent : "";
+            String currentText = com.vanvatcorporation.doubleclips.Formulas.text(clip, playheadTime, clip.textContent != null ? clip.textContent : "");
             if (!label.getText().equals(currentText)) {
                 label.setText(currentText);
             }
