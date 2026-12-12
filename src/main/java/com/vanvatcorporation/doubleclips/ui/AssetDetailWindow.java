@@ -706,6 +706,25 @@ public final class AssetDetailWindow {
         t.start();
     }
 
+    /** Advanced editing (experimental): a script is applied to the selected clip, never installed; the warnings come first. */
+    private void applyScriptFile(File file) throws AssetLibrary.InstallException {
+        if (!com.vanvatcorporation.doubleclips.Formulas.enabled) {
+            throw new AssetLibrary.InstallException(I18n.t("Scripts only work while Advanced editing (Experimental) is on in Settings."));
+        }
+        com.vanvatcorporation.doubleclips.ScriptAsset script;
+        try {
+            script = com.vanvatcorporation.doubleclips.ScriptAsset.parse(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (com.vanvatcorporation.doubleclips.ScriptAsset.BadScript | IOException e) {
+            throw new AssetLibrary.InstallException(I18n.t("This script can't be used") + ": " + e.getMessage());
+        }
+        String clipName = target == null ? null : target.scriptClipName();
+        if (target == null || clipName == null) {
+            throw new AssetLibrary.InstallException(I18n.t("Open the editor, select a clip, and apply the script from Assets there."));
+        }
+        if (!ScriptApplyDialog.confirm(stage, script, clipName)) return;
+        showNotice(target.applyScript(script), false);
+    }
+
     private void finish(File file, boolean saveCopy) {
         if (saveCopy) {
             saveAs(file);
@@ -721,6 +740,9 @@ public final class AssetDetailWindow {
                     break;
                 case PACKAGE:
                     showNotice(I18n.f("Package \u201c%s\u201d installed. Its animations, effects, transitions and text styles are in their lists.", AssetLibrary.installPackage(file)), false);
+                    break;
+                case SCRIPT:
+                    applyScriptFile(file);
                     break;
                 case FOLDER:
                     break;   // handled by getFolder()

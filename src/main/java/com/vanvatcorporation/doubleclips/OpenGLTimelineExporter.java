@@ -647,6 +647,8 @@ public final class OpenGLTimelineExporter {
         private final Map<Clip, String> reversedClipPaths;
         private final Map<Clip, VideoLayer> videoLayers;
         private final Map<Clip, ImageLayer> imageLayers;
+        /** The style key each text clip was last drawn with (a text formula makes it change). */
+        private final Map<Clip, String> textKeys = new IdentityHashMap<>();
         private final Set<Clip> reported;
         private final Listener listener;
         /** Animated text: one texture per unit of each text clip, kept while the clip is on screen. */
@@ -828,9 +830,17 @@ public final class OpenGLTimelineExporter {
             if (clip.type == ClipType.TEXT) {
                 // Rasterised once at full canvas resolution (the text doesn't change during an export).
                 ImageLayer text = imageLayers.get(clip);
+                // A text formula (Advanced editing) changes the text from frame to frame: draw it again when it changed.
+                TextStyle shownStyle = TextStyle.of(clip, canvasWidth, TextStyle.fontsDirOf(projectData), outputTimeSeconds);
+                if (text != null && clip.formulas != null && !shownStyle.key().equals(textKeys.get(clip))) {
+                    compositor.destroyLayer(text.layer);
+                    imageLayers.remove(clip);
+                    text = null;
+                }
                 if (text == null) {
                     try {
-                        TextLayoutEngine.Bitmap bitmap = TextLayoutEngine.render(TextStyle.of(clip, canvasWidth, TextStyle.fontsDirOf(projectData)), 1f);
+                        TextLayoutEngine.Bitmap bitmap = TextLayoutEngine.render(shownStyle, 1f);
+                        textKeys.put(clip, shownStyle.key());
                         text = new ImageLayer(compositor.createLayer(bitmap.width, bitmap.height), bitmap.rgba);
                         imageLayers.put(clip, text);
                     } catch (RuntimeException e) {

@@ -91,7 +91,7 @@ public class PropertyPanel extends VBox {
         } else {
             available.add(Tab.PROPERTIES);
             if (clip.type == ClipType.AUDIO) available.add(Tab.AUDIO);
-            available.add(Tab.ANIMATION);
+            if (clip.type != ClipType.SCRIPT) available.add(Tab.ANIMATION);   // a script clip has no media properties to animate
         }
         if (!available.contains(activeTab)) activeTab = Tab.PROPERTIES;
         tabStrip.getChildren().clear();
@@ -226,6 +226,13 @@ public class PropertyPanel extends VBox {
             } catch (Exception ignored) {}
         }));
 
+        // Advanced editing (experimental): a Script clip has no media properties, only its script
+        if (selectedClip.type == ClipType.SCRIPT) {
+            addScriptFields(fields, selectedClip);
+            getChildren().addAll(sectionTitle, fields);
+            return;
+        }
+
         // A reversed video plays backwards, so the clip's LEFT edge is the source's end: the first field ("Start Trim", the left
         // edge, like the left timeline handle) edits endClipTrim and the second ("End Trim", the right edge) edits startClipTrim.
         final boolean reversedVideo = selectedClip.playsBackwards();
@@ -250,6 +257,8 @@ public class PropertyPanel extends VBox {
                     context.saveProject();
                 });
             }));
+            // Advanced editing (experimental): a formula for the text, e.g.  "Frame: " + str(frame)
+            buildFormulaRow(fields, I18n.t("Text Content"), selectedClip, com.vanvatcorporation.doubleclips.Formulas.TEXT);
 
             fields.getChildren().add(buildPropertyField(I18n.t("Font Size"), String.valueOf(selectedClip.fontSize), newValue -> {
                 try {
@@ -354,6 +363,7 @@ public class PropertyPanel extends VBox {
         getChildren().addAll(sectionTitle, fields);
 
         if (selectedClip.type != ClipType.EFFECT) {
+            getChildren().add(buildScriptExportRow(selectedClip));
             getChildren().add(buildKeyframesSection(selectedClip));
         }
     }
@@ -1246,6 +1256,129 @@ public class PropertyPanel extends VBox {
                 });
             } catch (Exception ignored) {}
         }, clip, type));
+        switch (type) {
+            case PosX: case PosY: case ScaleX: case ScaleY: case Rot: case Opacity: buildFormulaRow(parent, label, clip, type.name()); break;
+            default: break;
+        }
+    }
+
+    /**
+     * Advanced editing (experimental): the "f(x)" row under a property. Visible while the setting is on, or (greyed, "script disabled")
+     * when the clip carries a formula but the setting is off. A formula replaces the property's value; empty = none.
+     */
+    private void buildFormulaRow(VBox parent, String label, Clip clip, String key) {
+        boolean on = com.vanvatcorporation.doubleclips.Formulas.enabled;
+        String current = com.vanvatcorporation.doubleclips.Formulas.get(clip, key);
+        if (!on && current == null) return;
+        Label fx = new Label("f(x)");
+        fx.setMinWidth(34);
+        fx.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: -color-accent-fg;");
+        TextField field = new TextField(current == null ? "" : current);
+        field.setPromptText(I18n.t(key.equals(com.vanvatcorporation.doubleclips.Formulas.TEXT) ? "formula, e.g. \"Frame: \" + str(frame)" : "formula, e.g. 100 * sin(time * 3)"));
+        field.setDisable(!on);
+        HBox.setHgrow(field, Priority.ALWAYS);
+        Label status = new Label();
+        status.setStyle("-fx-font-size: 10px;");
+        if (!on) { status.setText(I18n.t("script disabled")); status.getStyleClass().add("text-muted"); }
+        Runnable commit = () -> {
+            String text = field.getText() == null ? "" : field.getText().trim();
+            String before = com.vanvatcorporation.doubleclips.Formulas.get(clip, key);
+            if (text.equals(before == null ? "" : before)) return;
+            String problem = com.vanvatcorporation.doubleclips.Formulas.check(clip, key, text);
+            if (problem != null) {
+                status.setText(problem);
+                status.setStyle("-fx-font-size: 10px; -fx-text-fill: -color-danger-fg;");
+                return;                                  // an invalid formula is not stored
+            }
+            status.setText("");
+            final String old = before, now = text.isEmpty() ? null : text;
+            context.executePropertyChange("Change " + label + " formula", () -> {
+                com.vanvatcorporation.doubleclips.Formulas.set(clip, key, now);
+                context.refreshTimelineUI();
+                context.saveProject();
+            }, () -> {
+                com.vanvatcorporation.doubleclips.Formulas.set(clip, key, old);
+                field.setText(old == null ? "" : old);
+                context.refreshTimelineUI();
+                context.saveProject();
+            });
+        };
+        field.setOnAction(e -> commit.run());
+        field.focusedProperty().addListener((o, was, now) -> { if (!now) commit.run(); });
+        HBox row = new HBox(6, fx, field);
+        row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        VBox box = new VBox(2, row, status);
+        box.setPadding(new Insets(0, 0, 4, 0));
+        parent.getChildren().add(box);
+    }
+
+    /** The panel of a Script clip: what it holds, whether it runs, its last error, and the button that opens the text editor window. */
+    private void addScriptFields(VBox fields, Clip clip) {
+        fields.getChildren().add(buildSectionDivider(I18n.t("Script")));
+        String src = clip.scriptSource == null ? "" : clip.scriptSource;
+        int lines = src.isBlank() ? 0 : src.split("\n", -1).length;
+        Label summary = new Label(lines + " " + I18n.t("lines") + ", " + src.length() + " " + I18n.t("characters"));
+        summary.getStyleClass().add("text-muted");
+        Button open = new Button(I18n.t("Open script editor"));
+        open.setGraphic(new org.kordamp.ikonli.javafx.FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignO.OPEN_IN_NEW));
+        open.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Open the script in its own window")));
+        open.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.ScriptEditorWindow.open(
+                open.getScene() == null ? null : open.getScene().getWindow(), clip, context.getTimeline(), context::getCurrentTime,
+                text -> {
+                    String old = clip.scriptSource;
+                    context.executePropertyChange("Change Script", () -> {
+                        clip.scriptSource = text;
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                    }, () -> {
+                        clip.scriptSource = old;
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                    });
+                }));
+        HBox row = new HBox(10, open, summary);
+        row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        fields.getChildren().add(row);
+        if (!com.vanvatcorporation.doubleclips.Formulas.enabled) {
+            Label off = new Label(I18n.t("Advanced editing is off: this script does not run."));
+            off.setWrapText(true);
+            off.setStyle("-fx-text-fill: #d9921f;");
+            fields.getChildren().add(off);
+        }
+        String err = com.vanvatcorporation.doubleclips.ScriptFrame.errors.get(clip);
+        if (err != null) {
+            Label bad = new Label(err);
+            bad.setWrapText(true);
+            bad.setStyle("-fx-text-fill: #e5534b;");
+            fields.getChildren().add(bad);
+        }
+    }
+
+    /** Advanced editing (experimental): saves the clip's formulas as a script file (post it from Assets > Post). Empty box when there is nothing to save. */
+    private VBox buildScriptExportRow(Clip clip) {
+        VBox box = new VBox(4);
+        if (!com.vanvatcorporation.doubleclips.Formulas.enabled || !com.vanvatcorporation.doubleclips.Formulas.hasAny(clip)) return box;
+        Button save = new Button(I18n.t("Save formulas as a script\u2026"));
+        save.setOnAction(e -> {
+            javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
+            chooser.setTitle(I18n.t("Save script"));
+            chooser.setInitialFileName("script.json");
+            chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("Script (*.json)", "*.json"));
+            java.io.File out = chooser.showSaveDialog(save.getScene() == null ? null : save.getScene().getWindow());
+            if (out == null) return;
+            String name = out.getName().replaceFirst("\\.json$", "");
+            String json = com.vanvatcorporation.doubleclips.ScriptAsset.toJson(name, null, null, clip.formulas);
+            try {
+                java.nio.file.Files.write(out.toPath(), json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+                        I18n.t("Saved. To share it, post this file as a Script in Assets.")).show();
+            } catch (java.io.IOException ex) {
+                new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR, String.valueOf(ex.getMessage())).show();
+            }
+        });
+        box.getChildren().add(save);
+        box.setPadding(new Insets(0, 0, 8, 0));
+        return box;
     }
 
     private VBox buildKeyframesSection(Clip clip) {

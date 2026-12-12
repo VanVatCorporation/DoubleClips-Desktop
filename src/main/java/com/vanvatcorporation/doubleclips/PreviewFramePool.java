@@ -237,7 +237,7 @@ final class PreviewFramePool {
     boolean draw(OpenGLEdit.DrawCommand cmd, float outputTimeSeconds) {
         Clip clip = cmd.clip;
         if (clip.type == ClipType.IMAGE) return drawImage(clip, cmd);
-        if (clip.type == ClipType.TEXT) return drawText(clip, cmd);
+        if (clip.type == ClipType.TEXT) return drawText(clip, cmd, outputTimeSeconds);
         if (clip.type != ClipType.VIDEO) return false;
         return drawVideo(clip, cmd, outputTimeSeconds);
     }
@@ -663,8 +663,8 @@ final class PreviewFramePool {
 
     // ── text ─────────────────────────────────────────────────────────────
 
-    private boolean drawText(Clip clip, OpenGLEdit.DrawCommand cmd) {
-        TextStyle style = TextStyle.of(clip, canvasWidth, fontsDir);
+    private boolean drawText(Clip clip, OpenGLEdit.DrawCommand cmd, float time) {
+        TextStyle style = TextStyle.of(clip, canvasWidth, fontsDir, time);
         boolean unit = cmd.textUnitMode != null && cmd.textUnitIndex >= 0;
         String key = style.key() + '\u0002' + renderScale + (unit ? '\u0003' + cmd.textUnitMode + '\u0003' + cmd.textUnitIndex : "");
         TextEntry entry = texts.get(key);

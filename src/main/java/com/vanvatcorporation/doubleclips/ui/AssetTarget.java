@@ -28,4 +28,15 @@ public interface AssetTarget {
      * @return a short line for the user ("Added to the Media tab")
      */
     String add(File file, AssetKind kind) throws AssetLibrary.InstallException;
+
+    /**
+     * Advanced editing (experimental): applies a script's formulas to the selected clip (after the warnings were accepted). Undoable.
+     * @return a short line for the user
+     */
+    default String applyScript(com.vanvatcorporation.doubleclips.ScriptAsset script) throws AssetLibrary.InstallException {
+        throw new AssetLibrary.InstallException(com.vanvatcorporation.doubleclips.i18n.I18n.t("Open the editor, select a clip, and apply the script from Assets there."));
+    }
+
+    /** The name of the clip a script would be applied to, or null when no clip is selected. */
+    default String scriptClipName() { return null; }
 }

@@ -23,6 +23,7 @@ final class AssetUi {
             case EFFECT: return MaterialDesignS.STAR;
             case FOLDER: return MaterialDesignF.FOLDER;
             case COLLECTION: return MaterialDesignP.PLAYLIST_PLAY;
+            case SCRIPT: return MaterialDesignF.FUNCTION_VARIANT;
             default: return MaterialDesignF.FOLDER;
         }
     }

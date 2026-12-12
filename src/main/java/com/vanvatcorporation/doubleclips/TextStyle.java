@@ -113,6 +113,16 @@ public final class TextStyle {
      * @param fontsDir the project's Fonts folder, where imported font files live; null if there is none
      */
     public static TextStyle of(Clip clip, int canvasWidth, String fontsDir) {
+        return of(clip, canvasWidth, fontsDir, clip.startTime);
+    }
+
+    /**
+     * The clip's style at a (global) time: the same, except that the text is the clip's text formula's result while Advanced editing is on
+     * (see Formulas). Without a formula this is the plain style whatever the time.
+     */
+    public static TextStyle of(Clip clip, int canvasWidth, String fontsDir, float time) {
+        String shownText = clip.formulas == null ? clip.textContent
+                : com.vanvatcorporation.doubleclips.Formulas.text(clip, time, clip.textContent);
         TextStyleData d = clip.effectiveTextStyle();
         String file = null;
         if (d.fontFile != null && !d.fontFile.isEmpty() && fontsDir != null) {
@@ -133,7 +143,7 @@ public final class TextStyle {
         } else {
             wrap = 0f;
         }
-        return new TextStyle(clip.textContent, d.fontName, file, clip.fontSize, d.bold, d.italic,
+        return new TextStyle(shownText, d.fontName, file, clip.fontSize, d.bold, d.italic,
                 parseRgba(d.colorHex, 0xFFFFFFFF), d.outlineWidth,
                 parseRgba(d.outlineColorHex, DEFAULT_COLOR_ARGB), d.alignmentIndex(), wrap,
                 excludesMargin, d.letterSpacing, d.lineSpacing,
