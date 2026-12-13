@@ -32,8 +32,8 @@ import java.util.Set;
  * timeline updates that must go with them (a rename or delete has to reach the clips in the same step) are
  * plain Java so they can be tested; the Media tab only calls them.
  * <p>
- * Proxies: the preview proxies of a clip live in {@code <project>/PreviewClips} and are named after the clip
- * file ({@code clip.mp4} -> {@code clip.mp4}, {@code clip.wav}, and the thumbnail {@code clip.mp4.jpg}), so
+ * Proxies: the preview proxies of a clip live in {@code <project>/PreviewClips}, in the same sub-folder as the clip file has in
+ * Clips, and are named after the clip file ({@code clip.mp4} -> {@code clip.mp4}, {@code clip.wav}, and the thumbnail {@code clip.mp4.jpg}), so
  * rename / delete / replace keep them in step.
  */
 public final class ProjectLibrary {
@@ -213,6 +213,7 @@ public final class ProjectLibrary {
             if (item.name.startsWith(folder + "/")) for (File preview : previewFiles(item.name, projectPath)) preview.delete();
         }
         deleteTree(new File(clipsDirectory(projectPath), folder));
+        deleteTree(new File(previewDirectory(projectPath), folder));   // the mirrored folder in PreviewClips
     }
 
     private static void deleteTree(File f) {
@@ -363,25 +364,32 @@ public final class ProjectLibrary {
 
     // ---- proxies, rename, delete, replace ---------------------------------------------------------------
 
-    /** The proxy files in PreviewClips that belong to a clip file: same base name, plus "<name>.jpg" (the thumbnail). */
+    /**
+     * The preview files in PreviewClips that belong to a clip file: they sit in the same sub-folder as the clip file does in Clips,
+     * with the same base name, plus "<name>.jpg" (the thumbnail).
+     */
     public static List<File> previewFiles(String name, String projectPath) {
         List<File> found = new ArrayList<>();
-        File[] files = previewDirectory(projectPath).listFiles();
+        String rel = PreviewMedia.nested(name);
+        File dir = new File(previewDirectory(projectPath), parentOf(rel));
+        File[] files = dir.listFiles();
         if (files == null) return found;
-        String flat = PreviewMedia.flat(name);
-        String stem = stemOf(flat);
+        String leaf = leafOf(rel);
+        String stem = stemOf(leaf);
         for (File f : files) {
             if (f.isDirectory() || f.getName().startsWith(".")) continue;
-            if (f.getName().equals(flat + ".jpg") || stemOf(f.getName()).equals(stem)) found.add(f);
+            if (f.getName().equals(leaf + ".jpg") || stemOf(f.getName()).equals(stem)) found.add(f);
         }
         return found;
     }
 
-    private static File renamedPreview(File preview, String oldName, String newName) {
+    private static File renamedPreview(String projectPath, File preview, String oldName, String newName) {
         String fileName = preview.getName();
-        String renamed = fileName.equals(PreviewMedia.flat(oldName) + ".jpg") ? PreviewMedia.flat(newName) + ".jpg"
-                : stemOf(PreviewMedia.flat(newName)) + (extensionOf(fileName).isEmpty() ? "" : "." + extensionOf(fileName));
-        return new File(preview.getParentFile(), renamed);
+        String oldLeaf = leafOf(PreviewMedia.nested(oldName)), newRel = PreviewMedia.nested(newName), newLeaf = leafOf(newRel);
+        String renamed = fileName.equals(oldLeaf + ".jpg") ? newLeaf + ".jpg"
+                : stemOf(newLeaf) + (extensionOf(fileName).isEmpty() ? "" : "." + extensionOf(fileName));
+        // it follows the clip file into its new folder
+        return new File(new File(previewDirectory(projectPath), parentOf(newRel)), renamed);
     }
 
     public static void rename(String oldName, String newName, String projectPath) throws LibraryException {
@@ -394,9 +402,10 @@ public final class ProjectLibrary {
             if (links.nameTaken(newName)) throw new LibraryException("There is already a file called \"" + newName + "\".");
             links.rename(oldName, newName);
             for (File preview : previewFiles(oldName, projectPath)) {
-                File renamed = renamedPreview(preview, oldName, newName);
+                File renamed = renamedPreview(projectPath, preview, oldName, newName);
                 try {
                     if (!renamed.equals(preview)) {
+                        if (renamed.getParentFile() != null) renamed.getParentFile().mkdirs();
                         Files.deleteIfExists(renamed.toPath());
                         Files.move(preview.toPath(), renamed.toPath());
                     }
@@ -427,9 +436,10 @@ public final class ProjectLibrary {
             throw new LibraryException("Couldn't rename the file: " + e.getMessage(), e);
         }
         for (File preview : previews) {
-            File renamed = renamedPreview(preview, oldName, newName);
+            File renamed = renamedPreview(projectPath, preview, oldName, newName);
             try {
                 if (!renamed.equals(preview)) {
+                    if (renamed.getParentFile() != null) renamed.getParentFile().mkdirs();
                     Files.deleteIfExists(renamed.toPath()); // a stale proxy of an older file with that name
                     Files.move(preview.toPath(), renamed.toPath());
                 }

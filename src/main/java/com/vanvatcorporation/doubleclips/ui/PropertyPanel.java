@@ -276,7 +276,10 @@ public class PropertyPanel extends VBox {
         }
 
         if (selectedClip.type != ClipType.EFFECT) {
-            fields.getChildren().add(buildSectionDivider(I18n.t("Transform")));
+            fields.getChildren().add(buildSectionDividerWithKey(I18n.t("Transform"), selectedClip, java.util.Arrays.asList(
+                    VideoProperties.ValueType.PosX, VideoProperties.ValueType.PosY, VideoProperties.ValueType.Rot,
+                    VideoProperties.ValueType.ScaleX, VideoProperties.ValueType.ScaleY,
+                    VideoProperties.ValueType.PivotX, VideoProperties.ValueType.PivotY)));
             addKeyframeableField(fields, "Position X", selectedClip.videoProperties.valuePosX, VideoProperties.ValueType.PosX, selectedClip);
             addKeyframeableField(fields, "Position Y", selectedClip.videoProperties.valuePosY, VideoProperties.ValueType.PosY, selectedClip);
             addKeyframeableField(fields, "Rotation", selectedClip.videoProperties.valueRot, VideoProperties.ValueType.Rot, selectedClip);
@@ -285,7 +288,9 @@ public class PropertyPanel extends VBox {
             addKeyframeableField(fields, "Pivot X", selectedClip.videoProperties.valuePivotX, VideoProperties.ValueType.PivotX, selectedClip);
             addKeyframeableField(fields, "Pivot Y", selectedClip.videoProperties.valuePivotY, VideoProperties.ValueType.PivotY, selectedClip);
 
-            fields.getChildren().add(buildSectionDivider(I18n.t("Color & Effects")));
+            fields.getChildren().add(buildSectionDividerWithKey(I18n.t("Color & Effects"), selectedClip, java.util.Arrays.asList(
+                    VideoProperties.ValueType.Opacity, VideoProperties.ValueType.Speed, VideoProperties.ValueType.Hue,
+                    VideoProperties.ValueType.Saturation, VideoProperties.ValueType.Brightness, VideoProperties.ValueType.Temperature)));
             addKeyframeableField(fields, "Opacity", selectedClip.videoProperties.valueOpacity, VideoProperties.ValueType.Opacity, selectedClip);
             addKeyframeableField(fields, "Speed", selectedClip.videoProperties.valueSpeed, VideoProperties.ValueType.Speed, selectedClip);
             addKeyframeableField(fields, "Hue", selectedClip.videoProperties.valueHue, VideoProperties.ValueType.Hue, selectedClip);
@@ -1513,6 +1518,43 @@ public class PropertyPanel extends VBox {
                 }, null, null);
     }
 
+    /** A section title with one diamond for all its keyframeable properties: keys them all at the playhead, or removes those keys. */
+    private HBox buildSectionDividerWithKey(String label, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        HBox row = buildSectionDivider(label);
+        Button btn = new Button();
+        btn.getStyleClass().add("tool-button");
+        btn.setPadding(new Insets(4));
+        KeyDiamond diamond = new KeyDiamond();
+        diamond.setState(clip.keyframes.stateOfAll(clip, context.getCurrentTime(), types));
+        btn.setGraphic(diamond);
+        btn.setDisable(!playheadInside(clip, context.getCurrentTime()));
+        Tooltip.install(btn, new Tooltip(I18n.t("Keyframe all in this section")));
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            diamond.setState(clip.keyframes.stateOfAll(clip, time, types));
+            btn.setDisable(!playheadInside(clip, time));
+        });
+        btn.setOnAction(e -> {
+            float time = context.getCurrentTime();
+            if (!playheadInside(clip, time)) return;
+            KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+            int frameRate = context.getVideoSettings().frameRate;
+            context.executePropertyChange("Keyframe " + label, () -> {
+                clip.keyframes.toggleKeys(clip, time, types, frameRate);
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            }, () -> {
+                before.restore(clip);
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        row.getChildren().add(btn);
+        return row;
+    }
+
     private HBox buildSectionDivider(String label) {
         HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -1621,7 +1663,7 @@ public class PropertyPanel extends VBox {
             KeyframesSnapshot before = KeyframesSnapshot.of(clip);
             int frameRate = context.getVideoSettings().frameRate;
             context.executePropertyChange("Keyframe " + label, () -> {
-                clip.keyframes.toggleKey(clip, time, vType, frameRate);
+                clip.keyframes.toggleKeyLinked(clip, time, vType, frameRate);   // X/Y pairs key together while neither is animated
                 context.refreshTimelineUI();
                 context.saveProject();
                 context.updatePropertiesPane();

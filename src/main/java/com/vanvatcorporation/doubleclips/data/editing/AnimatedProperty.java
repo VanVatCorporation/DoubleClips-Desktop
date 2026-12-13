@@ -225,6 +225,63 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
         }
     }
 
+    // ---- linked pairs and sections --------------------------------------------------------------
+
+    /** Properties that are keyed together when neither of the pair is animated yet (the same pairs on every platform). */
+    private static final ValueType[][] LINKS = {
+            {ValueType.PosX, ValueType.PosY}, {ValueType.ScaleX, ValueType.ScaleY}, {ValueType.PivotX, ValueType.PivotY}};
+
+    /** The other half of a linked pair (X <-> Y), or null when the property has no partner. */
+    public static ValueType partnerOf(ValueType type) {
+        for (ValueType[] pair : LINKS) {
+            if (pair[0] == type) return pair[1];
+            if (pair[1] == type) return pair[0];
+        }
+        return null;
+    }
+
+    /**
+     * The diamond of a linked property. Removing a key removes only that property's. Adding one also keys the partner, but only when
+     * the partner has no keyframes at all: while one of the pair is animated the other is the user's to key or leave.
+     */
+    public void toggleKeyLinked(Clip clip, float playheadTime, ValueType type, int frameRate) {
+        if (getKeyframeAtTime(clip, playheadTime, type) != null) {
+            removeKey(clip, playheadTime, type);
+            return;
+        }
+        ValueType partner = partnerOf(type);
+        boolean keyPartner = partner != null && !isAnimated(partner);
+        float own = getValueAtTime(clip, playheadTime, type);
+        float other = partner == null ? 0f : getValueAtTime(clip, playheadTime, partner);
+        setKey(clip, playheadTime, type, own, frameRate);
+        if (keyPartner) setKey(clip, playheadTime, partner, other, frameRate);
+    }
+
+    /** The diamond of a whole section: at the playhead when every property has a key there, animated when any is, else none. */
+    public KeyState stateOfAll(Clip clip, float playheadTime, List<ValueType> types) {
+        boolean any = false, all = !types.isEmpty();
+        for (ValueType t : types) {
+            if (isAnimated(t)) any = true;
+            if (getKeyframeAtTime(clip, playheadTime, t) == null) all = false;
+        }
+        return all ? KeyState.AT_PLAYHEAD : any ? KeyState.ANIMATED : KeyState.NONE;
+    }
+
+    /** A section's diamond: every property has a key at the playhead -> remove them all; otherwise key the ones that lack one. */
+    public void toggleKeys(Clip clip, float playheadTime, List<ValueType> types, int frameRate) {
+        boolean all = !types.isEmpty();
+        for (ValueType t : types) if (getKeyframeAtTime(clip, playheadTime, t) == null) all = false;
+        if (all) {
+            for (ValueType t : types) removeKey(clip, playheadTime, t);
+            return;
+        }
+        List<Float> values = new ArrayList<>();
+        for (ValueType t : types) values.add(getValueAtTime(clip, playheadTime, t));
+        for (int i = 0; i < types.size(); i++) {
+            if (getKeyframeAtTime(clip, playheadTime, types.get(i)) == null) setKey(clip, playheadTime, types.get(i), values.get(i), frameRate);
+        }
+    }
+
     /** A new keyframe splits a curve: it takes the easing of the keyframe before it that holds the property. */
     private EasingType easingBefore(ValueType type, float localTime) {
         EasingType easing = EasingType.LINEAR;

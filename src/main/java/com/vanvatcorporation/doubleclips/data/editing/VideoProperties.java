@@ -27,7 +27,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
     // (see VolumeCurve); the two pivot fields are used by OpenGLEdit/FFmpegEdit.
     /** Normalized pivot X within the clip [0.0 = left ... 1.0 = right]. PosX/PosY is the canvas
      *  position of the clip's UNSCALED top-left; scale and rotation happen around this pivot.
-     *  Default 0.0 (top-left); Gson leaves it at the constructor default for older project JSON. */
+     *  Default 0.5 (the centre); Gson leaves it at the constructor default for older project JSON. */
     @Expose public float valuePivotX;
     @Expose public float valuePivotY;
     @Expose public float valueVolume;
@@ -68,8 +68,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valueSaturation = 1;
         this.valueBrightness = 0;
         this.valueTemperature = 6500;
-        this.valuePivotX = 0;
-        this.valuePivotY = 0;
+        this.valuePivotX = 0.5f;
+        this.valuePivotY = 0.5f;
         this.valueVolume = 1;
         this.valueStrength = 1;
         this.valueMotionBlur = ClipMotionBlur.DEFAULT_BLUR;

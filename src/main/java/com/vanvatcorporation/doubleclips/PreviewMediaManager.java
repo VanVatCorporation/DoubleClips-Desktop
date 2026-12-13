@@ -174,6 +174,8 @@ public final class PreviewMediaManager {
         boolean ok = false;
         String why = "";
         need.discard(); // a leftover of a run that was killed
+        if (need.target.getParentFile() != null) //noinspection ResultOfMethodCallIgnored
+            need.target.getParentFile().mkdirs(); // PreviewClips mirrors the sub-folders of Clips
         try {
             List<String> command = new ArrayList<>();
             command.add(ffmpeg);

@@ -1062,3 +1062,4 @@
 "Exported." = "Đã xuất.";
 "Exported. Importing this file (Assets or Animation packs > Import) installs the package." = "Đã xuất. Nhập tệp này (Tài nguyên hoặc Gói hoạt ảnh > Nhập) sẽ cài gói.";
 "Couldn't install the package" = "Không thể cài gói";
+"Keyframe all in this section" = "Khung hình chính cho cả nhóm này";

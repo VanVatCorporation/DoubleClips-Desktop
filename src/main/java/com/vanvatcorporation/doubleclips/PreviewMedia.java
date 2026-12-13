@@ -107,18 +107,21 @@ public final class PreviewMedia {
         return dot > 0 ? fileName.substring(0, dot) : fileName;
     }
 
-    /** A file in a Clips sub-folder ("Intro/a.mp4") has its preview files in the one flat PreviewClips folder ("Intro_a.mp4"). */
-    public static String flat(String fileName) { return fileName.replace('/', '_'); }
+    /**
+     * PreviewClips mirrors Clips: a file in a Clips sub-folder ("Intro/a.mp4") has its preview files in the same sub-folder of
+     * PreviewClips ("Intro/a.mp4", "Intro/a.wav", "Intro/a.mp4.jpg"). Only the separators are normalised to "/".
+     */
+    public static String nested(String fileName) { return fileName.replace('\\', '/'); }
 
     public static File directory(String projectPath) {
         return ProjectLibrary.previewDirectory(projectPath);
     }
 
-    public static File thumbnailFile(String projectPath, String fileName) { return new File(directory(projectPath), flat(fileName) + ".jpg"); }
+    public static File thumbnailFile(String projectPath, String fileName) { return new File(directory(projectPath), nested(fileName) + ".jpg"); }
 
-    public static File audioFile(String projectPath, String fileName) { return new File(directory(projectPath), stemOf(flat(fileName)) + ".wav"); }
+    public static File audioFile(String projectPath, String fileName) { return new File(directory(projectPath), stemOf(nested(fileName)) + ".wav"); }
 
-    public static File proxyFile(String projectPath, String fileName) { return new File(directory(projectPath), stemOf(flat(fileName)) + ".mp4"); }
+    public static File proxyFile(String projectPath, String fileName) { return new File(directory(projectPath), stemOf(nested(fileName)) + ".mp4"); }
 
     /** A made file: there, and not an empty leftover. */
     public static boolean isMade(File file) { return file.isFile() && file.length() > 0; }
