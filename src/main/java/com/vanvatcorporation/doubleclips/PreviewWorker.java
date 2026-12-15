@@ -145,6 +145,7 @@ public final class PreviewWorker {
                 log("GL " + glGetString(GL_VERSION) + " on " + glGetString(GL_RENDERER)
                         + " - preview " + previewW + "x" + previewH + " for canvas " + canvasW + "x" + canvasH
                         + (proxy ? ", proxy clips" : ", original clips"));
+                GpuProfile.probe("preview");
                 for (String problem : ClipAnimationAssets.loadAll()) log("Animation file problem - " + problem);
 
                 GlCompositor compositor = new GlCompositor(previewW, previewH);
@@ -376,10 +377,10 @@ public final class PreviewWorker {
             log(String.format(java.util.Locale.US,
                     "Preview playing: %.0f frames/s made; per frame %.2f ms = waiting for a request %.2f + layers %.2f"
                             + " + opening clips %.2f + decode wait %.2f + draw %.2f + read back %.2f + send %.2f + look-ahead %.2f;"
-                            + " clips opened ahead %d, on the spot %d",
+                            + " clips opened ahead %d, on the spot %d; %s",
                     frames / (playing / 1e9), playing / n / ms, wait / n / ms, compute / n / ms, open / n / ms,
                     decode / n / ms, draw / n / ms, read / n / ms, send / n / ms, ahead / n / ms,
-                    pool.openedInBackground, pool.openedOnTheSpot));
+                    pool.openedInBackground, pool.openedOnTheSpot, GpuProfile.window()));
             reset(pool);
         }
 

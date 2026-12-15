@@ -111,6 +111,7 @@ public class OpenGLExportWorker {
                 glfwMakeContextCurrent(window);
                 org.lwjgl.opengl.GL.createCapabilities();
                 log("GL " + glGetString(GL_VERSION) + " on " + glGetString(GL_RENDERER));
+                GpuProfile.probe("export");
 
                 GlCompositor compositor = new GlCompositor(width, height);
                 try {

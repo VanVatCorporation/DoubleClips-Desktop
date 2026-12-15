@@ -196,6 +196,13 @@ public final class OpenGLTimelineExporter {
         }
     }
 
+    /**
+     * Frames the GPU may still be drawing into encoder buffers while the loop starts the next one (zero copy). More than one
+     * keeps the GPU busy while the CPU waits on the oldest fence; LibavVideoEncoder's surface slots must be larger than this
+     * plus the frames queued at the encoder.
+     */
+    private static final int ZERO_COPY_FRAMES_IN_FLIGHT = 2;
+
     /** The canvas converted to NV12 and written into an IOSurface on the GPU, see GlYuv.SurfaceWriter. */
     public interface SurfaceTarget {
         /** Starts writing the finished canvas into {@code ioSurface}; returns a fence for {@link #await}. */
@@ -430,21 +437,28 @@ public final class OpenGLTimelineExporter {
         // Where the canvas goes, best first (each falls back to the next):
         //  1. read back as NV12 on the GPU into the in-process hardware encoder (no ffmpeg process, no pipe);
         //  2. read back as yuv420p (or RGBA) into an ffmpeg process through a pipe (software encoders: libx264).
-        // Opt-in only (DOUBLECLIPS_ZEROCOPY_ENCODE=1), macOS: drawn straight into VideoToolbox buffers the encoder takes as they
-        // are. Measured on an M1 Pro it was no faster (the hardware encoder itself is the limit, the copies already overlapped on
-        // their own threads) and it stalled now and then (the GPU and the encoder taking turns on the same buffers), so it is
-        // kept for testing, not used by default.
+        // macOS, on by default (DOUBLECLIPS_ZEROCOPY_ENCODE=0 turns it off): drawn straight into VideoToolbox buffers the encoder
+        // takes as they are, like the mobile apps. It used to be opt-in because it stalled now and then: every frame re-pointed the
+        // same two GL textures at the next IOSurface while the GPU was still drawing into the previous one. GlYuv.SurfaceWriter
+        // now keeps one set of textures per surface of the encoder's pool and binds each surface once.
         YuvReadback yuv = null;
         SurfaceTarget target = null;
         LibavVideoEncoder inProcess = null;
-        if (MacVideo.available() && "1".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
+        if (MacVideo.available() && !"0".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
             inProcess = LibavVideoEncoder.open(outputPath, width, height, frameRate, encoderArgs, true);
             if (inProcess != null) {
                 target = compositor.surfaceTarget();
                 boolean usable = target != null;
                 if (usable) {
                     try {
-                        inProcess.discard(inProcess.nextSurface());      // the pool's buffers must be IOSurfaces the GPU can draw into
+                        // The pool's buffers must be IOSurfaces the GPU can draw into: draw one frame into the first (the same
+                        // check every frame will pass through), so a driver that refuses shows up here and the export falls back.
+                        LibavVideoEncoder.Surface trial = inProcess.nextSurface();
+                        try {
+                            target.await(target.render(trial.ioSurface));
+                        } finally {
+                            inProcess.discard(trial);
+                        }
                     } catch (IOException | RuntimeException e) {
                         log(listener, "Zero-copy encoding unavailable: " + e.getMessage());
                         usable = false;
@@ -532,7 +546,7 @@ public final class OpenGLTimelineExporter {
                     long b = System.nanoTime();
                     inFlight.add(new Object[]{surface, target.render(surface.ioSurface)});
                     encoderWaitNanos = b - a;
-                    if (inFlight.size() > 1) {
+                    if (inFlight.size() > ZERO_COPY_FRAMES_IN_FLIGHT) {
                         Object[] oldest = inFlight.poll();
                         long c = System.nanoTime();
                         target.await((Long) oldest[1]);                         // waits only when the GPU is behind
@@ -574,8 +588,9 @@ public final class OpenGLTimelineExporter {
                     long open = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get() - openBase;
                     double ms = 1e6 * reportFrames;
                     log(listener, String.format(Locale.US,
-                            "timing per frame: %.2f ms total (%.0f fps) = opening clips %.2f + decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f",
-                            tFrame / ms, 1e9 * reportFrames / tFrame, open / ms, wait / ms, (tDraw - wait - open) / ms, tRead / ms, tWrite / ms));
+                            "timing per frame: %.2f ms total (%.0f fps) = opening clips %.2f + decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f; %s",
+                            tFrame / ms, 1e9 * reportFrames / tFrame, open / ms, wait / ms, (tDraw - wait - open) / ms, tRead / ms, tWrite / ms,
+                            GpuProfile.window()));
                     tFrame = tDraw = tRead = tWrite = 0;
                     reportFrames = 0;
                     waitBase = LibavFrameSource.WAIT_NANOS.get();

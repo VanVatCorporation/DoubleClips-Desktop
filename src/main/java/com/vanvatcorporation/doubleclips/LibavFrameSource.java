@@ -347,7 +347,10 @@ final class LibavFrameSource {
     private Object convertInto(AVFrame frame) throws InterruptedException {
         if (gpuMode && GpuFrames.enabled() && frame.hw_frames_ctx() != null && frame.format() == AV_PIX_FMT_VIDEOTOOLBOX) {
             long pixelBuffer = frame.data(3).address();
-            if (pixelBuffer != 0 && MacVideo.supported(MacVideo.pixelFormat(pixelBuffer))) return MacVideo.retain(pixelBuffer);
+            if (pixelBuffer != 0 && MacVideo.supported(MacVideo.pixelFormat(pixelBuffer))) {
+                GpuProfile.DECODE_ZERO_COPY.incrementAndGet();
+                return MacVideo.retain(pixelBuffer);
+            }
         }
         ByteBuffer target = free.take();
         if (convert(frame, target)) return target;
@@ -512,13 +515,17 @@ final class LibavFrameSource {
         AVFrame frame = source;
         if (source.hw_frames_ctx() != null) {             // a hardware frame: download it for the scaler
             av_frame_unref(software);
+            long downloadStart = System.nanoTime();
             if (av_hwframe_transfer_data(software, source, 0) < 0) {
                 error("couldn't download a hardware frame");
                 return false;
             }
+            GpuProfile.DECODE_DOWNLOADED.incrementAndGet();
+            GpuProfile.DECODE_DOWNLOAD_NANOS.addAndGet(System.nanoTime() - downloadStart);
             av_frame_copy_props(software, source);
             frame = software;
         }
+        if (source.hw_frames_ctx() == null) GpuProfile.DECODE_SOFTWARE.incrementAndGet();
         int srcFormat = frame.format();
         boolean fullRange = frame.color_range() == AVCOL_RANGE_JPEG;
         int space = frame.colorspace();

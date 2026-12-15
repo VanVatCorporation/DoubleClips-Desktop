@@ -268,7 +268,7 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
     }
 
     /** At most this many surfaces wait for the encoder: a slow encoder makes the loop wait instead of piling up buffers. */
-    private final java.util.concurrent.Semaphore surfaceSlots = new java.util.concurrent.Semaphore(4);
+    private final java.util.concurrent.Semaphore surfaceSlots = new java.util.concurrent.Semaphore(6);
 
     /** The next pixel buffer to draw into (its IOSurface); waits while the encoder is behind. */
     Surface nextSurface() throws IOException, InterruptedException {
