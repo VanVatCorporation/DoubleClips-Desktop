@@ -26,6 +26,8 @@ public interface PropertyContext {
      * flag is on, and lets go of it when it is off. The flag itself is already set. Default: nothing (no editor behind the panel).
      */
     default void applyReverse(Clip clip) {}
+    /** A slider drag: shows {@code props} for the clip in the preview without committing ({@code keyIndex} -1 = no keyframe). */
+    default void showLiveProperties(Clip clip, com.vanvatcorporation.doubleclips.data.editing.VideoProperties props, int keyIndex) {}
     void executePropertyChange(String name, Runnable redo, Runnable undo);
     void addPropertyUpdater(Runnable updater);
     Timeline getTimeline();

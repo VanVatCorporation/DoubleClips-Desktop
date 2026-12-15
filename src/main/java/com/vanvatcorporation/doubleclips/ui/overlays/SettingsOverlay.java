@@ -150,6 +150,9 @@ public class SettingsOverlay extends StackPane {
         importRow.getChildren().add(importSwitch);
         editingGroup.getChildren().addAll(durationRow, new Separator(), importRow);
 
+        VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
+        com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);
+
         // --- KEYBOARD SHORTCUTS ---
         VBox shortcutsGroup = createGroup(I18n.t("KEYBOARD SHORTCUTS"));
         HBox undoRow = createKeybindRow(I18n.t("Undo"), I18n.t("Shortcut to revert last action"), settings.undoKeybindProperty());
@@ -250,7 +253,7 @@ public class SettingsOverlay extends StackPane {
                 com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("privacy")));
         aboutGroup.getChildren().add(new HBox(18, appTerms, appPrivacy));
 
-        content.getChildren().addAll(generalGroup, editingGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, aboutGroup);
+        content.getChildren().addAll(generalGroup, editingGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, aboutGroup);
         scrollPane.setContent(content);
 
         settingsCard.getChildren().addAll(header, scrollPane);

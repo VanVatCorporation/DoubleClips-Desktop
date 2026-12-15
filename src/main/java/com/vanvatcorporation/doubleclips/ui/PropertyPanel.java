@@ -4,6 +4,8 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 
 import com.vanvatcorporation.doubleclips.AnimationChoices;
 import com.vanvatcorporation.doubleclips.ClipAnimation;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges.Range;
 import com.vanvatcorporation.doubleclips.data.editing.*;
 import com.vanvatcorporation.doubleclips.history.PropertyChangeCommand;
 import javafx.geometry.Insets;
@@ -63,6 +65,13 @@ public class PropertyPanel extends VBox {
         tabStrip.getStyleClass().add("editor-tab-strip");
         tabStrip.setVisible(false);
         tabStrip.setManaged(false);
+        PropertyRanges.revision.addListener(new javafx.beans.WeakInvalidationListener(rangesChanged));
+    }
+
+    private final javafx.beans.InvalidationListener rangesChanged = o -> rebuildLater();
+
+    private void rebuildLater() {
+        javafx.application.Platform.runLater(() -> context.updatePropertiesPane());
     }
 
     /** The tab strip to put above this panel (it lives outside the scroll area so it never scrolls away). */
@@ -176,6 +185,7 @@ public class PropertyPanel extends VBox {
         sectionTitle.getStyleClass().add("inspector-title");
 
         VBox fields = new VBox(10);
+        fields.getChildren().add(buildModeSwitch());
         fields.getChildren().add(buildSectionDivider(I18n.t("Basic")));
 
         fields.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
@@ -251,7 +261,7 @@ public class PropertyPanel extends VBox {
                 });
             }));
 
-            fields.getChildren().add(buildPropertyField(I18n.t("Font Size"), String.valueOf(selectedClip.fontSize), newValue -> {
+            Consumer<String> setFontSize = newValue -> {
                 try {
                     float val = Float.parseFloat(newValue);
                     float oldVal = selectedClip.fontSize;
@@ -266,7 +276,9 @@ public class PropertyPanel extends VBox {
                         context.saveProject();
                     });
                 } catch (Exception ignored) {}
-            }));
+            };
+            fields.getChildren().add(buildNumber(I18n.t("Font Size"), selectedClip.fontSize, Range.FONT_SIZE,
+                    setFontSize));
 
             addTextStyleFields(fields, selectedClip);
         }
@@ -283,6 +295,8 @@ public class PropertyPanel extends VBox {
             addKeyframeableField(fields, "Position X", selectedClip.videoProperties.valuePosX, VideoProperties.ValueType.PosX, selectedClip);
             addKeyframeableField(fields, "Position Y", selectedClip.videoProperties.valuePosY, VideoProperties.ValueType.PosY, selectedClip);
             addKeyframeableField(fields, "Rotation", selectedClip.videoProperties.valueRot, VideoProperties.ValueType.Rot, selectedClip);
+            fields.getChildren().add(buildTogglePropertyField(I18n.t("Uniform Scale"), PropertyRanges.isUniformScale(),
+                    PropertyRanges::setUniformScale));
             addKeyframeableField(fields, "Scale X", selectedClip.videoProperties.valueScaleX, VideoProperties.ValueType.ScaleX, selectedClip);
             addKeyframeableField(fields, "Scale Y", selectedClip.videoProperties.valueScaleY, VideoProperties.ValueType.ScaleY, selectedClip);
             addKeyframeableField(fields, "Pivot X", selectedClip.videoProperties.valuePivotX, VideoProperties.ValueType.PivotX, selectedClip);
@@ -824,12 +838,14 @@ public class PropertyPanel extends VBox {
     /** A labelled number box that clamps to [min, max] and edits one style field. */
     private VBox styleNumberField(Clip clip, String label, float value, float min, float max, String undoName,
                                   java.util.function.BiConsumer<TextStyleData, Float> setter) {
-        return buildPropertyField(label, numberText(value), text -> {
+        Consumer<String> apply = text -> {
             try {
                 float v = Math.max(min, Math.min(max, Float.parseFloat(text.trim())));
                 editTextStyle(clip, undoName, d -> setter.accept(d, v));
             } catch (NumberFormatException ignored) {}
-        });
+        };
+        if (PropertyRanges.isAdvanced()) return buildPropertyField(label, numberText(value), apply);
+        return new PropertySlider(label, value, min, max, 0, null, v -> apply.accept(String.valueOf(v)));
     }
 
     private void addSectionLabel(VBox fields, String label) {
@@ -1225,32 +1241,171 @@ public class PropertyPanel extends VBox {
     private void addKeyframeableField(VBox parent, String label, float currentVal, VideoProperties.ValueType type, Clip clip) {
         // Show the value at the playhead (an animated property's static value is not what is on screen).
         float shown = clip.keyframes != null ? clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type) : currentVal;
-        parent.getChildren().add(buildKeyframeablePropertyField(label, String.valueOf(shown), newValue -> {
-            try {
-                float val = Float.parseFloat(newValue);
-                float time = context.getCurrentTime();
-                float oldVal = clip.keyframes.getValueAtTime(clip, time, type);
-                if (val == oldVal) return;
-                if (clip.keyframes.isAnimated(type) && !playheadInside(clip, time)) return; // nowhere to put a keyframe
-                KeyframesSnapshot before = KeyframesSnapshot.of(clip);
-                int frameRate = context.getVideoSettings().frameRate;
-                // Speed changes how long the clip plays the source: the timeline length follows (video / audio), like iOS.
-                final boolean refit = type == VideoProperties.ValueType.Speed && (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO);
-                final float oldDuration = clip.duration;
-                context.executePropertyChange("Change " + label, () -> {
-                    if (clip.keyframes.isAnimated(type)) clip.keyframes.setKey(clip, time, type, val, frameRate);
-                    else clip.videoProperties.setValue(val, type);
-                    if (refit) clip.refitDuration();
-                    context.refreshTimelineUI();
-                    context.saveProject();
-                }, () -> {
-                    before.restore(clip);
-                    if (refit) clip.duration = oldDuration;
-                    context.refreshTimelineUI();
-                    context.saveProject();
-                });
-            } catch (Exception ignored) {}
-        }, clip, type));
+        if (PropertyRanges.isAdvanced()) {
+            parent.getChildren().add(buildKeyframeablePropertyField(label, String.valueOf(shown), newValue -> {
+                try {
+                    float val = Float.parseFloat(newValue.trim().replace(',', '.'));
+                    float old = clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type);
+                    // Leaving a box that only shows the value rounded must not count as an edit
+                    if (!Float.isFinite(val) || val == old || newValue.equals(shortNumber(old))) return;
+                    commitValues(clip, label, edit(clip, type, val, context.getCurrentTime()));
+                } catch (NumberFormatException ignored) {}
+            }, clip, type));
+            return;
+        }
+        Range range = rangeOf(type);
+        float min = range.min(), max = range.max();
+        if (range == Range.POSITION) {
+            VideoSettings vs = context.getVideoSettings();
+            float side = type == VideoProperties.ValueType.PosX ? vs.videoWidth : vs.videoHeight;
+            min *= side;
+            max *= side;
+        }
+        final SliderDrag drag = new SliderDrag(clip);
+        // Speed changes the clip's length, so it is applied on release only
+        Consumer<Float> live = type == VideoProperties.ValueType.Speed ? null : v -> drag.preview(type, v);
+        PropertySlider slider = new PropertySlider(label, shown, min, max, range.decimals, live,
+                v -> drag.commit(label, type, v));
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            if (clip.keyframes != null) slider.show(clip.keyframes.getValueAtTime(clip, time, type));
+        });
+        parent.getChildren().add(new HBox(8, slider, buildKeyButton(label, clip, type)));
+    }
+
+    private static Range rangeOf(VideoProperties.ValueType type) {
+        return switch (type) {
+            case PosX, PosY -> Range.POSITION;
+            case Rot -> Range.ROTATION;
+            case ScaleX, ScaleY -> Range.SCALE;
+            case PivotX, PivotY -> Range.PIVOT;
+            case Speed -> Range.SPEED;
+            case Hue -> Range.HUE;
+            case Saturation -> Range.SATURATION;
+            case Brightness -> Range.BRIGHTNESS;
+            case Temperature -> Range.TEMPERATURE;
+            default -> Range.OPACITY;
+        };
+    }
+
+    /** What an edit of one property changes: itself, plus the other scale axis when Uniform Scale is on (ratio kept). */
+    private java.util.Map<VideoProperties.ValueType, Float> edit(Clip clip, VideoProperties.ValueType type, float val, float time) {
+        java.util.Map<VideoProperties.ValueType, Float> values = new java.util.EnumMap<>(VideoProperties.ValueType.class);
+        values.put(type, val);
+        boolean scale = type == VideoProperties.ValueType.ScaleX || type == VideoProperties.ValueType.ScaleY;
+        if (scale && PropertyRanges.isUniformScale()) {
+            VideoProperties.ValueType other = type == VideoProperties.ValueType.ScaleX
+                    ? VideoProperties.ValueType.ScaleY : VideoProperties.ValueType.ScaleX;
+            float old = clip.keyframes.getValueAtTime(clip, time, type);
+            float otherOld = clip.keyframes.getValueAtTime(clip, time, other);
+            values.put(other, Math.abs(old) < 1e-4f ? val : otherOld * (val / old));
+        }
+        return values;
+    }
+
+    /** One undo step: a key at the playhead for the animated properties, the plain value for the others. */
+    private void commitValues(Clip clip, String label, java.util.Map<VideoProperties.ValueType, Float> values) {
+        float time = context.getCurrentTime();
+        boolean animated = values.keySet().stream().anyMatch(clip.keyframes::isAnimated);
+        if (animated && !playheadInside(clip, time)) return; // nowhere to put a keyframe
+        KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+        int frameRate = context.getVideoSettings().frameRate;
+        // Speed changes how long the clip plays the source: the timeline length follows (video / audio), like iOS.
+        final boolean refit = values.containsKey(VideoProperties.ValueType.Speed)
+                && (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO);
+        final float oldDuration = clip.duration;
+        context.executePropertyChange("Change " + label, () -> {
+            values.forEach((t, v) -> {
+                if (clip.keyframes.isAnimated(t)) clip.keyframes.setKey(clip, time, t, v, frameRate);
+                else clip.videoProperties.setValue(v, t);
+            });
+            if (refit) clip.refitDuration();
+            context.refreshTimelineUI();
+            context.saveProject();
+        }, () -> {
+            before.restore(clip);
+            if (refit) clip.duration = oldDuration;
+            context.refreshTimelineUI();
+            context.saveProject();
+        });
+    }
+
+    /** A slider drag: streamed to the preview while held, then taken back and committed as one undo step. */
+    private final class SliderDrag {
+        private final Clip clip;
+        private KeyframesSnapshot before;
+
+        SliderDrag(Clip clip) { this.clip = clip; }
+
+        void preview(VideoProperties.ValueType type, float val) {
+            float time = context.getCurrentTime();
+            java.util.Set<VideoProperties.ValueType> types = edit(clip, type, val, time).keySet();
+            if (types.stream().anyMatch(clip.keyframes::isAnimated) && !playheadInside(clip, time)) return;
+            if (before == null) {
+                before = KeyframesSnapshot.of(clip);
+                // Like the canvas gizmo: an animated property needs a key here before it can be previewed
+                boolean inserted = false;
+                for (VideoProperties.ValueType t : types) {
+                    if (clip.keyframes.isAnimated(t) && clip.keyframes.getKeyframeAtTime(clip, time, t) == null) {
+                        clip.keyframes.setKey(clip, time, t, clip.keyframes.getValueAtTime(clip, time, t),
+                                context.getVideoSettings().frameRate);
+                        inserted = true;
+                    }
+                }
+                if (inserted) context.syncPreview();
+            }
+            // The uniform ratio comes from the current values, so it survives every step of the drag
+            java.util.Map<VideoProperties.ValueType, Float> values = edit(clip, type, val, time);
+            VideoProperties look = new VideoProperties(clip.videoProperties);
+            for (VideoProperties.ValueType t : VideoProperties.ValueType.CHANNELS) {
+                if (clip.keyframes.isAnimated(t)) look.setValue(clip.keyframes.getValueAtTime(clip, time, t), t);
+            }
+            values.forEach((t, v) -> look.setValue(v, t));
+            Keyframe key = clip.keyframes.getKeyframeAtTime(clip, time, type);
+            context.showLiveProperties(clip, look, key == null ? -1 : clip.keyframes.keyframes.indexOf(key));
+        }
+
+        void commit(String label, VideoProperties.ValueType type, float val) {
+            boolean previewed = before != null;
+            if (previewed) before.restore(clip); // the legacy preview writes into the clip itself
+            before = null;
+            commitValues(clip, label, edit(clip, type, val, context.getCurrentTime()));
+            if (previewed) context.syncPreview();
+            if (clip.keyframes.isAnimated(type)) rebuildLater(); // the keyframe list changed
+        }
+    }
+
+    private HBox buildModeSwitch() {
+        ToggleGroup group = new ToggleGroup();
+        HBox row = new HBox(4);
+        for (boolean advanced : new boolean[]{false, true}) {
+            ToggleButton b = new ToggleButton(I18n.t(advanced ? "Advanced" : "Simple"));
+            b.setToggleGroup(group);
+            b.getStyleClass().add("inspector-tab");
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setSelected(PropertyRanges.isAdvanced() == advanced);
+            b.setOnAction(e -> {
+                b.setSelected(true);
+                if (PropertyRanges.isAdvanced() == advanced) return;
+                PropertyRanges.setAdvanced(advanced);
+                rebuildLater();
+            });
+            row.getChildren().add(b);
+        }
+        return row;
+    }
+
+    private VBox buildNumber(String label, float value, Range range, Consumer<String> apply) {
+        if (PropertyRanges.isAdvanced()) return buildPropertyField(label, String.valueOf(value), apply);
+        return new PropertySlider(label, value, range.min(), range.max(), range.decimals, null,
+                v -> apply.accept(String.valueOf(v)));
+    }
+
+    private static String shortNumber(float v) {
+        if (v == (long) v) return String.valueOf((long) v);
+        return String.format("%.2f", v).replaceAll("0*$", "").replaceAll("\\.$", "");
     }
 
     private VBox buildKeyframesSection(Clip clip) {
@@ -1632,6 +1787,15 @@ public class PropertyPanel extends VBox {
         HBox.setHgrow(fieldBox, Priority.ALWAYS);
         TextField tf = (TextField) fieldBox.getUserData();
 
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            if (clip.keyframes != null && !tf.isFocused()) tf.setText(shortNumber(clip.keyframes.getValueAtTime(clip, time, vType)));
+        });
+
+        return new HBox(8, fieldBox, buildKeyButton(label, clip, vType));
+    }
+
+    private Button buildKeyButton(String label, Clip clip, VideoProperties.ValueType vType) {
         // The diamond: hollow = not animated, half = animated but no keyframe at the playhead,
         // filled purple = this property has a keyframe at the playhead.
         Button kfBtn = new Button();
@@ -1646,13 +1810,6 @@ public class PropertyPanel extends VBox {
 
         context.addPropertyUpdater(() -> {
             float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
-            if (clip.keyframes != null && !tf.isFocused()) {
-                float interpolated = clip.keyframes.getValueAtTime(clip, time, vType);
-                String displayStr = (interpolated == (long) interpolated)
-                    ? String.format("%d", (long) interpolated)
-                    : String.format("%.2f", interpolated).replaceAll("0*$", "").replaceAll("\\.$", "");
-                tf.setText(displayStr);
-            }
             diamond.setState(clip.keyframes.stateAt(clip, time, vType));
             kfBtn.setDisable(!playheadInside(clip, time));
         });
@@ -1675,7 +1832,7 @@ public class PropertyPanel extends VBox {
             });
         });
 
-        return new HBox(8, fieldBox, kfBtn);
+        return kfBtn;
     }
 
     private HBox buildTogglePropertyField(String label, boolean isSelected, Consumer<Boolean> onUpdate) {

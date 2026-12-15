@@ -18,6 +18,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 import java.util.Locale;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges;
 
 /**
  * The "Audio Volume" row of a video / audio clip's Properties tab, with the keyframe diamond beside it (the iOS design):
@@ -73,7 +74,17 @@ final class AudioVolumeRow {
 
         HBox row = new HBox(8, field, keyButton);
         row.setAlignment(Pos.CENTER_LEFT);
-        return new VBox(4, label, row);
+        if (PropertyRanges.isAdvanced()) return new VBox(4, label, row);
+
+        PropertySlider slider = new PropertySlider(I18n.t("Audio Volume"), valueAt(clip, shownTime),
+                PropertyRanges.Range.VOLUME.min(), PropertyRanges.Range.VOLUME.max(), PropertyRanges.Range.VOLUME.decimals,
+                null, v -> {
+                    field.setText(String.valueOf(v));
+                    commitValue(clip, field);
+                });
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        context.addPropertyUpdater(() -> slider.show(valueAt(clip, shownTime())));
+        return new VBox(new HBox(8, slider, keyButton));
     }
 
     // ---- reading -------------------------------------------------------------------------------

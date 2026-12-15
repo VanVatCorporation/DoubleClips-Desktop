@@ -91,6 +91,11 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     @Override
+    public void showLiveProperties(Clip clip, com.vanvatcorporation.doubleclips.data.editing.VideoProperties props, int keyIndex) {
+        if (timelineRenderer != null) timelineRenderer.showLiveProperties(clip, props, keyIndex, currentTime);
+    }
+
+    @Override
     public void syncPreview() { timelineRenderer.syncWorker(currentTime); }
     @Override
     public void showLiveChromaKeys(Clip clip, java.util.List<com.vanvatcorporation.doubleclips.data.editing.ChromaKey> keys) {

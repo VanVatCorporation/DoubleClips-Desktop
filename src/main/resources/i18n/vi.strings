@@ -1065,3 +1065,14 @@
 "Exported. Importing this file (Assets or Animation packs > Import) installs the package." = "Đã xuất. Nhập tệp này (Tài nguyên hoặc Gói hoạt ảnh > Nhập) sẽ cài gói.";
 "Couldn't install the package" = "Không thể cài gói";
 "Keyframe all in this section" = "Khung hình chính cho cả nhóm này";
+
+/* Simple / Advanced properties */
+"Simple" = "Đơn giản";
+"Advanced" = "Nâng cao";
+"Uniform Scale" = "Tỉ lệ đồng đều";
+"PROPERTY SLIDERS" = "THANH TRƯỢT THUỘC TÍNH";
+"Slider limits of the Properties tab in Simple mode" = "Giới hạn thanh trượt của thẻ Thuộc tính ở chế độ Đơn giản";
+"Reset ranges" = "Đặt lại giới hạn";
+"Position (x canvas size, both ways)" = "Vị trí (x kích thước khung, cả hai phía)";
+"Scale" = "Tỉ lệ";
+"Pivot" = "Điểm neo";
