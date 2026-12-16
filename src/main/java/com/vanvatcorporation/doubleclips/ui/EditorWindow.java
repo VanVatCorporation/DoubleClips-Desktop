@@ -279,6 +279,16 @@ public class EditorWindow extends Stage implements PropertyContext {
     private double lastDragSceneX;
     private double lastDragSceneY;
 
+    /**
+     * Press and hold on the ruler: the playhead follows the mouse (wherever it is, even far outside the ruler) and only lands
+     * when the button is released. {@code rulerScrubbing} = the button is down on the ruler, {@code rulerDragged} = the mouse
+     * has moved far enough for it to be a drag and not a click.
+     */
+    private boolean rulerScrubbing;
+    private boolean rulerDragged;
+    private double rulerPressSceneX;
+    private double rulerPressSceneY;
+
     private final com.vanvatcorporation.doubleclips.ReverseManager reverseManager;
     /** Makes the missing PreviewClips files (preview sound, thumbnails, and the video proxies while "Use proxy clips" is on). */
     private final com.vanvatcorporation.doubleclips.PreviewMediaManager previewMedia;
@@ -397,6 +407,20 @@ public class EditorWindow extends Stage implements PropertyContext {
             if (AppSettings.getInstance().isRecordingKeybind())
                 return;
 
+            // The playhead is being dragged on the ruler: Esc drops the drag (the playhead stays where it was), and the
+            // other plain keys must not start playback or move things underneath it.
+            if (rulerScrubbing && rulerDragged) {
+                if (event.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                    cancelRulerScrub();
+                    event.consume();
+                    return;
+                }
+                if (!event.isShortcutDown() && !event.isControlDown() && !event.isMetaDown() && !event.isAltDown()) {
+                    event.consume();
+                    return;
+                }
+            }
+
             // The Source view is up: I / O set the in / out points, Esc goes back to the whole file
             if (sourcePreview != null && sourcePreview.handleKey(event)) {
                 event.consume();
@@ -439,6 +463,10 @@ public class EditorWindow extends Stage implements PropertyContext {
             } else if (matchesKeybind(settings.getGroupKeybind(), event)) {
                 handleGroup();
                 event.consume();
+            } else if (matchesKeybind(settings.getPrevFrameKeybind(), event)) {
+                if (!frameStepKeyBusy(event)) { stepFrame(-1); event.consume(); }
+            } else if (matchesKeybind(settings.getNextFrameKeybind(), event)) {
+                if (!frameStepKeyBusy(event)) { stepFrame(1); event.consume(); }
             }
         };
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, shortcutFilter);
@@ -582,7 +610,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         edgeScrollTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
-                if ((edgeScrollVelocity == 0 && edgeScrollVelocityY == 0) || (activeDrag.ghost == null && !marqueeActive)) {
+                if ((edgeScrollVelocity == 0 && edgeScrollVelocityY == 0) || (activeDrag.ghost == null && !marqueeActive && !rulerScrubbing)) {
                     stop();
                     return;
                 }
@@ -611,6 +639,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
                 // Keep the ghost / marquee in sync with the mouse scene position as we scroll
                 if (marqueeActive) updateMarquee(lastDragSceneX, lastDragSceneY);
+                else if (rulerScrubbing) updateRulerScrub(lastDragSceneX, lastDragSceneY);   // the time under the mouse moves as the ruler scrolls
                 else updateActiveDragGhost(lastDragSceneX, lastDragSceneY);
             }
         };
@@ -751,6 +780,30 @@ public class EditorWindow extends Stage implements PropertyContext {
         }
 
         if (edgeScrollVelocity != 0 || edgeScrollVelocityY != 0) edgeScrollTimer.start();
+        else edgeScrollTimer.stop();
+    }
+
+    /**
+     * The edge scroll of a ruler scrub, like the one of a clip drag, but it keeps going at full speed while the mouse is far
+     * outside the timeline (a scrub is meant to be thrown way past the edge) and never scrolls vertically.
+     */
+    private void checkRulerEdgeScroll(double sceneX) {
+        lastDragSceneX = sceneX;
+        double vx = tracksScrollPane.sceneToLocal(sceneX, 0).getX();
+        double vw = tracksScrollPane.getViewportBounds().getWidth();
+        double threshold = 60.0;
+        double maxSpeed = 14.0; // pixels per frame
+
+        if (vx < threshold) {                       // near, or beyond, the left edge
+            edgeScrollVelocity = -maxSpeed * Math.min(1.0, (threshold - vx) / threshold);
+        } else if (vx > vw - threshold) {           // near, or beyond, the right edge
+            edgeScrollVelocity = maxSpeed * Math.min(1.0, (threshold - (vw - vx)) / threshold);
+        } else {
+            edgeScrollVelocity = 0;
+        }
+        edgeScrollVelocityY = 0;
+
+        if (edgeScrollVelocity != 0) edgeScrollTimer.start();
         else edgeScrollTimer.stop();
     }
 
@@ -900,7 +953,8 @@ public class EditorWindow extends Stage implements PropertyContext {
 
         // Position relative to viewport left edge
         // While playing the clock is between frames: draw the line on the frame being shown, like the preview.
-        float shownTime = isPlaying ? floorToFrame(currentTime) : currentTime;
+        float shownTime = (rulerScrubbing && rulerDragged && tempTime >= 0) ? tempTime   // being dragged on the ruler: it follows the mouse
+                : isPlaying ? floorToFrame(currentTime) : currentTime;
         playheadLine.setTranslateX(shownTime * pixelsPerSecond - scrollX);
 
         if (tempTime >= 0) {
@@ -2564,10 +2618,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         });
         // Start / one frame back / [play] / one frame on / end
         Button toStartBtn = transportButton(MaterialDesignS.SKIP_PREVIOUS, I18n.t("Go to start"), () -> seekFromTransport(0f));
-        Button frameBackBtn = transportButton(MaterialDesignS.STEP_BACKWARD, I18n.t("Previous frame"),
-                () -> seekFromTransport(snapToFrame(currentTime) - 1f / Math.max(1, videoSettings.frameRate)));
-        Button frameNextBtn = transportButton(MaterialDesignS.STEP_FORWARD, I18n.t("Next frame"),
-                () -> seekFromTransport(snapToFrame(currentTime) + 1f / Math.max(1, videoSettings.frameRate)));
+        Button frameBackBtn = transportButton(MaterialDesignS.STEP_BACKWARD, I18n.t("Previous frame"), () -> stepFrame(-1));
+        Button frameNextBtn = transportButton(MaterialDesignS.STEP_FORWARD, I18n.t("Next frame"), () -> stepFrame(1));
         Button toEndBtn = transportButton(MaterialDesignS.SKIP_NEXT, I18n.t("Go to end"), () -> seekFromTransport(timeline.duration));
         HBox transport = new HBox(4, toStartBtn, frameBackBtn, playBtn, frameNextBtn, toEndBtn);
         transport.setAlignment(Pos.CENTER);
@@ -2834,8 +2886,8 @@ public class EditorWindow extends Stage implements PropertyContext {
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             switch (e.getCode()) {
                 case SPACE -> { triggerPlayAction(); e.consume(); }
-                case LEFT -> { seekFromTransport(snapToFrame(currentTime) - 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
-                case RIGHT -> { seekFromTransport(snapToFrame(currentTime) + 1f / Math.max(1, videoSettings.frameRate)); e.consume(); }
+                case LEFT -> { stepFrame(-1); e.consume(); }
+                case RIGHT -> { stepFrame(1); e.consume(); }
                 case F -> { leave.run(); e.consume(); }
                 default -> { }
             }
@@ -3109,6 +3161,28 @@ public class EditorWindow extends Stage implements PropertyContext {
         b.setTooltip(new Tooltip(tip));
         b.setOnAction(e -> action.run());
         return b;
+    }
+
+    /** One frame back ({@code -1}) or on ({@code +1}) from the frame the playhead is on: the transport's frame buttons and the arrow keys. */
+    private void stepFrame(int frames) {
+        seekFromTransport(snapToFrame(currentTime) + frames / (float) Math.max(1, videoSettings.frameRate));
+    }
+
+    /**
+     * True when a frame-step key should be left alone: the Source view is up (it has its own timeline), or a control that
+     * itself uses the arrow keys has the focus (a slider, a list, a menu button...). Only checked for keys without a modifier.
+     */
+    private boolean frameStepKeyBusy(javafx.scene.input.KeyEvent event) {
+        if (sourcePreview != null && sourcePreview.isActive()) return true;
+        if (event.isShortcutDown() || event.isControlDown() || event.isMetaDown() || event.isAltDown()) return false;
+        javafx.scene.Node n = event.getTarget() instanceof javafx.scene.Node ? (javafx.scene.Node) event.getTarget() : null;
+        for (; n != null; n = n.getParent()) {
+            if (n instanceof javafx.scene.control.Slider || n instanceof javafx.scene.control.ListView
+                    || n instanceof javafx.scene.control.TreeView || n instanceof javafx.scene.control.TableView
+                    || n instanceof javafx.scene.control.ComboBox || n instanceof javafx.scene.control.ChoiceBox
+                    || n instanceof javafx.scene.control.Spinner || n instanceof javafx.scene.control.TabPane) return true;
+        }
+        return false;
     }
 
     /** The transport's start / end / frame buttons: playback stops, and the playhead lands on a whole frame inside the project. */
@@ -3942,10 +4016,77 @@ public class EditorWindow extends Stage implements PropertyContext {
                 timelineRenderer.updateTime(tempTime, true);
             }
         });
-        ruler.setOnMouseExited(e -> endRulerScrub());
-        ruler.setOnMouseClicked(e -> {
-            updateCurrentTime(snapToFrame((float) (e.getX() / pixelsPerSecond)));   // the playhead lands on a whole frame
+        ruler.setOnMouseExited(e -> { if (!rulerScrubbing) endRulerScrub(); });
+
+        // Press and hold: drag the playhead around. The mouse is followed wherever it goes (JavaFX keeps sending the drag to the
+        // ruler even far outside it), the timeline scrolls at its edges like a clip drag, and the playhead only lands when the
+        // button is released. A plain click is the same press and release on one spot: the playhead lands there.
+        ruler.setOnMousePressed(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+            rulerScrubbing = true;
+            rulerDragged = false;
+            rulerPressSceneX = e.getSceneX();
+            rulerPressSceneY = e.getSceneY();
+            lastDragSceneX = e.getSceneX();
+            lastDragSceneY = e.getSceneY();
+            e.consume();
         });
+        ruler.setOnMouseDragged(e -> {
+            if (!rulerScrubbing) return;
+            if (!rulerDragged) {
+                if (Math.abs(e.getSceneX() - rulerPressSceneX) < 3 && Math.abs(e.getSceneY() - rulerPressSceneY) < 3) return;   // still a click
+                rulerDragged = true;
+                tempTime = -1;   // the hover value is dropped so the first drag frame always redraws the playhead
+                // Dragging takes over the preview: playback stops, and the Source view (if up) gives way to the project
+                if (sourcePreview != null && sourcePreview.isActive()) sourcePreview.showProject();
+                if (isPlaying) triggerPlayAction();
+            }
+            lastDragSceneX = e.getSceneX();
+            lastDragSceneY = e.getSceneY();
+            updateRulerScrub(e.getSceneX(), e.getSceneY());
+            checkRulerEdgeScroll(e.getSceneX());
+            e.consume();
+        });
+        ruler.setOnMouseReleased(e -> {
+            if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY || !rulerScrubbing) return;
+            float landed = snapToFrame(rulerTimeAtScene(e.getSceneX(), e.getSceneY()));   // a whole frame
+            rulerScrubbing = false;
+            rulerDragged = false;
+            edgeScrollVelocity = 0;
+            edgeScrollTimer.stop();
+            ghostPlayheadLine.setVisible(false);
+            tempTime = -1;
+            updateCurrentTime(landed);
+            e.consume();
+        });
+    }
+
+    /** The time (seconds) at a point of the window, read along the ruler (not clamped to it: the mouse may be anywhere). */
+    private float rulerTimeAtScene(double sceneX, double sceneY) {
+        javafx.scene.Node content = rulerScrollPane.getContent();
+        if (content == null) return currentTime;
+        double x = content.sceneToLocal(sceneX, sceneY).getX();
+        return (float) (Math.max(0, x) / pixelsPerSecond);
+    }
+
+    /** While the playhead is dragged on the ruler: the preview, the time and the playhead line show the frame under the mouse. */
+    private void updateRulerScrub(double sceneX, double sceneY) {
+        float t = snapToFrame(rulerTimeAtScene(sceneX, sceneY));
+        ghostPlayheadLine.setVisible(false);   // the playhead itself is what moves now
+        if (tempTime >= 0 && Math.abs(t - tempTime) < 1e-6f) return;   // same frame as a moment ago
+        tempTime = t;
+        currentTimeLabel.setText(formatTimecode(t));
+        updatePlayheadPosition();
+        if (timelineRenderer != null) timelineRenderer.updateTime(t, true);
+    }
+
+    /** Esc during a ruler drag: nothing lands, the playhead and the preview go back to where they were. */
+    private void cancelRulerScrub() {
+        rulerScrubbing = false;
+        rulerDragged = false;
+        edgeScrollVelocity = 0;
+        edgeScrollTimer.stop();
+        endRulerScrub();
     }
 
     private void addNewTrack(String name) {

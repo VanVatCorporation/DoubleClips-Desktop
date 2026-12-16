@@ -48,6 +48,8 @@ public class AppSettings {
     private final StringProperty pasteKeybind = new SimpleStringProperty();
     private final StringProperty groupKeybind = new SimpleStringProperty();
     private final StringProperty ungroupKeybind = new SimpleStringProperty();
+    private final StringProperty prevFrameKeybind = new SimpleStringProperty();
+    private final StringProperty nextFrameKeybind = new SimpleStringProperty();
 
     private AppSettings() {
         prefs = Preferences.userNodeForPackage(AppSettings.class);
@@ -74,6 +76,8 @@ public class AppSettings {
         pasteKeybind.set(prefs.get("paste_keybind", "Shortcut+V"));
         groupKeybind.set(prefs.get("group_keybind", "Shortcut+G"));
         ungroupKeybind.set(prefs.get("ungroup_keybind", "Shortcut+Shift+G"));
+        prevFrameKeybind.set(prefs.get("prev_frame_keybind", "LEFT"));
+        nextFrameKeybind.set(prefs.get("next_frame_keybind", "RIGHT"));
 
         // Save on change
         themeMode.addListener((obs, oldVal, newVal) -> prefs.put("theme_mode", newVal));
@@ -97,6 +101,8 @@ public class AppSettings {
         pasteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("paste_keybind", newVal));
         groupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("group_keybind", newVal));
         ungroupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("ungroup_keybind", newVal));
+        prevFrameKeybind.addListener((obs, oldVal, newVal) -> prefs.put("prev_frame_keybind", newVal));
+        nextFrameKeybind.addListener((obs, oldVal, newVal) -> prefs.put("next_frame_keybind", newVal));
     }
 
     public static AppSettings getInstance() {
@@ -232,4 +238,14 @@ public class AppSettings {
     public String getUngroupKeybind() { return ungroupKeybind.get(); }
     public void setUngroupKeybind(String value) { ungroupKeybind.set(value); }
     public StringProperty ungroupKeybindProperty() { return ungroupKeybind; }
+
+    /** Moves the playhead one frame back (the transport's "Previous frame" button). */
+    public String getPrevFrameKeybind() { return prevFrameKeybind.get(); }
+    public void setPrevFrameKeybind(String value) { prevFrameKeybind.set(value); }
+    public StringProperty prevFrameKeybindProperty() { return prevFrameKeybind; }
+
+    /** Moves the playhead one frame on (the transport's "Next frame" button). */
+    public String getNextFrameKeybind() { return nextFrameKeybind.get(); }
+    public void setNextFrameKeybind(String value) { nextFrameKeybind.set(value); }
+    public StringProperty nextFrameKeybindProperty() { return nextFrameKeybind; }
 }

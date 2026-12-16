@@ -162,12 +162,16 @@ public class SettingsOverlay extends StackPane {
         HBox pasteRow = createKeybindRow(I18n.t("Paste"), I18n.t("Shortcut to paste elements"), settings.togglePasteProperty());
         HBox groupRow = createKeybindRow(I18n.t("Group"), I18n.t("Shortcut to group the selected clips"), settings.groupKeybindProperty());
         HBox ungroupRow = createKeybindRow(I18n.t("Ungroup"), I18n.t("Shortcut to ungroup the selected clips"), settings.ungroupKeybindProperty());
+        HBox prevFrameRow = createKeybindRow(I18n.t("Previous frame"), I18n.t("Shortcut to move the playhead one frame back"), settings.prevFrameKeybindProperty());
+        HBox nextFrameRow = createKeybindRow(I18n.t("Next frame"), I18n.t("Shortcut to move the playhead one frame on"), settings.nextFrameKeybindProperty());
         shortcutsGroup.getChildren().addAll(
                 undoRow, new Separator(),
                 redoRow, new Separator(),
                 deleteRow, new Separator(),
                 selectAllRow, new Separator(),
                 togglePlayRow, new Separator(),
+                prevFrameRow, new Separator(),
+                nextFrameRow, new Separator(),
                 copyRow, new Separator(),
                 cutRow, new Separator(),
                 pasteRow, new Separator(),

@@ -330,6 +330,8 @@
 "Ungroup" = "Bỏ nhóm";
 "Shortcut to group the selected clips" = "Phím tắt để nhóm các clip đã chọn";
 "Shortcut to ungroup the selected clips" = "Phím tắt để bỏ nhóm các clip đã chọn";
+"Shortcut to move the playhead one frame back" = "Phím tắt để đưa đầu phát lùi một khung hình";
+"Shortcut to move the playhead one frame on" = "Phím tắt để đưa đầu phát tiến một khung hình";
 "Auto captions" = "Phụ đề tự động";
 "Spoken language" = "Ngôn ngữ nói";
 "Auto-detect" = "Tự nhận diện";
