@@ -411,8 +411,32 @@ public class ExportWindow extends Stage {
                     return;
                 }
 
-                String audioCmd = OpenGLEditNative.buildAudioOnlyCommand(settings, timeline, project);
-                if (!audioCmd.contains("[aout]")) {
+                // Sound: decoded per source file (plain decode jobs), mixed natively with the preview's own mixer (no FFmpeg graph),
+                // then muxed with the video (FFmpeg only encodes the finished mix to AAC).
+                Platform.runLater(() -> {
+                    taskStatusLabel.setText(I18n.t("Mixing audio…"));
+                    appendLog("OpenGL: mixing audio (native)...");
+                });
+                final com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources =
+                        com.vanvatcorporation.doubleclips.ExportAudioSources.prepare(timeline, project, gl::isCancelled,
+                                msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
+                final java.io.File mixWav = new java.io.File(IOHelper.CombinePath(project.getProjectPath(), "opengl_audio_only_tmp.wav"));
+                boolean mixed = false;
+                if (!gl.isCancelled() && !sources.paths.isEmpty()) {
+                    mixed = com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.renderMix(timeline, sources.paths,
+                            timeline.duration, mixWav,
+                            fraction -> Platform.runLater(() -> taskProgressBar.setProgress(0.88 + 0.04 * fraction)),
+                            gl::isCancelled,
+                            msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
+                }
+                com.vanvatcorporation.doubleclips.ExportAudioSources.cleanup(sources);
+                if (gl.isCancelled()) {
+                    mixWav.delete();
+                    cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
+                    Platform.runLater(this::cancelOpenGlExport);
+                    return;
+                }
+                if (!mixed) {
                     // Nothing to mix - this timeline has no audio at all.
                     Files.move(Path.of(videoOnlyPath), Path.of(finalPath), StandardCopyOption.REPLACE_EXISTING);
                     cleanupOpenGlTemp(null, audioOnlyPath, reversedClipPaths);
@@ -421,30 +445,19 @@ public class ExportWindow extends Stage {
                 }
 
                 Platform.runLater(() -> {
-                    taskStatusLabel.setText(I18n.t("Mixing audio…"));
-                    appendLog("OpenGL: mixing audio...");
+                    taskProgressBar.setProgress(0.92);
+                    taskStatusLabel.setText(I18n.t("Finalizing…"));
+                    appendLog("OpenGL: muxing...");
                 });
-                FFmpegEdit.runAnyCommand(audioCmd, "OpenGL export — audio pass",
+                String muxCmd = OpenGLEditNative.buildMuxEncodeCommand(videoOnlyPath, mixWav.getPath(), finalPath);
+                FFmpegEdit.runAnyCommand(muxCmd, "OpenGL export — mux",
                         () -> {
-                            Platform.runLater(() -> {
-                                taskProgressBar.setProgress(0.92);
-                                taskStatusLabel.setText(I18n.t("Finalizing…"));
-                                appendLog("OpenGL: muxing...");
-                            });
-                            String muxCmd = OpenGLEditNative.buildMuxCommand(videoOnlyPath, audioOnlyPath, finalPath);
-                            FFmpegEdit.runAnyCommand(muxCmd, "OpenGL export — mux",
-                                    () -> {
-                                        cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
-                                        Platform.runLater(() -> finishOpenGlExportSuccess(finalPath, exportAsTemplate));
-                                    },
-                                    () -> {
-                                        cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
-                                        Platform.runLater(this::failOpenGlExport);
-                                    },
-                                    log -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(log); }),
-                                    stats -> {});
+                            mixWav.delete();
+                            cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
+                            Platform.runLater(() -> finishOpenGlExportSuccess(finalPath, exportAsTemplate));
                         },
                         () -> {
+                            mixWav.delete();
                             cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
                             Platform.runLater(this::failOpenGlExport);
                         },

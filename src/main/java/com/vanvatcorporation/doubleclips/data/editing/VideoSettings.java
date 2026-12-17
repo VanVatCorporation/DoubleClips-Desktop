@@ -28,6 +28,9 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     // field existed will Gson-deserialize it to null; getRenderEngine() below
     // falls back to "ffmpeg" for exactly that case.
     @Expose public String renderEngine;
+    // True once the user picked an engine themselves. Until then the engine is OpenGL (the default for every project, old
+    // ones included: their saved "ffmpeg" was only the old default, not a choice).
+    @Expose public boolean renderEngineChosen;
 
     public int outputWidth;
     public int outputHeight;
@@ -43,7 +46,7 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
         this.tune = tune;
         this.isStretchToFull = false;
         this.useHardwareAccel = true;
-        this.renderEngine = "ffmpeg";
+        this.renderEngine = "opengl";
     }
 
     public static VideoSettings createDefault() {
@@ -76,8 +79,8 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     public boolean isStretchToFull() { return isStretchToFull; }
     public boolean isUseHardwareAccel() { return useHardwareAccel; }
 
-    public String getRenderEngine() { return renderEngine != null ? renderEngine : "ffmpeg"; }
-    public void setRenderEngine(String renderEngine) { this.renderEngine = renderEngine; }
+    public String getRenderEngine() { return renderEngineChosen && renderEngine != null ? renderEngine : "opengl"; }
+    public void setRenderEngine(String renderEngine) { this.renderEngine = renderEngine; this.renderEngineChosen = true; }
     public boolean isOpenGlRenderEngine() { return "opengl".equals(getRenderEngine()); }
 
     public int getClipCap() { return clipCap; }

@@ -455,6 +455,12 @@ public class OpenGLEditNative {
         return rebuilt;
     }
 
+    /** Muxes the GL video-only file with the natively mixed WAV: the video is copied, the mix is encoded to AAC (the only audio work FFmpeg does). */
+    public static String buildMuxEncodeCommand(String videoOnlyPath, String mixedWavPath, String finalPath) {
+        return "-y -i \"" + videoOnlyPath + "\" -i \"" + mixedWavPath + "\" "
+                + "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart \"" + finalPath + "\"";
+    }
+
     /** The `-c copy` mux of the GL video-only file and the mixed audio (ported from Android). */
     public static String buildMuxCommand(String videoOnlyPath, String audioOnlyPath, String finalPath) {
         return "-y -i \"" + videoOnlyPath + "\" -i \"" + audioOnlyPath + "\" "

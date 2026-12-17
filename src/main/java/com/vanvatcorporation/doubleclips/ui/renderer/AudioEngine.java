@@ -309,6 +309,78 @@ public final class AudioEngine {
         return outRate == RATE ? mono : com.vanvatcorporation.doubleclips.voiceover.WavFiles.resample(mono, RATE, outRate);
     }
 
+    /** The sample rate of {@link #renderMix}'s output (the preview's own rate, so export and preview are the same mix). */
+    public static final int MIX_RATE = RATE;
+
+    /**
+     * Renders the whole timeline's sound to a 16-bit stereo {@link #MIX_RATE} WAV with the SAME mixer the preview plays through
+     * (volume curves, ducking, gain / pan / L / R, fades, speed maps, pitch, reverse, muted tracks), no FFmpeg filter graph.
+     * {@code paths} says which WAV each clip reads (full-rate decodes made by the export, see ExportAudioSources); clips without
+     * an entry are silent. Blocks; call it off the UI thread. Returns false when {@code cancelled} stopped it (the file is removed).
+     *
+     * @param progress called with 0..1 after each chunk, may be null
+     */
+    public static boolean renderMix(Timeline timeline, Map<Clip, String> paths, double seconds, File out,
+                                    java.util.function.DoubleConsumer progress, java.util.function.BooleanSupplier cancelled,
+                                    Consumer<String> log) throws IOException {
+        List<Src> list = new ArrayList<>();
+        if (timeline != null && timeline.tracks != null) {
+            for (Track track : timeline.tracks) {
+                if (track == null || track.clips == null) continue;
+                for (Clip clip : track.clips) {
+                    if (clip == null) continue;
+                    String path = paths.get(clip);
+                    if (path == null) continue;
+                    Src src = new Src(clip, path);
+                    src.track = track;
+                    list.add(src);
+                }
+            }
+        }
+        final long total = (long) Math.ceil(seconds * RATE);
+        final Consumer<String> sink = log == null ? msg -> { } : log;
+        AudioEngine helper = new AudioEngine(sink);
+        float[] acc = new float[CHUNK_FRAMES * 2];
+        byte[] bytes = new byte[CHUNK_FRAMES * 4];
+        boolean finished = false;
+        try (RandomAccessFile wav = new RandomAccessFile(out, "rw")) {
+            wav.setLength(0);
+            wav.write(new byte[44]);
+            for (long done = 0; done < total; done += CHUNK_FRAMES) {
+                if (cancelled != null && cancelled.getAsBoolean()) return false;
+                int frames = (int) Math.min(CHUNK_FRAMES, total - done);
+                helper.mix(list, false, done / (double) RATE, frames, acc);
+                toBytes(acc, frames, bytes);
+                wav.write(bytes, 0, frames * 4);
+                if (progress != null) progress.accept(Math.min(1.0, (done + frames) / (double) Math.max(1, total)));
+            }
+            long dataBytes = total * 4;
+            byte[] h = new byte[44];
+            System.arraycopy(new byte[]{'R', 'I', 'F', 'F'}, 0, h, 0, 4);
+            putLe32(h, 4, 36 + dataBytes);
+            System.arraycopy(new byte[]{'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}, 0, h, 8, 8);
+            putLe32(h, 16, 16);
+            h[20] = 1; h[22] = 2;                      // PCM, stereo
+            putLe32(h, 24, RATE);
+            putLe32(h, 28, RATE * 4L);
+            h[32] = 4; h[34] = 16;                     // block align, bits
+            System.arraycopy(new byte[]{'d', 'a', 't', 'a'}, 0, h, 36, 4);
+            putLe32(h, 40, dataBytes);
+            wav.seek(0);
+            wav.write(h);
+            finished = true;
+        } finally {
+            for (Src s : list) s.close();
+            if (!finished) //noinspection ResultOfMethodCallIgnored
+                out.delete();
+        }
+        return true;
+    }
+
+    private static void putLe32(byte[] b, int o, long v) {
+        b[o] = (byte) v; b[o + 1] = (byte) (v >> 8); b[o + 2] = (byte) (v >> 16); b[o + 3] = (byte) (v >> 24);
+    }
+
     private void stopPlaying() {
         synchronized (lock) {
             wantPlaying = false;

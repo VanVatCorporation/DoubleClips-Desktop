@@ -205,18 +205,19 @@ public final class AudioFx {
             float g = clip.startTime + ts.get(i);
             vals[i] = leftChannel ? left(clip, g) : right(clip, g);
         }
+        // A flat sum of pieces (gte * lt * line), not nested if(): FFmpeg's expression parser rejects a deep nest ("Missing ')' or
+        // too many args") once a keyed curve has a hundred-odd pieces.
         StringBuilder sb = new StringBuilder();
         String time = reverse ? "(" + VolumeCurve.number(dur) + "-t)" : "t";
-        int pieces = 0;
         for (int i = 0; i + 1 < ts.size(); i++) {
             double t0 = ts.get(i), t1 = ts.get(i + 1);
-            sb.append("if(lt(").append(time).append(',').append(VolumeCurve.number(t1)).append("),")
-                    .append(VolumeCurve.number(vals[i])).append('+').append(VolumeCurve.number((vals[i + 1] - vals[i]) / (t1 - t0)))
-                    .append("*(").append(time).append('-').append(VolumeCurve.number(t0)).append("),");
-            pieces++;
+            if (sb.length() > 0) sb.append('+');
+            sb.append("gte(").append(time).append(',').append(VolumeCurve.number(t0)).append(")*lt(").append(time).append(',').append(VolumeCurve.number(t1))
+                    .append(")*(").append(VolumeCurve.number(vals[i])).append('+').append(VolumeCurve.number((vals[i + 1] - vals[i]) / (t1 - t0)))
+                    .append("*(").append(time).append('-').append(VolumeCurve.number(t0)).append("))");
         }
-        sb.append(VolumeCurve.number(vals[vals.length - 1]));
-        for (int i = 0; i < pieces; i++) sb.append(')');
+        if (sb.length() > 0) sb.append('+');
+        sb.append("gte(").append(time).append(',').append(VolumeCurve.number(ts.get(ts.size() - 1))).append(")*").append(VolumeCurve.number(vals[vals.length - 1]));
         return sb.toString();
     }
 }
