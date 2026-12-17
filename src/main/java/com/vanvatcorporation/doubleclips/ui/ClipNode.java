@@ -127,6 +127,18 @@ public class ClipNode extends Pane {
     public ClipNode(Clip clip, PropertyContext context) {
         this.clip = clip;
         this.context = context;
+        if (clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO
+                || clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE) {
+            setOnContextMenuRequested(e -> {
+                if (context == null) return;
+                javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
+                javafx.scene.control.MenuItem crop = new javafx.scene.control.MenuItem(I18n.t("Crop / Zoom / Pan..."));
+                crop.setOnAction(a -> context.editClipCrop(clip));
+                menu.getItems().add(crop);
+                menu.show(this, e.getScreenX(), e.getScreenY());
+                e.consume();
+            });
+        }
 
         // Scrolling the timeline (it auto-scrolls every frame while playing) only moves the clips: each is drawn once into a
         // bitmap and that is moved, instead of redrawing its shadows and the rounded mask of its thumbnails every frame. Not for

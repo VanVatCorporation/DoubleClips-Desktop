@@ -248,6 +248,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             MASK_DECLS +
             "uniform sampler2D uTex;\n" +
             "uniform float uOpacity;\n" +
+            "uniform vec3 uCrop;\n" +
             "uniform float uHueDegrees;\n" +
             "uniform float uSaturation;\n" +
             "uniform float uBrightness;\n" +
@@ -274,6 +275,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             // quad y=-1 (top) samples v=0, y=+1 (bottom) samples v=1 - see QUAD_VERTICES
             "        sampleUv = vec2(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5);\n" +
             "    }\n" +
+            "    if (uCrop.x > 1.0001) sampleUv = (sampleUv - 0.5) / uCrop.x + 0.5 + uCrop.yz;\n" +
             "    vec4 color = texture(uTex, sampleUv);\n" +
             "    if (uKeyCount > 0) color = applyChromaKeys(color, sampleUv);\n" + // chroma keys first: the grade and masks act on what stays
             "    vec3 rgb = color.rgb;\n" +
@@ -635,7 +637,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     private final int width, height;
     private final int fbo, colorTex;
     private final int program;
-    private final int uMvpLoc, uOpacityLoc, uTexLoc, uHueLoc, uSaturationLoc, uBrightnessLoc, uTemperatureLoc;
+    private final int uMvpLoc, uCropLoc, uOpacityLoc, uTexLoc, uHueLoc, uSaturationLoc, uBrightnessLoc, uTemperatureLoc;
     private final int uUnfoldActiveLoc, uUnfoldTopXLoc, uUnfoldBottomXLoc, uUnfoldHeightLoc, uContrastLoc, uExposureLoc,
             uMaskCountLoc, uBoxSizeLoc, uMaskALoc, uMaskBLoc, uMaskCLoc, uKeyCountLoc, uKeyColorLoc, uKeyParamLoc;
     private final int vao, vbo;
@@ -694,6 +696,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
         uMvpLoc = glGetUniformLocation(program, "uMvp");
         uOpacityLoc = glGetUniformLocation(program, "uOpacity");
+        uCropLoc = glGetUniformLocation(program, "uCrop");
         uTexLoc = glGetUniformLocation(program, "uTex");
         uHueLoc = glGetUniformLocation(program, "uHueDegrees");
         uSaturationLoc = glGetUniformLocation(program, "uSaturation");
@@ -847,6 +850,17 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
 
         glUniformMatrix4fv(uMvpLoc, false, cmd.mvpMatrix);
         glUniform1f(uOpacityLoc, cmd.opacity);
+        {   // Internal crop: zoom + the pan as a uv shift (pan 1 = the window reaches the content's edge).
+            float z = 1f, pu = 0f, pv = 0f;
+            com.vanvatcorporation.doubleclips.data.editing.VideoProperties vp = cmd.clip == null ? null : cmd.clip.videoProperties;
+            if (vp != null && vp.hasCrop()) {
+                z = Math.min(vp.valueCropZoom, 20f);
+                float room = 0.5f * (1f - 1f / z);
+                pu = Math.max(-1f, Math.min(1f, vp.valueCropPanX)) * room;
+                pv = Math.max(-1f, Math.min(1f, vp.valueCropPanY)) * room;
+            }
+            glUniform3f(uCropLoc, z, pu, pv);
+        }
         glUniform1f(uHueLoc, cmd.hueDegrees);
         glUniform1f(uSaturationLoc, cmd.saturation);
         glUniform1f(uBrightnessLoc, cmd.brightness);

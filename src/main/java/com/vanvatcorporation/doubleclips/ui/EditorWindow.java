@@ -504,6 +504,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     @Override public Clip getSelectedClip() { return selectedClip; }
+    @Override public void editClipCrop(Clip clip) { new ClipCropDialog(this, clip).show(); }
     @Override public java.util.List<Clip> getSelectedClips() { return new java.util.ArrayList<>(selectedClips); }
     @Override public Track getSelectedTrack() { return selectedTrack; }
     @Override public Clip getSelectedTransitionSourceClip() {

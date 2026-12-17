@@ -31,6 +31,12 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
     @Expose public float valuePivotX;
     @Expose public float valuePivotY;
     @Expose public float valueVolume;
+    /** Internal crop of THIS clip's picture (not the media file): the content is magnified by cropZoom (>= 1, 1 = whole picture)
+     *  inside the clip's own frame, and cropPanX/Y (-1..1) slides the visible window over it (0 = centred, +1 = right / bottom edge).
+     *  The clip's box on the canvas does not change. Not keyframed. */
+    @Expose public float valueCropZoom = 1f;
+    @Expose public float valueCropPanX = 0f;
+    @Expose public float valueCropPanY = 0f;
     /**
      * The strength of the clip's effect (an effect clip's, or a clip's own {@link Clip#clipEffect}), only ever ANIMATED: the
      * static strength is the effect's {@code params["intensity"]}, so this is never read for a clip without a "strength"
@@ -81,6 +87,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valueAudioPitch = 0;
     }
 
+    public boolean hasCrop() { return valueCropZoom > 1.0001f; }
+
     public VideoProperties(VideoProperties other) {
         copyUnknownKeysFrom(other);
         this.valuePosX = other.valuePosX;
@@ -97,6 +105,9 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valuePivotX = other.valuePivotX;
         this.valuePivotY = other.valuePivotY;
         this.valueVolume = other.valueVolume;
+        this.valueCropZoom = other.valueCropZoom;
+        this.valueCropPanX = other.valueCropPanX;
+        this.valueCropPanY = other.valueCropPanY;
         this.valueStrength = other.valueStrength;
         this.valueMotionBlur = other.valueMotionBlur;
         this.valueMotionBlend = other.valueMotionBlend;
