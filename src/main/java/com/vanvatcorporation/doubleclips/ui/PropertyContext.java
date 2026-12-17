@@ -6,6 +6,11 @@ import com.vanvatcorporation.doubleclips.data.editing.Track;
 
 public interface PropertyContext {
     Clip getSelectedClip();
+    /** Every selected clip (the primary included); just the primary when only one is selected. */
+    default java.util.List<Clip> getSelectedClips() {
+        Clip c = getSelectedClip();
+        return c == null ? java.util.List.of() : java.util.List.of(c);
+    }
     Track getSelectedTrack();
     /**
      * The clip A of the selected transition (the cube between two touching clips), or null. A transition and a clip are

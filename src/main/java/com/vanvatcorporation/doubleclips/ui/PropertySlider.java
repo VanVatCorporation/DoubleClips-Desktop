@@ -67,6 +67,15 @@ final class PropertySlider extends VBox {
         readout.setText(format(value));
     }
 
+    /** Several clips with different values: the readout says "-" and the thumb rests in the middle until the user drags it. */
+    void showMixed() {
+        if (edited || slider.isValueChanging() || slider.isPressed()) return;
+        syncing = true;
+        slider.setValue((slider.getMin() + slider.getMax()) / 2.0);
+        syncing = false;
+        readout.setText("-");
+    }
+
     private float rounded() {
         double f = Math.pow(10, decimals);
         return (float) (Math.round(slider.getValue() * f) / f);

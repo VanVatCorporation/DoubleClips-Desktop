@@ -168,6 +168,16 @@ public class PropertyPanel extends VBox {
             return;
         }
 
+        // Several clips selected: one pane that edits them together ("-" where they differ). The other tabs edit the primary clip only.
+        java.util.List<Clip> selection = context.getSelectedClips();
+        if (selection.size() > 1) {
+            hideTabStrip();
+            maskSection.suspend(selectedClip);
+            activeTab = Tab.PROPERTIES;
+            getChildren().add(new MultiClipSection(context, selection));
+            return;
+        }
+
         syncTabStrip(selectedClip);
         if (activeTab != Tab.MASK) maskSection.suspend(selectedClip); // mask handles show on the canvas only on the Mask tab
         switch (activeTab) {

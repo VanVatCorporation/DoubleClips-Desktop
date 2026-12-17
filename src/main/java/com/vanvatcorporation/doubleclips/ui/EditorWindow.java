@@ -504,6 +504,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     @Override public Clip getSelectedClip() { return selectedClip; }
+    @Override public java.util.List<Clip> getSelectedClips() { return new java.util.ArrayList<>(selectedClips); }
     @Override public Track getSelectedTrack() { return selectedTrack; }
     @Override public Clip getSelectedTransitionSourceClip() {
         // One rule keeps the transition selection honest without hooking every way of selecting a clip: a transition and a
