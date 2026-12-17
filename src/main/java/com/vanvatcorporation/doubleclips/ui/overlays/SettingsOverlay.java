@@ -253,7 +253,7 @@ public class SettingsOverlay extends StackPane {
                 com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("privacy")));
         aboutGroup.getChildren().add(new HBox(18, appTerms, appPrivacy));
 
-        content.getChildren().addAll(generalGroup, editingGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, aboutGroup);
+        content.getChildren().addAll(generalGroup, editingGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, new com.vanvatcorporation.doubleclips.mcp.McpSettingsGroup(), aboutGroup);
         scrollPane.setContent(content);
 
         settingsCard.getChildren().addAll(header, scrollPane);

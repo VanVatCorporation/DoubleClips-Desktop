@@ -639,3 +639,13 @@
 .curve-point:hover {
     -fx-fill: -studio-playhead;
 }
+
+/* The mark of an AI client working on the project ("@claude is editing"): flat, no gradient. */
+.mcp-activity-chip {
+    -fx-background-color: -color-accent-subtle;
+    -fx-background-radius: 14;
+    -fx-padding: 3 12 3 4;
+}
+.mcp-activity-dot { -fx-fill: -color-accent-emphasis; }
+.mcp-activity-icon { -fx-icon-size: 14px; -fx-icon-color: white; }
+.mcp-activity-text { -fx-text-fill: -color-accent-fg; -fx-font-size: 12px; -fx-font-weight: bold; }

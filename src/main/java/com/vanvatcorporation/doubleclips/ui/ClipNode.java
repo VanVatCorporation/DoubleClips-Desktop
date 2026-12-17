@@ -25,7 +25,7 @@ import javafx.scene.input.MouseEvent;
  *   ┌────────────────────────────────────────────┐
  *   │  name  timecode            [selection rim] │  ← overlay (mouse-transparent)
  *   │  [thumb][thumb][thumb][thumb]...           │  ← thumbnail HBox (clipped)
- *   │  teal gradient background                  │
+ *   │  teal background                           │
  *   └────────────────────────────────────────────┘
  *
  * Thumbnails expand / retract automatically when the node width changes

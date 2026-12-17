@@ -533,7 +533,7 @@
 }
 
 .clip-bg {
-    -fx-fill: linear-gradient(to bottom, #1e7a6e 0%, #155f56 60%, #0e4640 100%);
+    -fx-fill: #17665c;
     -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.4), 4, 0, 0, 2);
 }
 
@@ -695,14 +695,14 @@
 }
 
 .export-progress-bar > .bar {
-    -fx-background-color: linear-gradient(to right, #007AFF 0%, #34C759 100%);
+    -fx-background-color: #007AFF;
     -fx-background-radius: 4;
     -fx-border-radius: 4;
     -fx-background-insets: 0;
 }
 
 .export-progress-bar:indeterminate > .bar {
-    -fx-background-color: linear-gradient(to right, #007AFF 0%, #5856D6 100%);
+    -fx-background-color: #007AFF;
 }
 
 /* Secondary action buttons (Generate Command, etc.) */

@@ -61,7 +61,7 @@ import com.vanvatcorporation.doubleclips.history.SplitClipCommand;
 import com.vanvatcorporation.doubleclips.history.CombineClipsCommand;
 import com.vanvatcorporation.doubleclips.data.editing.ClipCombiner;
 
-public class EditorWindow extends Stage implements PropertyContext {
+public class EditorWindow extends Stage implements PropertyContext, com.vanvatcorporation.doubleclips.mcp.McpEditor {
     private DockManager dock;
 
     private final ProjectData project;
@@ -490,6 +490,10 @@ public class EditorWindow extends Stage implements PropertyContext {
         this.setOnCloseRequest(e -> {
             closeWindow();
         });
+        // The AI bridge works on the editor that has the focus (it only runs when the user turned MCP on).
+        com.vanvatcorporation.doubleclips.mcp.McpRegistry.register(this);
+        this.focusedProperty().addListener((o, was, focused) -> { if (focused) com.vanvatcorporation.doubleclips.mcp.McpRegistry.register(this); });
+        this.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, e -> com.vanvatcorporation.doubleclips.mcp.McpRegistry.unregister(this));
 
         initPlaybackTimer();
         initEdgeScrollTimer();
@@ -546,6 +550,17 @@ public class EditorWindow extends Stage implements PropertyContext {
         return next;
     }
     @Override public float getCurrentTime() { return currentTime; }
+    // The MCP bridge (mcp package) reads the open project through these; all are called on the JavaFX thread.
+    @Override public String mcpProjectTitle() { return project.getProjectTitle(); }
+    @Override public String mcpProjectPath() { return project.getProjectPath(); }
+    @Override public Timeline mcpTimeline() { return timeline; }
+    @Override public VideoSettings mcpVideoSettings() { return videoSettings; }
+    @Override public float mcpPlayhead() { return currentTime; }
+    @Override public java.util.List<Clip> mcpSelectedClips() {
+        java.util.List<Clip> list = new java.util.ArrayList<>(selectedClips);
+        if (list.isEmpty() && selectedClip != null) list.add(selectedClip);
+        return list;
+    }
     @Override public float getTempTime() { return tempTime; }
     @Override public void addPropertyUpdater(Runnable updater) { propertyUpdaters.add(updater); }
     @Override public Timeline getTimeline() { return timeline; }
@@ -1465,7 +1480,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
         AccountChip accountChip = new AccountChip();
 
-        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, history, spacer2, accountChip, exportBtn);
+        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, com.vanvatcorporation.doubleclips.mcp.McpActivity.createChip(), history, spacer2, accountChip, exportBtn);
         return bar;
     }
 

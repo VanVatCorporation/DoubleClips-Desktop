@@ -50,6 +50,7 @@ public class DoubleClipsDesktop extends Application {
     public void start(Stage stage) {
         instance = this;
         this.primaryStage = stage;
+        com.vanvatcorporation.doubleclips.mcp.McpServer.get().install();   // starts only if the user turned MCP on in Settings
 
 
 
