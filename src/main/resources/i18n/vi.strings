@@ -1068,7 +1068,6 @@
 
 /* Simple / Advanced properties */
 "Simple" = "Đơn giản";
-"Advanced" = "Nâng cao";
 "Uniform Scale" = "Tỉ lệ đồng đều";
 "PROPERTY SLIDERS" = "THANH TRƯỢT THUỘC TÍNH";
 "Slider limits of the Properties tab in Simple mode" = "Giới hạn thanh trượt của thẻ Thuộc tính ở chế độ Đơn giản";
@@ -1085,3 +1084,14 @@
 "Crops this clip only, not the media file. The clip's frame on the canvas stays the same." = "Chỉ cắt clip này, không đổi tệp phương tiện. Khung của clip trên canvas giữ nguyên.";
 "In Animation Strength" = "Cường độ hoạt ảnh vào";
 "Out Animation Strength" = "Cường độ hoạt ảnh ra";
+"Position X" = "Vị trí X";
+"Position Y" = "Vị trí Y";
+"Maintain aspect ratio" = "Giữ tỉ lệ khung hình";
+"Previous keyframe" = "Khung khóa trước";
+"Next keyframe" = "Khung khóa sau";
+"Add keyframe" = "Thêm khung khóa";
+"Remove keyframe" = "Xóa khung khóa";
+"Freeze frame" = "Đóng băng khung hình";
+"Mirror left / right" = "Lật trái / phải";
+"Mirror top / bottom" = "Lật trên / dưới";
+"Rotate 90°" = "Xoay 90°";

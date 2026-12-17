@@ -398,6 +398,7 @@ public class EditorWindow extends Stage implements PropertyContext {
         // The timeline is docked into the bottom of mainContent by the DockManager below.
 
         Scene scene = new Scene(root);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> PopupGuard.hideCurrent());
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
         // The editor's own look (editor-studio.css): after style.css, so its rules win. Floating panels copy both.
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/editor-studio.css").toExternalForm());
@@ -1856,7 +1857,7 @@ public class EditorWindow extends Stage implements PropertyContext {
             count.getStyleClass().add("media-tile-meta");
             VBox.setMargin(count, new Insets(-1, 2, 1, 2));
             box.getChildren().add(count);
-            ContextMenu menu = new ContextMenu();
+            ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
             MenuItem delete = new MenuItem(I18n.t("Delete folder..."));
             delete.setOnAction(e -> mediaActions.deleteFolder(folder));
             MenuItem openFolder = new MenuItem(I18n.t("Open folder in file manager"));
@@ -1897,7 +1898,7 @@ public class EditorWindow extends Stage implements PropertyContext {
     }
 
     private void attachMediaMenu(VBox box, com.vanvatcorporation.doubleclips.ProjectLibrary.Item item) {
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         MenuItem add = new MenuItem(I18n.t("Add to timeline"));
         add.setOnAction(e -> mediaActions.addToTimeline(item));
         MenuItem rename = new MenuItem(I18n.t("Rename..."));
@@ -2728,7 +2729,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** The common frame rates (and the project's own, if it is another), then "Custom..." for the full settings. */
     private ContextMenu frameRateMenu() {
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         ToggleGroup group = new ToggleGroup();
         java.util.TreeSet<Integer> rates = new java.util.TreeSet<>(java.util.List.of(24, 25, 30, 50, 60, 120));
         rates.add(videoSettings.frameRate);
@@ -2752,7 +2753,7 @@ public class EditorWindow extends Stage implements PropertyContext {
      * keeps the aspect ratio (a vertical 1080 x 1920 goes to 720 x 1280, a square stays square), both sides even.
      */
     private ContextMenu resolutionMenu() {
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         ToggleGroup group = new ToggleGroup();
         int w = videoSettings.videoWidth, h = videoSettings.videoHeight;
         int shortSide = Math.min(w, h);
@@ -2783,7 +2784,7 @@ public class EditorWindow extends Stage implements PropertyContext {
      * Any other shape is typed in the Video settings.
      */
     private ContextMenu aspectRatioMenu() {
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         ToggleGroup group = new ToggleGroup();
         int w = videoSettings.videoWidth, h = videoSettings.videoHeight;
         AspectRatios.Preset current = AspectRatios.presetOf(w, h);
@@ -5252,7 +5253,7 @@ public class EditorWindow extends Stage implements PropertyContext {
 
     /** Right-click menu of a clip. */
     private void showClipMenu(javafx.scene.Node anchor, double screenX, double screenY) {
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         MenuItem copy = new MenuItem(I18n.t("Copy"));
         copy.setOnAction(e -> handleCopy());
         MenuItem cut = new MenuItem(I18n.t("Cut"));
@@ -5275,9 +5276,96 @@ public class EditorWindow extends Stage implements PropertyContext {
         exportClip.setOnAction(e -> exportClipsToFile());
         MenuItem importClip = new MenuItem(I18n.t("Import clip..."));
         importClip.setOnAction(e -> importClipsFromFile());
+        // Quick picture actions (the CapCut toolbar's: Freeze, Reverse, Mirror, Rotate) and the crop window.
+        List<Clip> pictures = pictureClips();
+        MenuItem crop = new MenuItem(I18n.t("Crop / Zoom / Pan..."));
+        crop.setDisable(selectedClip == null || !pictures.contains(selectedClip));
+        crop.setOnAction(e -> editClipCrop(selectedClip));
+        MenuItem freeze = new MenuItem(I18n.t("Freeze frame"));
+        freeze.setDisable(!FreezeFrameCommand.canFreeze(selectedClip, currentTime) || selectedClips.size() != 1);
+        freeze.setOnAction(e -> handleFreezeFrame());
+        MenuItem reverse = new MenuItem(I18n.t("Reverse"));
+        reverse.setDisable(selectedClip == null || selectedClip.type != ClipType.VIDEO || selectedClips.size() != 1);
+        reverse.setOnAction(e -> handleToggleReverse());
+        MenuItem mirrorH = new MenuItem(I18n.t("Mirror left / right"));
+        mirrorH.setDisable(pictures.isEmpty());
+        mirrorH.setOnAction(e -> handleMirror(true));
+        MenuItem mirrorV = new MenuItem(I18n.t("Mirror top / bottom"));
+        mirrorV.setDisable(pictures.isEmpty());
+        mirrorV.setOnAction(e -> handleMirror(false));
+        MenuItem rotate = new MenuItem(I18n.t("Rotate 90\u00B0"));
+        rotate.setDisable(pictures.isEmpty());
+        rotate.setOnAction(e -> handleRotate90());
         menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join,
+                new SeparatorMenuItem(), crop, freeze, reverse, mirrorH, mirrorV, rotate,
                 new SeparatorMenuItem(), exportClip, importClip);
         menu.show(anchor, screenX, screenY);
+    }
+
+    /** The selected clips that have a picture of their own (video, image). */
+    private List<Clip> pictureClips() {
+        List<Clip> out = new ArrayList<>();
+        for (Clip c : orderedSelection()) if (c.type == ClipType.VIDEO || c.type == ClipType.IMAGE) out.add(c);
+        return out;
+    }
+
+    /** One undo step over the selected picture clips' properties and keyframes. */
+    private void editPictures(String name, List<Clip> clips, java.util.function.Consumer<Clip> edit) {
+        if (clips.isEmpty()) return;
+        final java.util.Map<Clip, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot> before = new java.util.LinkedHashMap<>();
+        for (Clip c : clips) before.put(c, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot.of(c));
+        final java.util.Map<Clip, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot> after = new java.util.LinkedHashMap<>();
+        for (Clip c : clips) {
+            edit.accept(c);
+            after.put(c, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot.of(c));
+            before.get(c).restore(c);
+        }
+        executePropertyChange(name, () -> {
+            for (java.util.Map.Entry<Clip, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot> en : after.entrySet()) en.getValue().restore(en.getKey());
+            syncPreview(); refreshTimelineUI(); saveProject(); updatePropertiesPane();
+        }, () -> {
+            for (java.util.Map.Entry<Clip, com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot> en : before.entrySet()) en.getValue().restore(en.getKey());
+            syncPreview(); refreshTimelineUI(); saveProject(); updatePropertiesPane();
+        });
+    }
+
+    /** Mirror: left / right or top / bottom. Mixed selection: every clip ends up flipped the way the first one will be. */
+    private void handleMirror(boolean horizontal) {
+        List<Clip> clips = pictureClips();
+        if (clips.isEmpty()) return;
+        final boolean target = !(horizontal ? clips.get(0).videoProperties.flipH : clips.get(0).videoProperties.flipV);
+        editPictures(horizontal ? "Mirror left / right" : "Mirror top / bottom", clips, c -> {
+            if (horizontal) c.videoProperties.flipH = target; else c.videoProperties.flipV = target;
+        });
+    }
+
+    /** Turns the picture a quarter turn clockwise (keyframes of the rotation turn with it). */
+    private void handleRotate90() {
+        editPictures("Rotate 90\u00B0", pictureClips(), c -> {
+            com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType rot = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Rot;
+            c.videoProperties.setValue(c.videoProperties.getValue(rot) + 90f, rot);
+            for (com.vanvatcorporation.doubleclips.data.editing.Keyframe k : c.keyframes.keyframesHolding(rot)) {
+                if (k.value != null) k.value.setValue(k.value.getValue(rot) + 90f, rot);
+            }
+        });
+    }
+
+    private void handleToggleReverse() {
+        final Clip clip = selectedClip;
+        if (clip == null || clip.type != ClipType.VIDEO) return;
+        final boolean now = !clip.isReverse;
+        executePropertyChange("Toggle Reverse", () -> { clip.isReverse = now; applyReverse(clip); refreshTimelineUI(); saveProject(); updatePropertiesPane(); },
+                () -> { clip.isReverse = !now; applyReverse(clip); refreshTimelineUI(); saveProject(); updatePropertiesPane(); });
+    }
+
+    /** Freeze frame: holds the picture at the playhead for 3 s (the clip is cut there and the track ripples). */
+    private void handleFreezeFrame() {
+        Clip clip = selectedClip;
+        if (!FreezeFrameCommand.canFreeze(clip, currentTime)) return;
+        historyManager.execute(new FreezeFrameCommand(timeline, clip, currentTime, FreezeFrameCommand.DEFAULT_HOLD, videoSettings.frameRate, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
     }
 
     // ---- Join (the opposite of Split) -------------------------------------------------------------------------------

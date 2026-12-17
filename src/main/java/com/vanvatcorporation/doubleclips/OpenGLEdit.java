@@ -353,6 +353,8 @@ public class OpenGLEdit {
         public boolean motionBlurOn;
         public float motionBlur, motionBlend;
         public int motionDirection, motionPasses = 1;
+        /** Internal crop at this frame (keyframes read): zoom >= 1, pans -1 ... 1; see GlCompositor. */
+        public float cropZoom = 1f, cropPanX, cropPanY;
 
         public DrawCommand(Clip clip, float localSourceTimeSeconds, float[] mvpMatrix, float opacity,
                             float hueDegrees, float saturation, float brightness, float temperatureKelvin, float blurSigmaPixels,
@@ -1213,6 +1215,10 @@ public class OpenGLEdit {
 
         float[] box = new float[2];
         float[] mvp = buildClipMvp(clip, outputTimeSeconds, projection, canvasWidth, canvasHeight, stretchToFull, anim, textBox, box);
+        if (clip.videoProperties.flipH || clip.videoProperties.flipV) {   // mirror: negate the quad's own x / y axis (about its centre)
+            if (clip.videoProperties.flipH) for (int k = 0; k < 4; k++) mvp[k] = -mvp[k];
+            if (clip.videoProperties.flipV) for (int k = 4; k < 8; k++) mvp[k] = -mvp[k];
+        }
         float opacity = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.Opacity)
                 * anim.opacity();
         float hue = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.Hue)
@@ -1229,6 +1235,11 @@ public class OpenGLEdit {
                 anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), anim.contrast(),
                 null, -1, anim.exposure(), PostFx.from(anim, mvp, canvasWidth, canvasHeight));
         command.blendMode = com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.glId(clip.blendMode);
+        if (!isText) {
+            command.cropZoom = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropZoom);
+            command.cropPanX = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanX);
+            command.cropPanY = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanY);
+        }
         if (clip.hasMasks()) {
             // The masks work in the clip's own scaled, still unrotated box (box = scaledW x scaledH from the MVP maths).
             command.masks = com.vanvatcorporation.doubleclips.data.editing.ClipMask.pack(

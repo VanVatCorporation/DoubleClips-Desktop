@@ -127,18 +127,7 @@ public class ClipNode extends Pane {
     public ClipNode(Clip clip, PropertyContext context) {
         this.clip = clip;
         this.context = context;
-        if (clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO
-                || clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE) {
-            setOnContextMenuRequested(e -> {
-                if (context == null) return;
-                javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
-                javafx.scene.control.MenuItem crop = new javafx.scene.control.MenuItem(I18n.t("Crop / Zoom / Pan..."));
-                crop.setOnAction(a -> context.editClipCrop(clip));
-                menu.getItems().add(crop);
-                menu.show(this, e.getScreenX(), e.getScreenY());
-                e.consume();
-            });
-        }
+        // The right-click menu of a clip belongs to the editor (EditorWindow.showClipMenu): one menu, not two.
 
         // Scrolling the timeline (it auto-scrolls every frame while playing) only moves the clips: each is drawn once into a
         // bitmap and that is moved, instead of redrawing its shadows and the rounded mask of its thumbnails every frame. Not for
@@ -794,7 +783,7 @@ public class ClipNode extends Pane {
                     }
                     e.consume();
                 });
-                javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
+                javafx.scene.control.ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
                 javafx.scene.control.MenuItem delete = new javafx.scene.control.MenuItem(I18n.t("Delete mask keyframe"));
                 delete.setOnAction(e -> editMaskKeys(maskIndex, key, (m, k) -> m.removeKeyframe(k)));
                 menu.getItems().add(delete);

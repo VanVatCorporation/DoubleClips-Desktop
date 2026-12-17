@@ -79,7 +79,7 @@ final class TrackActions {
         MenuItem importClip = item(I18n.t("Import clip..."), false, host::importClip);
         MenuItem delete = item(I18n.t("Delete track"), false, () -> delete(track));
 
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         menu.getItems().addAll(selectAll, split, closeGaps,
                 new SeparatorMenuItem(), mute,
                 new SeparatorMenuItem(), copy, paste, duplicate,

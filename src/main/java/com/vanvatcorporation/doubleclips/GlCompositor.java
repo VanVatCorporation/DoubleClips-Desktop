@@ -852,12 +852,11 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform1f(uOpacityLoc, cmd.opacity);
         {   // Internal crop: zoom + the pan as a uv shift (pan 1 = the window reaches the content's edge).
             float z = 1f, pu = 0f, pv = 0f;
-            com.vanvatcorporation.doubleclips.data.editing.VideoProperties vp = cmd.clip == null ? null : cmd.clip.videoProperties;
-            if (vp != null && vp.hasCrop()) {
-                z = Math.min(vp.valueCropZoom, 20f);
+            if (cmd.cropZoom > 1.0001f) {
+                z = Math.min(cmd.cropZoom, 20f);
                 float room = 0.5f * (1f - 1f / z);
-                pu = Math.max(-1f, Math.min(1f, vp.valueCropPanX)) * room;
-                pv = Math.max(-1f, Math.min(1f, vp.valueCropPanY)) * room;
+                pu = Math.max(-1f, Math.min(1f, cmd.cropPanX)) * room;
+                pv = Math.max(-1f, Math.min(1f, cmd.cropPanY)) * room;
             }
             glUniform3f(uCropLoc, z, pu, pv);
         }

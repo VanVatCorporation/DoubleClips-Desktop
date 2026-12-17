@@ -10,6 +10,10 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 import java.util.ArrayList;
@@ -42,7 +46,7 @@ final class MultiClipSection extends VBox {
         hint.setWrapText(true);
         hint.getStyleClass().add("text-muted");
         hint.setStyle("-fx-font-size: 11px;");
-        getChildren().addAll(title, hint);
+        getChildren().addAll(title, hint, modeSwitch());
 
         Predicate<Clip> visual = c -> c.type != ClipType.EFFECT;
         Predicate<Clip> hasAudio = c -> c.type == ClipType.AUDIO || (c.type == ClipType.VIDEO && c.isClipHasAudio());
@@ -52,6 +56,10 @@ final class MultiClipSection extends VBox {
             number("Position X", ValueType.PosX, visual);
             number("Position Y", ValueType.PosY, visual);
             number("Rotation", ValueType.Rot, visual);
+            CheckBox uniform = new CheckBox(I18n.t("Uniform Scale"));
+            uniform.setSelected(PropertyRanges.isUniformScale());
+            uniform.setOnAction(e -> PropertyRanges.setUniformScale(uniform.isSelected()));
+            getChildren().add(uniform);
             number("Scale X", ValueType.ScaleX, visual);
             number("Scale Y", ValueType.ScaleY, visual);
             number("Pivot X", ValueType.PivotX, visual);
@@ -79,6 +87,28 @@ final class MultiClipSection extends VBox {
                 c -> context.applyReverse(c));
 
         context.addPropertyUpdater(this::refresh);
+    }
+
+    /** Simple (sliders; a mixed value shows "-") / Advanced (text boxes; a mixed value shows "-"), the same switch as the single-clip pane. */
+    private HBox modeSwitch() {
+        ToggleGroup group = new ToggleGroup();
+        HBox row = new HBox(4);
+        for (boolean advanced : new boolean[]{false, true}) {
+            ToggleButton b = new ToggleButton(I18n.t(advanced ? "Advanced" : "Simple"));
+            b.setToggleGroup(group);
+            b.getStyleClass().add("inspector-tab");
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setSelected(PropertyRanges.isAdvanced() == advanced);
+            b.setOnAction(e -> {
+                b.setSelected(true);
+                if (PropertyRanges.isAdvanced() == advanced) return;
+                PropertyRanges.setAdvanced(advanced);
+                javafx.application.Platform.runLater(context::updatePropertiesPane);
+            });
+            row.getChildren().add(b);
+        }
+        return row;
     }
 
     private boolean any(Predicate<Clip> p) {
@@ -182,7 +212,7 @@ final class MultiClipSection extends VBox {
             return;
         }
         float shown = common(targets, type);
-        PropertySlider slider = new PropertySlider(I18n.t(label), Float.isNaN(shown) ? min : shown, min, max, range.decimals, null,
+        PropertySlider slider = new PropertySlider(I18n.t(label), Float.isNaN(shown) ? Math.max(min, Math.min(max, valueOf(targets.get(0), type, time()))) : shown, min, max, range.decimals, null,
                 v -> apply(label, targets, type, v));
         if (Float.isNaN(shown)) slider.showMixed();
         refreshers.add(() -> {

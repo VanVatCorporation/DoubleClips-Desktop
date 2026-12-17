@@ -37,6 +37,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
     @Expose public float valueCropZoom = 1f;
     @Expose public float valueCropPanX = 0f;
     @Expose public float valueCropPanY = 0f;
+    /** Mirror of THIS clip's picture (left/right, top/bottom); not keyframed. */
+    @Expose public boolean flipH = false, flipV = false;
     /**
      * The strength of the clip's effect (an effect clip's, or a clip's own {@link Clip#clipEffect}), only ever ANIMATED: the
      * static strength is the effect's {@code params["intensity"]}, so this is never read for a clip without a "strength"
@@ -113,6 +115,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valueCropZoom = other.valueCropZoom;
         this.valueCropPanX = other.valueCropPanX;
         this.valueCropPanY = other.valueCropPanY;
+        this.flipH = other.flipH;
+        this.flipV = other.flipV;
         this.valueStrength = other.valueStrength;
         this.valueMotionBlur = other.valueMotionBlur;
         this.valueMotionBlend = other.valueMotionBlend;
@@ -152,6 +156,9 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case AudioRight: return valueAudioRight;
             case AudioPitch: return valueAudioPitch;
             case AnimInStrength: return valueAnimInStrength;
+            case CropZoom: return valueCropZoom;
+            case CropPanX: return valueCropPanX;
+            case CropPanY: return valueCropPanY;
             case AnimOutStrength: return valueAnimOutStrength;
             default:
                 if (valueType.isChroma()) return valueChroma == null ? 0f : valueChroma[valueType.chromaIndex()];
@@ -184,6 +191,9 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case AudioRight: valueAudioRight = v; break;
             case AudioPitch: valueAudioPitch = v; break;
             case AnimInStrength: valueAnimInStrength = v; break;
+            case CropZoom: valueCropZoom = v; break;
+            case CropPanX: valueCropPanX = v; break;
+            case CropPanY: valueCropPanY = v; break;
             case AnimOutStrength: valueAnimOutStrength = v; break;
             default:
                 if (valueType.isChroma()) {
@@ -203,7 +213,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         MotionBlur, MotionBlend,
         // The audio effects (AudioFx): before the chroma constants too.
         AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch,
-        AnimInStrength, AnimOutStrength,
+        AnimInStrength, AnimOutStrength, CropZoom, CropPanX, CropPanY,
         // The chroma-key sliders, one per key per slider (a clip carries up to ChromaKey.MAX_KEYS keys): they are the LAST
         // constants, in this order, which isChroma() / chromaIndex() rely on. Raising MAX_KEYS needs a group more here.
         ChromaIntensity0, ChromaShadow0, ChromaFeather0, ChromaCleanUp0,
@@ -245,7 +255,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         private static ValueType[] channels() {
             java.util.List<ValueType> list = new java.util.ArrayList<>(java.util.Arrays.asList(
                     PosX, PosY, Rot, ScaleX, ScaleY, PivotX, PivotY, Opacity, Speed, Volume, Hue, Saturation, Brightness, Temperature, Strength, MotionBlur, MotionBlend,
-                    AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch, AnimInStrength, AnimOutStrength));
+                    AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch, AnimInStrength, AnimOutStrength, CropZoom, CropPanX, CropPanY));
             for (ValueType t : values()) if (t.isChroma()) list.add(t);
             return list.toArray(new ValueType[0]);
         }
@@ -278,6 +288,9 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case AudioPitch: return "audioPitch";
                 case AnimInStrength: return "animInStrength";
                 case AnimOutStrength: return "animOutStrength";
+                case CropZoom: return "cropZoom";
+                case CropPanX: return "cropPanX";
+                case CropPanY: return "cropPanY";
                 default:
                     if (isChroma()) {
                         String[] params = {"Intensity", "Shadow", "Feather", "CleanUp"};
@@ -313,6 +326,9 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case AudioPitch: return "Audio pitch";
                 case AnimInStrength: return "In animation strength";
                 case AnimOutStrength: return "Out animation strength";
+                case CropZoom: return "Crop zoom";
+                case CropPanX: return "Crop pan X";
+                case CropPanY: return "Crop pan Y";
                 default:
                     if (isChroma()) {
                         String[] params = {"intensity", "shadow", "feather edge", "clean up edge"};

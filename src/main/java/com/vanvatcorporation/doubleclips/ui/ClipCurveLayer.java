@@ -402,7 +402,7 @@ final class ClipCurveLayer extends Pane {
             }
             e.consume();
         });
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         MenuItem delete = new MenuItem(I18n.t("Delete point"));
         delete.setOnAction(e -> deletePoint(s, key));
         menu.getItems().add(delete);

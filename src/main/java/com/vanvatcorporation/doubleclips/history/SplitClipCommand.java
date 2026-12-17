@@ -39,6 +39,9 @@ public class SplitClipCommand implements Command {
         this.onUpdate = onUpdate;
     }
 
+    /** The right-hand part (null until the command has run). */
+    public Clip getSecondPart() { return secondPart; }
+
     @Override
     public void execute() {
         Track track = timeline.tracks.get(originalClip.trackIndex);
