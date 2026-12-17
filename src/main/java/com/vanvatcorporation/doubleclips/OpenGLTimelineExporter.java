@@ -792,11 +792,51 @@ public final class OpenGLTimelineExporter {
             this.listener = listener;
         }
 
+        private static final class AnimatedState {
+            AnimatedImage image;
+            Layer layer;
+            int lastIndex = -1;
+        }
+        private final Map<Clip, AnimatedState> animatedLayers = new java.util.IdentityHashMap<>();
+        private final java.util.Set<Clip> notAnimated = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        /** The decoded animation of an image clip, or null when the file is a plain still (or can't be decoded as an animation). */
+        private AnimatedState animatedFor(Clip clip) {
+            if (notAnimated.contains(clip)) return null;
+            AnimatedState state = animatedLayers.get(clip);
+            if (state != null) return state;
+            String path = clip.getCutoutAwarePath(projectData);
+            if (!AnimatedImage.isAnimated(path)) { notAnimated.add(clip); return null; }
+            try {
+                AnimatedImage image = AnimatedImage.load(ffmpegPath, path, clip.width, clip.height);
+                state = new AnimatedState();
+                state.image = image;
+                state.layer = compositor.createLayer(image.width, image.height);
+                animatedLayers.put(clip, state);
+                return state;
+            } catch (IOException | RuntimeException e) {
+                notAnimated.add(clip);
+                log(listener, "Could not play an animated image, using its first frame: " + e.getMessage());
+                return null;
+            }
+        }
+
         /** Returns true if something was actually drawn. */
         boolean render(OpenGLEdit.DrawCommand cmd, float outputTimeSeconds) {
             Clip clip = cmd.clip;
 
             if (clip.type == ClipType.IMAGE) {
+                // An animated image (GIF / APNG / animated WebP) plays by time, looping; the still path below is the fallback.
+                AnimatedState animated = animatedFor(clip);
+                if (animated != null && animated.image != null) {
+                    double local = outputTimeSeconds - clip.startTime;
+                    try { local = clip.timeMap().sourceOffset(Math.max(0, local)); } catch (RuntimeException ignored) { }
+                    int index = animated.image.indexAt(local);
+                    ByteBuffer upload = index == animated.lastIndex ? null : animated.image.frame(index);
+                    animated.lastIndex = index;
+                    compositor.draw(animated.layer, upload, cmd);
+                    return true;
+                }
                 ImageLayer image = imageLayers.get(clip);
                 if (image == null) {
                     try {
