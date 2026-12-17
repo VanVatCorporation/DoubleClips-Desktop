@@ -1083,3 +1083,5 @@
 "Pan X" = "Kéo ngang";
 "Pan Y" = "Kéo dọc";
 "Crops this clip only, not the media file. The clip's frame on the canvas stays the same." = "Chỉ cắt clip này, không đổi tệp phương tiện. Khung của clip trên canvas giữ nguyên.";
+"In Animation Strength" = "Cường độ hoạt ảnh vào";
+"Out Animation Strength" = "Cường độ hoạt ảnh ra";

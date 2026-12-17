@@ -959,7 +959,7 @@ public class OpenGLEdit {
             float inDur = ClipAnimation.fitDuration(inRaw, outRaw, clip.duration);
             // 0 at clip start -> 1 at animation end, -1 outside the window
             float p = ClipAnimation.progress(outputTimeSeconds - clip.startTime, inDur);
-            if (p >= 0f) return inDef.evaluate(p);
+            if (p >= 0f) return inDef.evaluate(p).scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, true, outputTimeSeconds));
         }
         if (outDef != null) {
             float outDur, clipEnd;
@@ -971,7 +971,7 @@ public class OpenGLEdit {
                 clipEnd = clip.startTime + clip.duration;
             }
             float p = ClipAnimation.progressOut(clipEnd, outputTimeSeconds, outDur);
-            if (p >= 0f) return outDef.evaluate(p);
+            if (p >= 0f) return outDef.evaluate(p).scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, false, outputTimeSeconds));
         }
         return ClipAnimationFrame.NEUTRAL;
     }
@@ -1057,7 +1057,8 @@ public class OpenGLEdit {
         for (int i = 0; i < n; i++) {
             TextUnit u = units.get(i);
             float frac = n > 1 ? rank[i] / (float) (n - 1) : 0f;
-            ClipAnimationFrame anim = unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac);
+            ClipAnimationFrame anim = unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
+                    .scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, inOpen, t));
 
             float ux = u.x + u.w / 2f, uy = u.y + u.h / 2f;
             float dx = (ux - pivotX * textW) * scaleX;

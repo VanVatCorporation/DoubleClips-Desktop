@@ -1185,34 +1185,34 @@ public class PropertyPanel extends VBox {
         typeLabel.getStyleClass().add("text-muted");
         typeLabel.setStyle("-fx-font-size: 11px;");
 
-        ComboBox<AnimationChoices.Choice> combo = new ComboBox<>();
         java.util.List<AnimationChoices.Choice> choices = AnimationChoices.choices(dir, currentType);
-        combo.getItems().addAll(choices);
-        combo.setValue(choices.get(AnimationChoices.indexOf(choices, currentType)));
+        AnimationChoices.Choice current = choices.get(AnimationChoices.indexOf(choices, currentType));
+        Button combo = new Button(current.label + "  \u25BE");
         combo.setMaxWidth(Double.MAX_VALUE);
-        // Set AFTER the initial value: ComboBox fires its action for programmatic changes too, and
-        // showing a clip must not count as the user picking something.
+        combo.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        // The same tile picker as the clip effect and the transitions: each tile is the animation playing on a sample card.
         combo.setOnAction(e -> {
-            AnimationChoices.Choice chosen = combo.getValue();
-            if (chosen == null) return;
-            AnimationClip now = animationSlot(clip, dir);
-            String oldType = AnimationChoices.normalize(now != null ? now.type : null);
-            float oldDuration = now != null ? now.duration : 0.5f;
-            if (chosen.id.equals(oldType)) return;
-            float defaultDuration = AnimationChoices.defaultDurationOf(chosen.id);
-            String newType = chosen.id;
-            float newDuration = defaultDuration > 0f ? defaultDuration : oldDuration;
-            context.executePropertyChange("Change " + title + " Type", () -> {
-                setAnimation(clip, dir, newType, newDuration);
-                context.refreshTimelineUI();
-                context.saveProject();
-                javafx.application.Platform.runLater(context::updatePropertiesPane); // shows the new duration
-            }, () -> {
-                setAnimation(clip, dir, oldType, oldDuration);
-                context.refreshTimelineUI();
-                context.saveProject();
-                javafx.application.Platform.runLater(context::updatePropertiesPane);
-            });
+            java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tiles = new java.util.ArrayList<>();
+            for (AnimationChoices.Choice c : choices) {
+                final com.vanvatcorporation.doubleclips.ClipAnimation def = AnimationChoices.NONE.equals(c.id)
+                        ? null : com.vanvatcorporation.doubleclips.ClipAnimationLoader.get(c.id);
+                tiles.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile(c.id, c.label, null,
+                        java.util.Collections.<String>emptySet(),
+                        () -> com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.still(def), false,
+                        def == null ? null : () -> com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.loop(def)));
+            }
+            java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections = new java.util.ArrayList<>();
+            sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(title, tiles));
+            AnimationClip nowSlot = animationSlot(clip, dir);
+            String selected = AnimationChoices.normalize(nowSlot != null ? nowSlot.type : null);
+            javafx.stage.Window owner = combo.getScene() != null ? combo.getScene().getWindow() : null;
+            com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, I18n.t(title), sections, selected,
+                    new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Listener() {
+                @Override public void onPick(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) {
+                    pickAnimation(clip, dir, title, tile.id);
+                }
+                @Override public boolean onDelete(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) { return false; }
+            }, null, null);
         });
         typeBox.getChildren().addAll(typeLabel, combo);
         fields.getChildren().add(typeBox);
@@ -1236,6 +1236,29 @@ public class PropertyPanel extends VBox {
                 });
             } catch (NumberFormatException ignored) {}
         }));
+        if (!AnimationChoices.NONE.equals(currentType)) fields.getChildren().add(new AnimStrengthRow(context).build(clip, dir));
+    }
+
+    /** The picked tile: type (and that animation's own default duration) into the slot, as one undo step. */
+    private void pickAnimation(Clip clip, ClipAnimation.Direction dir, String title, String pickedId) {
+        AnimationClip now = animationSlot(clip, dir);
+        String oldType = AnimationChoices.normalize(now != null ? now.type : null);
+        float oldDuration = now != null ? now.duration : 0.5f;
+        if (pickedId.equals(oldType)) return;
+        float defaultDuration = AnimationChoices.defaultDurationOf(pickedId);
+        String newType = pickedId;
+        float newDuration = defaultDuration > 0f ? defaultDuration : oldDuration;
+        context.executePropertyChange("Change " + title + " Type", () -> {
+            setAnimation(clip, dir, newType, newDuration);
+            context.refreshTimelineUI();
+            context.saveProject();
+            javafx.application.Platform.runLater(context::updatePropertiesPane);
+        }, () -> {
+            setAnimation(clip, dir, oldType, oldDuration);
+            context.refreshTimelineUI();
+            context.saveProject();
+            javafx.application.Platform.runLater(context::updatePropertiesPane);
+        });
     }
 
     /** Is the playhead inside the clip (a keyframe can only be set there)? */
