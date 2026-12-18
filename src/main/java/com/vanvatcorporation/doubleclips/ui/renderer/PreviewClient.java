@@ -78,6 +78,7 @@ public final class PreviewClient {
     private final WritableImage[] images = new WritableImage[2];
     private int nextImage = 1;               // FX thread: the one to write next
     private volatile WritableImage image;    // the one holding the newest complete frame
+    private int imageSeq;                    // FX thread: which request that frame answers
 
     // FX-thread state
     private String lastTimelineJson;
@@ -89,6 +90,7 @@ public final class PreviewClient {
     private final ArrayBlockingQueue<byte[]> freeBuffers = new ArrayBlockingQueue<>(FRAME_BUFFERS);
     private final Object deliverLock = new Object();
     private byte[] pendingFrame;      // guarded by deliverLock
+    private int pendingSeq;           // guarded by deliverLock
     private boolean deliverScheduled; // guarded by deliverLock
 
     /**
@@ -113,6 +115,12 @@ public final class PreviewClient {
 
     /** The image holding the newest frame; null until {@link Listener#onReady()}. Changes on every frame. */
     public WritableImage image() { return image; }
+
+    /** The number of the request {@link #image()} answers (FX thread); see {@link #lastRequest()}. */
+    public int imageSeq() { return imageSeq; }
+
+    /** The number of the newest frame request. Only the newest is ever rendered, so an older one may never be answered. */
+    public int lastRequest() { return seq.get(); }
 
     public boolean isUsable() { return !failed && !closing; }
 
@@ -383,7 +391,7 @@ public final class PreviewClient {
                 byte[] buffer = freeBuffers.poll();
                 if (buffer == null || buffer.length != length) buffer = new byte[length];
                 in.readFully(buffer, 0, length);
-                deliver(buffer, w, h);
+                deliver(buffer, frameSeq, w, h);
             }
         } catch (IOException e) {
             if (!closing) {
@@ -410,17 +418,20 @@ public final class PreviewClient {
         });
     }
 
-    private void deliver(byte[] frame, int w, int h) {
+    private void deliver(byte[] frame, int frameSeq, int w, int h) {
         synchronized (deliverLock) {
             if (pendingFrame != null) freeBuffers.offer(pendingFrame); // the UI never got to it: drop it
             pendingFrame = frame;
+            pendingSeq = frameSeq;
             if (deliverScheduled) return;
             deliverScheduled = true;
         }
         Platform.runLater(() -> {
             byte[] toShow;
+            int shownSeq;
             synchronized (deliverLock) {
                 toShow = pendingFrame;
+                shownSeq = pendingSeq;
                 pendingFrame = null;
                 deliverScheduled = false;
             }
@@ -432,6 +443,7 @@ public final class PreviewClient {
                 // each pixel of every frame (up to 8 MB a frame) on this thread for nothing.
                 target.getPixelWriter().setPixels(0, 0, w, h, PixelFormat.getByteBgraPreInstance(), toShow, 0, w * 4);
                 image = target;
+                imageSeq = shownSeq;
                 nextImage ^= 1;
                 listener.onFrame(); // the view switches to the image that was just completed
             }

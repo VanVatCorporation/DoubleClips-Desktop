@@ -556,6 +556,24 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     @Override public Timeline mcpTimeline() { return timeline; }
     @Override public VideoSettings mcpVideoSettings() { return videoSettings; }
     @Override public float mcpPlayhead() { return currentTime; }
+    @Override public HistoryManager mcpHistory() { return historyManager; }
+    @Override public ProjectData mcpProject() { return project; }
+    /** An AI (or a restore/merge/pull) changed the timeline behind the editor's back: redraw everything it shows and save. */
+    @Override public void mcpRefresh() {
+        refreshTrackHeaders();
+        updateCurrentClipEnd();
+        refreshTimelineUI();
+        updatePropertiesPane();
+        if (timelineRenderer != null) timelineRenderer.syncWorker(currentTime);
+        saveProject();
+    }
+    @Override public boolean mcpCaptureFrame(float seconds, java.util.function.Consumer<javafx.scene.image.Image> out) {
+        if (timelineRenderer == null) return false;
+        return timelineRenderer.captureFrame(seconds, image -> {
+            try { out.accept(image); }
+            finally { if (!isPlaying) timelineRenderer.updateTime(currentTime, true); }   // back to the playhead (playback asks by itself)
+        });
+    }
     @Override public java.util.List<Clip> mcpSelectedClips() {
         java.util.List<Clip> list = new java.util.ArrayList<>(selectedClips);
         if (list.isEmpty() && selectedClip != null) list.add(selectedClip);
@@ -1479,8 +1497,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
         AccountChip accountChip = new AccountChip();
+        Button versionsBtn = new Button();
+        versionsBtn.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignH.HISTORY));
+        versionsBtn.getStyleClass().add("studio-seg-button");
+        versionsBtn.setTooltip(new Tooltip(I18n.t("Versions")));
+        versionsBtn.setOnAction(e -> com.vanvatcorporation.doubleclips.vcs.VersionsWindow.show(this, this));
 
-        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, com.vanvatcorporation.doubleclips.mcp.McpActivity.createChip(), history, spacer2, accountChip, exportBtn);
+        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, com.vanvatcorporation.doubleclips.mcp.McpActivity.createChip(), history, versionsBtn, spacer2, accountChip, exportBtn);
         return bar;
     }
 

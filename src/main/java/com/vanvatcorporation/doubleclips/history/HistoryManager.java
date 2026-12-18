@@ -26,6 +26,23 @@ public class HistoryManager {
         updateProperties();
     }
 
+    /**
+     * Puts a command that has ALREADY been carried out on the undo stack (an AI request that changed the project step by step,
+     * where each step needed the one before to have run). Undo / redo then work on it like on any other command.
+     */
+    public void record(Command alreadyExecuted) {
+        fireBeforeChange();
+        undoStack.push(alreadyExecuted);
+        redoStack.clear();
+        updateProperties();
+    }
+
+    /** The command an undo would undo, or null. */
+    public Command peekUndo() { return undoStack.isEmpty() ? null : undoStack.peek(); }
+
+    /** The command a redo would redo, or null. */
+    public Command peekRedo() { return redoStack.isEmpty() ? null : redoStack.peek(); }
+
     public void undo() {
         if (undoStack.isEmpty()) return;
         fireBeforeChange();

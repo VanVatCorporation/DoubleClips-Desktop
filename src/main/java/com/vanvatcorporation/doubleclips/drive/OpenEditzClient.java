@@ -82,6 +82,18 @@ public final class OpenEditzClient {
         return node;
     }
 
+    /**
+     * Uploads a file that REPLACES a same-named file in the folder (same node id, so nothing else about it changes). With
+     * {@code ifMatchSha256} the replacement only happens if the file still has that hash ("none" = it must not exist yet): a
+     * conditional write, when the server supports it.
+     */
+    public DriveNode replace(File file, DriveNode folder, String name, String ifMatchSha256, LongConsumer progress, AtomicBoolean cancel) throws IOException {
+        DriveNode parent = scoped(folder);
+        DriveNode node = ResumableUpload.run(client, file, parent.id, name, null, true, ifMatchSha256, progress, cancel);
+        inside.add(node.id);
+        return node;
+    }
+
     /** Downloads into {@code dest}. */
     public void downloadTo(DriveNode node, File dest, LongConsumer progress, AtomicBoolean cancel) throws IOException {
         requireInside(node);

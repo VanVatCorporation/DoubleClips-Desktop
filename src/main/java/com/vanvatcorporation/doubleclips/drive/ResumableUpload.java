@@ -22,8 +22,15 @@ public final class ResumableUpload {
      */
     public static DriveNode run(DriveClient client, File file, String parentId, String name, String mimeType,
                                 LongConsumer progress, AtomicBoolean cancel) throws IOException {
+        return run(client, file, parentId, name, mimeType, false, null, progress, cancel);
+    }
+
+    /** The same, replacing a file of that name when {@code overwrite}, and only if {@code ifMatchSha256} still holds (see DriveClient.createUpload). */
+    public static DriveNode run(DriveClient client, File file, String parentId, String name, String mimeType,
+                                boolean overwrite, String ifMatchSha256,
+                                LongConsumer progress, AtomicBoolean cancel) throws IOException {
         final long size = file.length();
-        DriveClient.UploadSession session = client.createUpload(parentId, name != null ? name : file.getName(), size, mimeType);
+        DriveClient.UploadSession session = client.createUpload(parentId, name != null ? name : file.getName(), size, mimeType, overwrite, ifMatchSha256);
 
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             byte[] buf = new byte[(int) Math.min(Math.max(session.chunkSize, 64 * 1024), Math.max(size, 1))];

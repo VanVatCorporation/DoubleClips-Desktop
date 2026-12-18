@@ -1,24 +1,33 @@
 package com.vanvatcorporation.doubleclips.mcp;
 
-import java.util.IdentityHashMap;
-import java.util.Map;
-
 /**
- * Handles for clips and tracks, so an AI can name what it saw earlier ("c12"). They hold while the project is open; projects don't
- * store ids yet (a persisted id comes with the version-control format), so they are made on first sight. JavaFX thread only.
+ * The ids an AI names clips and tracks by: the stable ids the project file stores, so they survive closing the project, other
+ * devices and version restores. JavaFX thread only.
  */
 final class McpIds {
-    private final Map<Object, String> ids = new IdentityHashMap<>();
-    private int next = 1;
-
+    /** The id of a clip or a track: the stable one the project stores (see Timeline.ensureIds). */
     String of(Object item, String prefix) {
-        return ids.computeIfAbsent(item, k -> prefix + (next++));
+        if (item instanceof com.vanvatcorporation.doubleclips.data.editing.Clip) {
+            com.vanvatcorporation.doubleclips.data.editing.Clip c = (com.vanvatcorporation.doubleclips.data.editing.Clip) item;
+            if (c.uid == null) c.uid = com.vanvatcorporation.doubleclips.data.editing.Timeline.newId();
+            return c.uid;
+        }
+        if (item instanceof com.vanvatcorporation.doubleclips.data.editing.Track) {
+            com.vanvatcorporation.doubleclips.data.editing.Track t = (com.vanvatcorporation.doubleclips.data.editing.Track) item;
+            if (t.uid == null) t.uid = com.vanvatcorporation.doubleclips.data.editing.Timeline.newId();
+            return t.uid;
+        }
+        throw new IllegalArgumentException("No id for " + item);
     }
 
     /** The item that has this id among {@code candidates}, or null. */
     <T> T find(String id, Iterable<T> candidates) {
         if (id == null) return null;
-        for (T item : candidates) if (id.equals(ids.get(item))) return item;
+        for (T item : candidates) {
+            String own = item instanceof com.vanvatcorporation.doubleclips.data.editing.Clip ? ((com.vanvatcorporation.doubleclips.data.editing.Clip) item).uid
+                    : item instanceof com.vanvatcorporation.doubleclips.data.editing.Track ? ((com.vanvatcorporation.doubleclips.data.editing.Track) item).uid : null;
+            if (id.equals(own)) return item;
+        }
         return null;
     }
 }

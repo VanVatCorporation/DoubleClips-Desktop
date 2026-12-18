@@ -649,3 +649,5 @@
 .mcp-activity-dot { -fx-fill: -color-accent-emphasis; }
 .mcp-activity-icon { -fx-icon-size: 14px; -fx-icon-color: white; }
 .mcp-activity-text { -fx-text-fill: -color-accent-fg; -fx-font-size: 12px; -fx-font-weight: bold; }
+.mcp-status-on { -fx-fill: #34C759; }
+.mcp-status-off { -fx-fill: -color-fg-muted; }

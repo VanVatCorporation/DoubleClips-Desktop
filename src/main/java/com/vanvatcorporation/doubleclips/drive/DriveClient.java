@@ -353,10 +353,22 @@ public final class DriveClient implements LegalSource {
     }
 
     UploadSession createUpload(String parentId, String name, long size, String mimeType) throws IOException {
+        return createUpload(parentId, name, size, mimeType, false, null);
+    }
+
+    /**
+     * {@code overwrite}: a FILE of that name is replaced in place (same node id) instead of a name_conflict.
+     * {@code ifMatchSha256}: a conditional write, only for servers that know it (see the backend patch "ifMatchSha256"): the upload is
+     * refused with 412 {@code precondition_failed} when the file's current hash differs; "none" means "only if the file does not exist".
+     * A server that does not know the field ignores it.
+     */
+    UploadSession createUpload(String parentId, String name, long size, String mimeType, boolean overwrite, String ifMatchSha256) throws IOException {
         StringBuilder b = new StringBuilder("{");
         if (parentId != null) b.append("\"parentId\":").append(DriveJson.quote(parentId)).append(',');
         b.append("\"name\":").append(DriveJson.quote(name)).append(",\"size\":").append(size);
         if (mimeType != null) b.append(",\"mimeType\":").append(DriveJson.quote(mimeType));
+        if (overwrite) b.append(",\"overwrite\":true");
+        if (ifMatchSha256 != null) b.append(",\"ifMatchSha256\":").append(DriveJson.quote(ifMatchSha256));
         b.append('}');
         JsonObject o = call("POST", "/uploads", null, b.toString());
         String id = DriveJson.str(o, "uploadId");
@@ -370,6 +382,16 @@ public final class DriveClient implements LegalSource {
 
     DriveNode completeUpload(String uploadId) throws IOException {
         return DriveNode.fromJson(need(call("POST", "/uploads/" + uploadId + "/complete", null, null), "node"));
+    }
+
+    /** One item by id (null when it is gone). */
+    public DriveNode node(String id) throws IOException {
+        try {
+            return DriveNode.fromJson(need(call("GET", "/nodes/" + id, null, null), "node"));
+        } catch (DriveError e) {
+            if (e.getStatus() == 404) return null;
+            throw e;
+        }
     }
 
     /** Best effort: a failed cancel only leaves a session that expires by itself. */

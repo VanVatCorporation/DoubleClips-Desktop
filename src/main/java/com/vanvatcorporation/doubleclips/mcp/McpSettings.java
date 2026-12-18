@@ -24,11 +24,23 @@ public final class McpSettings {
     private final BooleanProperty enabled = new SimpleBooleanProperty(false);
     /** Clients the user chose to always allow (by the name they announce), shown in Settings with a Revoke button. */
     private final ObservableList<String> approvedClients = FXCollections.observableArrayList();
+    /** An approved AI app may change the project (on by default; off = it can only look). */
+    private final BooleanProperty allowEdits = new SimpleBooleanProperty(true);
+    /** An AI app may ask for a picture of a frame (off by default: pictures cost the AI many tokens and show the project's content). */
+    private final BooleanProperty contextFrames = new SimpleBooleanProperty(false);
+    /** An AI app may list and describe the project's media files (off by default). */
+    private final BooleanProperty mediaAccess = new SimpleBooleanProperty(false);
     private String token;
 
     private McpSettings() {
         enabled.set(prefs.getBoolean("mcp_enabled", false));
         enabled.addListener((o, was, now) -> prefs.putBoolean("mcp_enabled", now));
+        allowEdits.set(prefs.getBoolean("mcp_allow_edits", true));
+        allowEdits.addListener((o, was, now) -> prefs.putBoolean("mcp_allow_edits", now));
+        contextFrames.set(prefs.getBoolean("mcp_ctx_frames", false));
+        contextFrames.addListener((o, was, now) -> prefs.putBoolean("mcp_ctx_frames", now));
+        mediaAccess.set(prefs.getBoolean("mcp_media_access", false));
+        mediaAccess.addListener((o, was, now) -> prefs.putBoolean("mcp_media_access", now));
         String saved = prefs.get("mcp_approved_clients", "");
         for (String name : saved.split("\n")) if (!name.isBlank()) approvedClients.add(name);
         approvedClients.addListener((javafx.collections.ListChangeListener<String>) c ->
@@ -37,6 +49,20 @@ public final class McpSettings {
 
     public BooleanProperty enabledProperty() { return enabled; }
     public boolean isEnabled() { return enabled.get(); }
+
+    public BooleanProperty allowEditsProperty() { return allowEdits; }
+    public boolean allowEdits() { return allowEdits.get(); }
+    public BooleanProperty contextFramesProperty() { return contextFrames; }
+    public boolean contextFrames() { return contextFrames.get(); }
+    public BooleanProperty mediaAccessProperty() { return mediaAccess; }
+    public boolean mediaAccess() { return mediaAccess.get(); }
+
+    /** The longest side, in pixels, of a frame picture sent to an AI app: 384, 512, 768 or 1024. */
+    public int frameSize() {
+        int v = prefs.getInt("mcp_frame_size", 768);
+        return v == 384 || v == 512 || v == 768 || v == 1024 ? v : 768;
+    }
+    public void setFrameSize(int pixels) { prefs.putInt("mcp_frame_size", pixels); }
 
     public int port() {
         int p = prefs.getInt("mcp_port", DEFAULT_PORT);

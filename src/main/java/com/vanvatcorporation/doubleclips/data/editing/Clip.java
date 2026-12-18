@@ -16,6 +16,12 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Override public JsonObject getUnknownKeys() { return unknownKeys; }
     @Override public void setUnknownKeys(JsonObject keys) { unknownKeys = keys; }
 
+    /**
+     * A stable id of this clip across saves, copies of the project and versions (the MCP bridge and the version history name clips
+     * by it). Made on the first save, never copied by {@link #Clip(Clip)}: a split part or a clone is a new clip with its own id.
+     * Other platforms keep it as an unknown key. See {@link Timeline#ensureIds()}.
+     */
+    @Expose public String uid;
     @Expose public ClipType type;
     @Expose private String clipName;
     @Expose public float startTime; // seconds

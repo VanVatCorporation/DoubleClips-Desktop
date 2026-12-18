@@ -232,6 +232,7 @@ public class ProjectRepository {
     public void saveTimeline(ProjectData data, Timeline timeline, VideoSettings settings) {
         // Prepare timeline mathematically
         timeline.recalculateDuration();
+        timeline.ensureIds();   // every clip / track carries a stable id in the file (history and the MCP bridge name them by it)
 
         // Update Project Data matching Android tracking logic
         data.setProjectTimestamp(new Date().getTime());

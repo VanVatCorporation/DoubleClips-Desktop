@@ -29,6 +29,7 @@ final class McpTools {
 
     /** What tools/list returns. */
     static JsonArray definitions() {
+        McpSettings st = McpSettings.get();
         JsonArray list = new JsonArray();
         list.add(tool("get_project", "Project overview",
                 "The open project: title, canvas size, frame rate, duration, playhead time, number of tracks and clips, and what is selected.",
@@ -41,12 +42,27 @@ final class McpTools {
                 schema(prop("id", "string", "The clip id from get_timeline, e.g. \"c3\"."), "id")));
         list.add(tool("get_selection", "Selected clips",
                 "The clips the user has selected in the editor right now.", schema()));
+        if (st.mediaAccess()) {
+            list.add(tool("list_media", "Project media",
+                    "The media files in the project's library (name, kind, size, duration). Use a name with add_media_clip.", schema()));
+        }
+        if (st.contextFrames()) {
+            list.add(tool("get_frame", "A picture of a frame",
+                    "A picture of the preview at a time on the timeline, so you can see what the video looks like. Costs many tokens: ask only when you need to see.",
+                    schema(prop("at", "number", "Seconds on the timeline (default: the playhead)."))));
+        }
+        JsonArray more = McpWriteTools.definitions(st.allowEdits());
+        for (int i = 0; i < more.size(); i++) list.add(more.get(i));
         return list;
     }
 
     /** Runs a tool (JavaFX thread). */
-    static JsonObject call(String name, JsonObject args, McpEditor editor, McpIds ids) {
+    static JsonObject call(String name, JsonObject args, McpEditor editor, McpCtx ctx) {
+        McpIds ids = ctx.ids;
+        editor.mcpTimeline().ensureIds();
+        if (McpWriteTools.handles(name)) return McpWriteTools.call(name, args, editor, ctx);
         switch (name) {
+            case "list_media": return listMedia(editor);
             case "get_project": return project(editor, ids);
             case "get_timeline": return timeline(editor, ids);
             case "get_clip": return clip(editor, ids, str(args, "id"));
@@ -69,6 +85,7 @@ final class McpTools {
         o.addProperty("playheadSeconds", r(e.mcpPlayhead()));
         o.addProperty("trackCount", t.tracks.size());
         o.addProperty("clipCount", t.getAllClipCount());
+        o.addProperty("revision", McpWriteTools.revision(e));
         JsonArray sel = new JsonArray();
         for (Clip c : e.mcpSelectedClips()) sel.add(ids.of(c, "c"));
         o.add("selectedClipIds", sel);
@@ -80,6 +97,7 @@ final class McpTools {
         Timeline t = e.mcpTimeline();
         JsonObject o = new JsonObject();
         o.addProperty("durationSeconds", r(t.duration));
+        o.addProperty("revision", McpWriteTools.revision(e));
         JsonArray tracks = new JsonArray();
         int shown = 0;
         boolean truncated = false;
@@ -99,6 +117,24 @@ final class McpTools {
         }
         o.add("tracks", tracks);
         if (truncated) o.addProperty("truncated", "Only the first " + MAX_CLIPS + " clips are listed.");
+        o.addProperty("note", DATA_NOTE);
+        return o;
+    }
+
+    private static JsonObject listMedia(McpEditor e) {
+        if (!McpSettings.get().mediaAccess()) throw new ToolError("The user has not allowed AI apps to see the project's media (Settings > AI (MCP) > Media).");
+        JsonArray arr = new JsonArray();
+        for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item it : com.vanvatcorporation.doubleclips.ProjectLibrary.scan(e.mcpProjectPath())) {
+            JsonObject m = new JsonObject();
+            m.addProperty("name", it.name);
+            m.addProperty("kind", it.kind.name().toLowerCase());
+            m.addProperty("bytes", it.bytes);
+            if (it.duration != null) m.addProperty("durationSeconds", r(it.duration.floatValue()));
+            arr.add(m);
+            if (arr.size() >= 300) break;
+        }
+        JsonObject o = new JsonObject();
+        o.add("media", arr);
         o.addProperty("note", DATA_NOTE);
         return o;
     }
