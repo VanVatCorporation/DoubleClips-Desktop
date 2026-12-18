@@ -63,7 +63,11 @@ public class HomePane extends VBox {
         sortButton.setGraphic(new FontIcon(MaterialDesignS.SORT_VARIANT));
         sortButton.getStyleClass().addAll("button-transparent");
 
-        HBox header = new HBox(titleLabel, spacer, sortButton);
+        Button sharedButton = new Button(I18n.t("Shared with me"));
+        sharedButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ACCOUNT_MULTIPLE_OUTLINE));
+        sharedButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.SharedProjectsWindow.show(getScene() == null ? null : getScene().getWindow()));
+
+        HBox header = new HBox(titleLabel, spacer, sharedButton, sortButton);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setSpacing(10);
         header.setPadding(new Insets(0, 0, 8, 0));

@@ -159,7 +159,7 @@ public final class Vcs {
         if (branch.equals(store.head())) return;
         commit(timeline, settings, "Saved before switching to " + branch, author, null);
         store.setHead(branch);
-        store.snap(store.commit(tip)).applyTo(timeline);
+        store.snap(store.commit(tip)).applyTo(timeline, settings);
     }
 
     /** Puts an older version back as a NEW version on the current branch (history is never rewritten). */
@@ -167,7 +167,7 @@ public final class Vcs {
         Commit target = store.commit(commitId);
         commit(timeline, settings, "Saved before restoring " + target.shortId(), author, null);
         Snap snap = store.snap(target);
-        snap.applyTo(timeline);
+        snap.applyTo(timeline, settings);
         List<String> parents = new ArrayList<>();
         String tip = store.tip(store.head());
         if (tip != null) parents.add(tip);
@@ -196,21 +196,20 @@ public final class Vcs {
         if (ourTip.equals(theirTip) || isAncestor(theirTip, ourTip)) return new MergeOutcome(null, false, new ArrayList<>());
         if (isAncestor(ourTip, theirTip)) {   // we are behind: just move forward
             store.setTip(store.head(), theirTip);
-            store.snap(store.commit(theirTip)).applyTo(timeline);
+            store.snap(store.commit(theirTip)).applyTo(timeline, settings);
             return new MergeOutcome(store.commit(theirTip), true, new ArrayList<>());
         }
         String baseId = mergeBase(ourTip, theirTip);
         if (baseId == null && isUntouchedStart(ourTip)) {   // an empty new project joining an existing history: just take theirs
             store.setTip(store.head(), theirTip);
-            store.snap(store.commit(theirTip)).applyTo(timeline);
+            store.snap(store.commit(theirTip)).applyTo(timeline, settings);
             return new MergeOutcome(store.commit(theirTip), true, new ArrayList<>());
         }
         Snap base = baseId == null ? new Snap() : store.snap(store.commit(baseId));
         Snap ours = store.snap(store.commit(ourTip)), theirs = store.snap(store.commit(theirTip));
         Merge.Result r = Merge.merge(base, ours, theirs);
-        r.merged.applyTo(timeline);
+        r.merged.applyTo(timeline, settings);
         Snap result = Snap.of(timeline, settings);
-        if (!r.merged.settings.entrySet().isEmpty()) result.settings = r.merged.settings;
         List<String> parents = new ArrayList<>();
         parents.add(ourTip);
         parents.add(theirTip);

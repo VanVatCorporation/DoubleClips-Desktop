@@ -1,9 +1,5 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
-import com.vanvatcorporation.doubleclips.MediaLinks;
-import com.vanvatcorporation.doubleclips.data.editing.Clip;
-import com.vanvatcorporation.doubleclips.data.editing.ClipType;
-import com.vanvatcorporation.doubleclips.data.editing.Track;
 import com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.mcp.McpEditor;
@@ -158,11 +154,20 @@ public final class VersionsWindow {
 
     private void switchBranch(String name) {
         if (name.equals(vcs.currentBranch())) return;
+        if (liveNow()) { reload(); return; }
         vcs.switchTo(name, editor.mcpTimeline(), editor.mcpVideoSettings(), VcsAuthor.current());
         applied();
     }
 
+    /** A branch is for trying something alone; while others edit the same project live, everybody stays on one. */
+    private boolean liveNow() {
+        if (!com.vanvatcorporation.doubleclips.live.LiveSession.of(editor).isOn()) return false;
+        info(I18n.t("Leave the live session first: everybody in it works on the same branch."));
+        return true;
+    }
+
     private void newBranch() {
+        if (liveNow()) return;
         TextInputDialog d = new TextInputDialog();
         d.initOwner(stage);
         d.setTitle(I18n.t("New branch"));
@@ -215,44 +220,11 @@ public final class VersionsWindow {
     // ---- remote --------------------------------------------------------------------------------------
 
     private VcsRemote remote() {
-        return new VcsRemote(vcs, storage != null ? storage : new DriveRemote(DoubleClipsDrive.openEditz, editor.mcpProjectTitle()));
+        return new VcsRemote(vcs, storage != null ? storage : ProjectSync.remote(DoubleClipsDrive.openEditz, vcs.store(), editor.mcpProjectTitle()));
     }
 
-    /** The media the project uses, by the name the project gives it, to the file on this computer (only the ones that exist). */
-    private Map<String, File> mediaFiles() {
-        Map<String, File> out = new LinkedHashMap<>();
-        for (Track t : editor.mcpTimeline().tracks) for (Clip c : t.clips) {
-            if (c.type != ClipType.VIDEO && c.type != ClipType.AUDIO && c.type != ClipType.IMAGE) continue;
-            String name = c.getClipName();
-            if (name == null || out.containsKey(name)) continue;
-            File f = MediaLinks.resolveFile(editor.mcpProjectPath(), name);
-            if (f != null && f.isFile()) out.put(name, f);
-        }
-        return out;
-    }
-
-    /** Where media this computer lacks would be written: the project's own Clips folder, under the same name. */
-    private Map<String, File> mediaTargets() {
-        Map<String, File> out = new LinkedHashMap<>();
-        for (Track t : editor.mcpTimeline().tracks) for (Clip c : t.clips) {
-            if (c.type != ClipType.VIDEO && c.type != ClipType.AUDIO && c.type != ClipType.IMAGE) continue;
-            String name = c.getClipName();
-            if (name == null || out.containsKey(name)) continue;
-            File f = MediaLinks.resolveFile(editor.mcpProjectPath(), name);
-            File target = insideClips(name);
-            if (target != null && (f == null || !f.exists())) out.put(name, target);
-        }
-        return out;
-    }
-
-    /** The file {@code name} (a path inside Clips) stands for, or null when it would land outside Clips (a name from the remote is not trusted). */
-    private File insideClips(String name) {
-        java.nio.file.Path clips = new File(editor.mcpProjectPath(), "Clips").toPath().toAbsolutePath().normalize();
-        try {
-            java.nio.file.Path p = clips.resolve(name).normalize();
-            return p.startsWith(clips) && !p.equals(clips) ? p.toFile() : null;
-        } catch (java.nio.file.InvalidPathException e) { return null; }
-    }
+    private Map<String, File> mediaFiles() { return ProjectSync.mediaFiles(editor.mcpProjectPath(), editor.mcpTimeline()); }
+    private Map<String, File> mediaTargets() { return ProjectSync.mediaTargets(editor.mcpProjectPath(), editor.mcpTimeline()); }
 
     private boolean signedIn() {
         if (storage != null || DoubleClipsDrive.hasSession()) return true;

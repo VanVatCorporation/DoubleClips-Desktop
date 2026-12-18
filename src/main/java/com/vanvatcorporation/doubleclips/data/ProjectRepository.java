@@ -70,7 +70,8 @@ public class ProjectRepository {
         Platform.runLater(() -> projects.setAll(loadedProjects));
     }
 
-    public void createNewProject(String title) {
+    /** Makes the project and returns it (null when its folder could not be made). */
+    public ProjectData createNewProject(String title) {
         File projectsDir = Constants.getProjectsDirectory();
         File projectFolder = new File(projectsDir, title);
         
@@ -101,7 +102,9 @@ public class ProjectRepository {
             com.vanvatcorporation.doubleclips.MediaLinks.initNewProject(projectFolder.getAbsolutePath(),
                     AppSettings.getInstance().isImportCopiesMedia());
             refreshProjects();
+            return data;
         }
+        return null;
     }
 
     /** A package (creator) project: a folder with project.properties (kind creator) and the draft package. */

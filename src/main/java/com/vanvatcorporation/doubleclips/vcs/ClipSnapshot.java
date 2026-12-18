@@ -45,5 +45,6 @@ public final class ClipSnapshot {
                 throw new IllegalStateException("Cannot restore " + f.getName(), e);
             }
         }
+        clip.setUnknownKeys(copy.getUnknownKeys());   // another platform's fields come along
     }
 }

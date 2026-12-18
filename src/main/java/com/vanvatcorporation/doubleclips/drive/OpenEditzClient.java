@@ -46,6 +46,25 @@ public final class OpenEditzClient {
         inside.clear();
     }
 
+    /**
+     * A project's remote folder by id: one of mine, or one another account shared with me. Only a folder that holds a project's history
+     * (vsc.json) is let in, so this does not open the rest of anybody's Drive. Null when it is gone or no longer shared.
+     */
+    public DriveNode project(String folderId) throws IOException {
+        DriveNode node = client.node(folderId);
+        if (node == null || !node.isFolder) return null;
+        if (inside.contains(node.id)) return node;
+        for (DriveNode child : client.list(node.id)) if (!child.isFolder && child.name.equals("vsc.json")) { inside.add(node.id); return node; }
+        return null;
+    }
+
+    /** The projects other people shared with me. */
+    public List<DriveClient.Shared> sharedProjects() throws IOException {
+        List<DriveClient.Shared> out = new java.util.ArrayList<>();
+        for (DriveClient.Shared s : client.shared()) if (s.node().isFolder && project(s.node().id) != null) out.add(s);
+        return out;
+    }
+
     /** Children of a folder inside OpenEditz (null = the OpenEditz folder itself). */
     public List<DriveNode> list(DriveNode folder) throws IOException {
         DriveNode parent = scoped(folder);

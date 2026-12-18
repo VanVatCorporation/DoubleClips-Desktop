@@ -25,18 +25,41 @@ public final class DriveRemote implements RemoteStorage {
     private final OpenEditzClient client;
     private final String projectFolder;
     private final Map<String, DriveNode> folders = new HashMap<>();
+    /** The folder this project is known to live in (its id), or null: then it is found by the project's name under my OpenEditz folder. */
+    private final String linkedId;
+    /** The linked folder belongs to somebody else: if it is gone there is no falling back to a folder of mine. */
+    private final boolean shared;
 
-    public DriveRemote(OpenEditzClient client, String projectFolderName) {
+    public DriveRemote(OpenEditzClient client, String projectFolderName) { this(client, projectFolderName, null, false); }
+
+    public DriveRemote(OpenEditzClient client, String projectFolderName, String linkedId, boolean shared) {
         this.client = client;
         this.projectFolder = OpenEditzClient.safeFileName(projectFolderName);
+        this.linkedId = linkedId;
+        this.shared = shared;
     }
+
+    /** The project's folder in the Drive, made when there is none. */
+    public DriveNode projectFolder() throws IOException { return folder("", true); }
 
     private DriveNode folder(String dir, boolean create) throws IOException {
         String key = dir == null ? "" : dir;
         DriveNode cached = folders.get(key);
         if (cached != null) return cached;
         DriveNode node;
-        if (create) {
+        DriveNode linked = null;
+        if (linkedId != null) {
+            linked = folders.get("");
+            if (linked == null) linked = client.project(linkedId);
+            if (linked == null && shared) throw new DriveError(404, "not_shared", "This project is no longer shared with you.");
+        }
+        if (linked != null) {
+            folders.put("", linked);
+            if (key.isEmpty()) return linked;
+            node = null;
+            for (DriveNode c : client.list(linked)) if (c.isFolder && c.name.equalsIgnoreCase(key)) { node = c; break; }
+            if (node == null && create) node = client.createFolder(key, linked);
+        } else if (create) {
             node = key.isEmpty() ? client.ensureFolder("Remote", projectFolder) : client.ensureFolder("Remote", projectFolder, key);
         } else {
             node = find(key);

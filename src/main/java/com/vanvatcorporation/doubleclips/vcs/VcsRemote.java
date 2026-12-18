@@ -249,18 +249,9 @@ public final class VcsRemote {
             for (Map.Entry<String, File> m : mediaFiles.entrySet()) {
                 File f = m.getValue();
                 if (f == null || !f.isFile()) continue;
-                String sha = cachedHash(cache, f);
-                String remoteName = sha.substring(0, 16) + "-" + safeName(f.getName());
-                if (!existing.containsKey(remoteName)) {
-                    say(progress, "Uploading " + f.getName() + "...");
-                    remote.writeFile("media/" + remoteName, f, null);
-                    existing.put(remoteName, f.length());
-                    result.mediaUploaded++;
-                }
-                JsonObject entry = new JsonObject();
-                entry.addProperty("file", remoteName);
-                entry.addProperty("sha256", sha);
-                entry.addProperty("size", f.length());
+                int before = existing.size();
+                JsonObject entry = uploadMedia(f, cache, existing, progress);
+                if (existing.size() > before) result.mediaUploaded++;
                 if (!known.has(m.getKey()) || !known.get(m.getKey()).equals(entry)) { known.add(m.getKey(), entry); changedIndex = true; }
             }
             JsonObject info = store.remoteInfo();
@@ -283,6 +274,28 @@ public final class VcsRemote {
         store.setRemoteInfo(info);
         store.setRemoteTip(branch, localTip);
         return result;
+    }
+
+    /** Puts one media file on the remote (unless its content is already there) and returns its entry {file, sha256, size}. Blocks on the network. */
+    public JsonObject uploadMedia(File f, Consumer<String> progress) throws IOException {
+        Map<String, Long> existing = new LinkedHashMap<>();
+        for (RemoteStorage.Entry e : remote.list("media")) existing.put(e.name, e.size);
+        return uploadMedia(f, new JsonObject(), existing, progress);
+    }
+
+    private JsonObject uploadMedia(File f, JsonObject cache, Map<String, Long> existing, Consumer<String> progress) throws IOException {
+        String sha = cachedHash(cache, f);
+        String remoteName = sha.substring(0, 16) + "-" + safeName(f.getName());
+        if (!existing.containsKey(remoteName)) {
+            say(progress, "Uploading " + f.getName() + "...");
+            remote.writeFile("media/" + remoteName, f, null);
+            existing.put(remoteName, f.length());
+        }
+        JsonObject entry = new JsonObject();
+        entry.addProperty("file", remoteName);
+        entry.addProperty("sha256", sha);
+        entry.addProperty("size", f.length());
+        return entry;
     }
 
     private Set<String> objectsOf(Set<String> commits) {
@@ -392,7 +405,7 @@ public final class VcsRemote {
         String tip = store.remoteTip(branch);
         store.setHead(branch);
         store.setTip(branch, tip);
-        store.snap(store.commit(tip)).applyTo(timeline);
+        store.snap(store.commit(tip)).applyTo(timeline, settings);
     }
 
     /** Switches to a branch that only exists on the remote (makes the local branch at the remote's tip). */
@@ -411,17 +424,22 @@ public final class VcsRemote {
         for (Map.Entry<String, File> t : targets.entrySet()) {
             File dest = t.getValue();
             if (dest == null || dest.exists() || !idx.media().has(t.getKey())) continue;
-            JsonObject m = idx.media().getAsJsonObject(t.getKey());
-            say(progress, "Downloading " + dest.getName() + "...");
-            File tmp = new File(dest.getPath() + ".incoming");
-            remote.readTo("media/" + m.get("file").getAsString(), tmp);
-            String sha = cachedHash(new JsonObject(), tmp);
-            if (!sha.equalsIgnoreCase(m.get("sha256").getAsString())) { tmp.delete(); throw new IOException(dest.getName() + " did not match its checksum and was not used."); }
-            if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
-            Files.move(tmp.toPath(), dest.toPath());
+            downloadMedia(idx.media().getAsJsonObject(t.getKey()), dest, progress);
             n++;
         }
         return n;
+    }
+
+    /** Downloads the file of a media entry to {@code dest} (which must not exist yet), after checking its content against the entry's hash. */
+    public void downloadMedia(JsonObject entry, File dest, Consumer<String> progress) throws IOException {
+        String file = Canon.str(entry, "file"), wanted = Canon.str(entry, "sha256");
+        if (file == null || wanted == null || file.contains("/") || file.contains("\\")) throw new IOException(dest.getName() + " has no usable entry on the remote.");
+        say(progress, "Downloading " + dest.getName() + "...");
+        File tmp = new File(dest.getPath() + ".incoming");
+        if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+        remote.readTo("media/" + file, tmp);
+        if (!cachedHash(new JsonObject(), tmp).equalsIgnoreCase(wanted)) { tmp.delete(); throw new IOException(dest.getName() + " did not match its checksum and was not used."); }
+        Files.move(tmp.toPath(), dest.toPath());
     }
 
     // ---- packs ---------------------------------------------------------------------------------------

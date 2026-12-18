@@ -316,6 +316,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         // Load persistences early
         this.timeline = ProjectRepository.getInstance().loadTimeline(project);
         this.videoSettings = ProjectRepository.getInstance().loadVideoSettings(project);
+        rememberVideoSettings();
 
 
         for (Clip clip : timeline.getAllClips())
@@ -399,6 +400,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         Scene scene = new Scene(root);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> PopupGuard.hideCurrent());
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> mouseHeld = true);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, ev -> mouseHeld = false);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, ev -> mouseHeld = false);   // moved without a button: a release we never saw
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
         // The editor's own look (editor-studio.css): after style.css, so its rules win. Floating panels copy both.
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/editor-studio.css").toExternalForm());
@@ -559,13 +563,35 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     @Override public HistoryManager mcpHistory() { return historyManager; }
     @Override public ProjectData mcpProject() { return project; }
     /** An AI (or a restore/merge/pull) changed the timeline behind the editor's back: redraw everything it shows and save. */
-    @Override public void mcpRefresh() {
+    @Override public void mcpRefresh() { refreshAfterOutsideChange(true); }
+    private void refreshAfterOutsideChange(boolean properties) {
+        // the video settings came along (a version, a pull, another person): the canvas, the badges and the preview worker follow
+        boolean size = shownWidth != videoSettings.videoWidth || shownHeight != videoSettings.videoHeight;
+        boolean fps = shownFrameRate != videoSettings.frameRate;
+        boolean stretch = shownStretch != videoSettings.isStretchToFull();
+        if (size || fps || stretch) onVideoSettingsChanged(new VideoSettingsDialog.Change(size || stretch, fps, true));
         refreshTrackHeaders();
         updateCurrentClipEnd();
         refreshTimelineUI();
-        updatePropertiesPane();
+        if (properties || size || fps) updatePropertiesPane();
         if (timelineRenderer != null) timelineRenderer.syncWorker(currentTime);
         saveProject();
+    }
+    /** The video settings the window was last built for. */
+    private int shownWidth, shownHeight, shownFrameRate;
+    private boolean shownStretch;
+    private void rememberVideoSettings() {
+        shownWidth = videoSettings.videoWidth;
+        shownHeight = videoSettings.videoHeight;
+        shownFrameRate = videoSettings.frameRate;
+        shownStretch = videoSettings.isStretchToFull();
+    }
+    private final java.util.List<Runnable> savedListeners = new java.util.ArrayList<>();
+    private boolean mouseHeld;
+    @Override public void mcpOnSaved(Runnable listener) { savedListeners.add(listener); }
+    @Override public boolean mcpGestureRunning() { return mouseHeld; }
+    @Override public void mcpLiveApplied(java.util.Set<String> clipIds) {
+        refreshAfterOutsideChange(mcpSelectedClips().stream().anyMatch(c -> clipIds.contains(c.uid)));
     }
     @Override public boolean mcpCaptureFrame(float seconds, java.util.function.Consumer<javafx.scene.image.Image> out) {
         if (timelineRenderer == null) return false;
@@ -603,6 +629,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     public void saveProjectNow() {
         savePending = false;
         ProjectRepository.getInstance().saveTimeline(project, timeline, videoSettings);
+        for (Runnable r : savedListeners) r.run();
     }
 
     private void initPlaybackTimer() {
@@ -1100,6 +1127,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
 
     private void closeWindow() {
+        com.vanvatcorporation.doubleclips.live.LiveSession.of(this).editorClosing();   // saves a version and says goodbye, while everything is still there
         com.vanvatcorporation.doubleclips.MediaLinks.close(project.getProjectPath());   // the held files are let go
         if (reverseManager != null) reverseManager.shutdown();
         if (previewMedia != null) previewMedia.destroy();
@@ -1503,7 +1531,14 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         versionsBtn.setTooltip(new Tooltip(I18n.t("Versions")));
         versionsBtn.setOnAction(e -> com.vanvatcorporation.doubleclips.vcs.VersionsWindow.show(this, this));
 
-        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, com.vanvatcorporation.doubleclips.mcp.McpActivity.createChip(), history, versionsBtn, spacer2, accountChip, exportBtn);
+        Button shareBtn = new Button();
+        shareBtn.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ACCOUNT_MULTIPLE_PLUS_OUTLINE));
+        shareBtn.getStyleClass().add("studio-seg-button");
+        shareBtn.setTooltip(new Tooltip(I18n.t("Share and edit together")));
+        shareBtn.setOnAction(e -> com.vanvatcorporation.doubleclips.live.ShareWindow.show(this, this));
+
+        bar.getChildren().addAll(backBtn, logo, titleBlock, spacer, com.vanvatcorporation.doubleclips.mcp.McpActivity.createChip(),
+                com.vanvatcorporation.doubleclips.live.ShareWindow.createChip(this, this), history, versionsBtn, shareBtn, spacer2, accountChip, exportBtn);
         return bar;
     }
 
@@ -3179,6 +3214,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
 
     public void onVideoSettingsChanged(VideoSettingsDialog.Change change) {
+        rememberVideoSettings();
         ProjectRepository.getInstance().saveVideoSettings(project, videoSettings);
         fpsBadge.setText(String.valueOf(videoSettings.frameRate));
         resBadge.setText(resolutionBadgeText());

@@ -394,6 +394,53 @@ public final class DriveClient implements LegalSource {
         }
     }
 
+    // ---- sharing with people ---------------------------------------------------------------------------------
+
+    /** Something another account shared with me. */
+    public record Shared(DriveNode node, String permissionId, String sharedBy) {}
+
+    /** Somebody who has access to one of my items. */
+    public record Person(String permissionId, String username, String email, String role) {}
+
+    /** What other people shared with me directly. */
+    public List<Shared> shared() throws IOException {
+        List<Shared> out = new ArrayList<>();
+        JsonObject o = call("GET", "/shared", null, null);
+        if (o.has("items") && o.get("items").isJsonArray()) for (JsonElement e : o.getAsJsonArray("items")) {
+            JsonObject i = e.getAsJsonObject();
+            out.add(new Shared(DriveNode.fromJson(need(i, "node")), DriveJson.str(i, "permissionId"), DriveJson.str(i, "sharedBy")));
+        }
+        return out;
+    }
+
+    /** Who has access to an item (its owner and managers may ask). */
+    public List<Person> people(String nodeId) throws IOException {
+        List<Person> out = new ArrayList<>();
+        JsonObject o = call("GET", "/nodes/" + enc(nodeId) + "/access", null, null);
+        if (o.has("people") && o.get("people").isJsonArray()) for (JsonElement e : o.getAsJsonArray("people")) {
+            JsonObject p = e.getAsJsonObject();
+            out.add(new Person(DriveJson.str(p, "permissionId"), DriveJson.str(p, "username"), DriveJson.str(p, "email"), DriveJson.str(p, "role")));
+        }
+        return out;
+    }
+
+    /** Gives an account (by email or username) a role: viewer or editor. Doing it again changes the role. */
+    public void share(String nodeId, String emailOrUsername, String role) throws IOException {
+        call("POST", "/nodes/" + enc(nodeId) + "/permissions", null,
+                "{\"identifier\":" + DriveJson.quote(emailOrUsername) + ",\"role\":" + DriveJson.quote(role) + "}");
+    }
+
+    public void unshare(String permissionId) throws IOException { call("DELETE", "/permissions/" + enc(permissionId), null, null); }
+
+    /** Opens the live editing connection of a shared project folder (docs: vanvat-drive-internal-api.md, "Live editing"). */
+    public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> live(String folderId, java.net.http.WebSocket.Listener listener) {
+        String token = tokenProvider.get();
+        return http.newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + (token == null ? "" : token))
+                .buildAsync(URI.create(base.replaceFirst("^http", "ws") + "/nodes/" + enc(folderId) + "/live"), listener);
+    }
+
     /** Best effort: a failed cancel only leaves a session that expires by itself. */
     void cancelUpload(String uploadId) {
         try { call("DELETE", "/uploads/" + uploadId, null, null); } catch (IOException | RuntimeException ignored) { /* expires */ }

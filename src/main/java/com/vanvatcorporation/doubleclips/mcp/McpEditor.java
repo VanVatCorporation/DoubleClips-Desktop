@@ -32,4 +32,15 @@ public interface McpEditor {
      * preview back where the user had it. Returns false when the preview is not running (nothing will be delivered).
      */
     boolean mcpCaptureFrame(float seconds, Consumer<javafx.scene.image.Image> out);
+
+    // ---- live editing (live/LiveSession) ----
+
+    /** {@code listener} runs after every save of the project. */
+    default void mcpOnSaved(Runnable listener) {}
+
+    /** The user holds the mouse button down (dragging a clip, a slider...): the timeline is in between two states. */
+    default boolean mcpGestureRunning() { return false; }
+
+    /** Other people changed these clips (by id): like {@link #mcpRefresh}, but the properties panel is only rebuilt when it shows one of them. */
+    default void mcpLiveApplied(java.util.Set<String> clipIds) { mcpRefresh(); }
 }

@@ -39,6 +39,13 @@ public final class Snap {
             this.uid = Canon.str(json, "uid");
             this.hash = Canon.hash(json);
         }
+        /** Whether this app can make a clip of it: a newer app's clip type or a value of the wrong kind cannot be read. */
+        public boolean isReadable() {
+            try {
+                Clip c = ClipSnapshot.create(json);
+                return c.type != null && Float.isFinite(c.startTime) && Float.isFinite(c.duration);
+            } catch (RuntimeException e) { return false; }
+        }
         public String name() {
             String n = Canon.str(json, "clipName");
             if (n != null) return n;
@@ -55,7 +62,7 @@ public final class Snap {
     public static Snap of(Timeline timeline, VideoSettings settings) {
         timeline.ensureIds();
         Snap s = new Snap();
-        if (settings != null) s.settings = ProjectGson.forSave().toJsonTree(settings).getAsJsonObject();
+        if (settings != null) s.settings = settingsOf(settings);
         for (Track t : timeline.tracks) {
             TrackSnap ts = new TrackSnap();
             ts.uid = t.uid;
@@ -64,6 +71,40 @@ public final class Snap {
             s.tracks.add(ts);
         }
         return s;
+    }
+
+    /** What belongs to the computer, not to the project: never versioned, never sent to anybody. */
+    private static final java.util.Set<String> LOCAL_SETTINGS = java.util.Set.of("useHardwareAccel", "clipCap", "renderEngine", "renderEngineChosen");
+
+    /** The project's video settings (project.settings: canvas, frame rate, quality) without this computer's own choices. */
+    public static JsonObject settingsOf(VideoSettings settings) {
+        JsonObject o = ProjectGson.forSave().toJsonTree(settings).getAsJsonObject();
+        LOCAL_SETTINGS.forEach(o::remove);
+        return o;
+    }
+
+    /** Writes a version's settings into the live ones; this computer's own choices stay, and so does anything that makes no sense. */
+    private static void applySettings(JsonObject from, VideoSettings to) {
+        if (from == null || from.size() == 0) return;
+        JsonObject all = ProjectGson.forSave().toJsonTree(to).getAsJsonObject();
+        for (String k : from.keySet()) {
+            if (LOCAL_SETTINGS.contains(k)) continue;
+            JsonElement mine = all.get(k);
+            all.add(k, from.get(k));
+            try { ProjectGson.forLoad().fromJson(all, VideoSettings.class); }
+            catch (RuntimeException e) { if (mine == null) all.remove(k); else all.add(k, mine); }   // one value nobody can read
+        }
+        VideoSettings n = ProjectGson.forLoad().fromJson(all, VideoSettings.class);
+        if (n.videoWidth >= 16 && n.videoWidth <= 16384 && n.videoHeight >= 16 && n.videoHeight <= 16384) {
+            to.videoWidth = n.videoWidth;
+            to.videoHeight = n.videoHeight;
+        }
+        if (n.frameRate >= 1 && n.frameRate <= 480) to.frameRate = n.frameRate;
+        if (n.crf >= 0 && n.crf <= 63) to.crf = n.crf;
+        if (n.bitrate >= 1 && n.bitrate <= 2000) to.bitrate = n.bitrate;
+        if (n.preset != null && n.preset.matches("[a-z]{1,20}")) to.preset = n.preset;
+        if (n.tune != null && n.tune.matches("[a-z]{1,20}")) to.tune = n.tune;
+        to.isStretchToFull = n.isStretchToFull;
     }
 
     /** A clip entry from its JSON. */
@@ -86,9 +127,10 @@ public final class Snap {
     /**
      * Puts this version into the live timeline, in place: a clip that is already there and unchanged is left alone (its views stay),
      * a changed one gets its fields written back, a missing one is made, one that is no longer there is dropped. Tracks match by id.
-     * The canvas settings are not touched (changing the canvas under an open editor is the user's choice, not a version switch).
+     * The project's video settings (canvas, frame rate...) follow too; the editor notices and rebuilds its preview when it is refreshed.
      */
-    public void applyTo(Timeline timeline) {
+    public void applyTo(Timeline timeline, VideoSettings live) {
+        if (live != null) applySettings(settings, live);
         Map<String, Clip> liveClips = new LinkedHashMap<>();
         Map<String, Track> liveTracks = new LinkedHashMap<>();
         timeline.ensureIds();
@@ -108,7 +150,8 @@ public final class Snap {
                 else if (!Canon.hash(ClipSnapshot.capture(c)).equals(cs.hash)) ClipSnapshot.apply(c, cs.json);
                 clips.add(c);
             }
-            t.clips = clips;
+            if (t.clips == null) t.clips = clips;
+            else { t.clips.clear(); t.clips.addAll(clips); }   // the same list: undo steps and views may hold it
             result.add(t);
         }
         timeline.tracks.clear();
