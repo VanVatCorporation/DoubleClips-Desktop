@@ -54,10 +54,12 @@ public final class GpuTilePreviews {
 
     // ---- transitions ------------------------------------------------------------------------------
 
-    /** Halfway through the transition, or a neutral square until the frames exist. */
+    /** Part way through the transition, or a neutral square until the frames exist. */
     public Image transitionStill(String style) {
         Image[] frames = made.get(transitionKey(style));
-        return frames == null ? placeholder() : frames[frames.length / 2];
+        if (frames == null) return placeholder();
+        com.vanvatcorporation.doubleclips.TransitionStyle data = com.vanvatcorporation.doubleclips.TransitionStyleLoader.get(style);
+        return frames[data == null ? frames.length / 2 : Math.round((frames.length - 1) * data.stillProgress())];
     }
 
     /** The loop of a transition: rest on A, A into B, rest on B, and back the same way, so it never jumps from B to A. Null for a style the renderer does not draw. Blocks. */

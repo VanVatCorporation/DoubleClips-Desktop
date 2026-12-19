@@ -713,7 +713,7 @@ public class OpenGLEdit {
      * <ul>
      * <li>mask / crop: the two sides become one {@link TransitionCommand} carrying the mask; the compositor blends them.
      *     A style may leave a side's look out (that clip is then drawn as it is).</li>
-     * <li>layers: B over A as two ordinary layers; the looks (slides, cross fades) do the rest.</li>
+     * <li>layers: B over A (or A over B, {@link TransitionStyle#isFromOnTop}) as two ordinary layers; the looks (slides, cross fades) do the rest.</li>
      * </ul>
      * Returns false when neither side can be drawn (an unsupported clip type): the caller then falls through to the normal
      * single-clip handling.
@@ -734,9 +734,10 @@ public class OpenGLEdit {
             layers.add(FrameLayer.of(tc));
             return true;
         }
-        // layers, or a mask / crop with one side that can't be drawn: B over A
+        // layers, or a mask / crop with one side that can't be drawn: B over A (or A over B, when the style says so)
+        if (b != null && style.isFromOnTop()) addClipLayers(layers, w.clipB, java.util.Collections.singletonList(b), t);
         if (a != null) addClipLayers(layers, w.clipA, java.util.Collections.singletonList(a), t);
-        if (b != null) addClipLayers(layers, w.clipB, java.util.Collections.singletonList(b), t);
+        if (b != null && !style.isFromOnTop()) addClipLayers(layers, w.clipB, java.util.Collections.singletonList(b), t);
         return true;
     }
 
