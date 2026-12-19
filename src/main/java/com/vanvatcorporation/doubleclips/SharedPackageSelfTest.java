@@ -42,7 +42,8 @@ public final class SharedPackageSelfTest {
         check(SharedPackage.textAnimation("wave") != null && SharedPackage.textAnimation("wave").unit.equals("character"), "text registered");
         check(new File(dir, "neon-pack.json").isFile() && new File(dir, "neon-pack.json").exists(), "file stored");
         check(SharedPackage.list(dir).size() == 1, "listed");
-        check(TextPresets.builtIns().stream().anyMatch(d -> "wave".equals(d.id) && "CHARACTER".equals(d.unitMode)), "picker shows it");
+        check(TextPresets.builtIns().stream().anyMatch(d -> "wave".equals(d.id) && "#FFD60A".equals(d.colorHex) && d.unitMode == null), "its look is a text style");
+        check(SharedPackage.textAnimations(ClipAnimation.Direction.IN).stream().anyMatch(t -> "wave".equals(t.id)), "its movement is a text animation");
 
         SharedPackage.install(pkg, dir); // same package again = update, allowed
 

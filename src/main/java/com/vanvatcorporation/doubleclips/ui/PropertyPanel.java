@@ -443,6 +443,12 @@ public class PropertyPanel extends VBox {
         VBox fields = new VBox(10);
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.IN);
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.OUT);
+        if (selectedClip.type == ClipType.TEXT) {
+            boolean moves = !AnimationChoices.NONE.equals(AnimationChoices.normalize(selectedClip.inAnimation == null ? null : selectedClip.inAnimation.type))
+                    || !AnimationChoices.NONE.equals(AnimationChoices.normalize(selectedClip.outAnimation == null ? null : selectedClip.outAnimation.type));
+            if (moves || selectedClip.effectiveTextStyle().unitMode != null) addTextUnitAnimationFields(fields, selectedClip);
+            addTextAnimationSection(fields, selectedClip);
+        }
         fields.getChildren().add(buildButton(I18n.t("Animation packs..."), e -> {
             javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
             // the dropdowns re-read the registry once a pack was installed / updated / removed
@@ -768,7 +774,7 @@ public class PropertyPanel extends VBox {
 
         java.util.function.Function<TextStyleData, com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tileOf = d ->
                 new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile(d.id, d.name, d.author, enginesOf(d),
-                        () -> thumbnailImage(d, fontsDir), com.vanvatcorporation.doubleclips.TextPresetLibrary.isUserStyle(d));
+                        () -> thumbnailImage(d, fontsDir), com.vanvatcorporation.doubleclips.TextPresetLibrary.isUserStyle(d), null);
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> builtInTiles = new java.util.ArrayList<>();
         for (TextStyleData d : builtIns) builtInTiles.add(tileOf.apply(d));
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> myTiles = new java.util.ArrayList<>();
@@ -963,7 +969,6 @@ public class PropertyPanel extends VBox {
         fields.getChildren().add(styleNumberField(clip, I18n.t("Padding"), d.backgroundPadding, 0f, 80f, "Change Box Padding", (s, v) -> s.backgroundPadding = v));
         fields.getChildren().add(styleNumberField(clip, I18n.t("Corners"), d.backgroundRadius, 0f, 80f, "Change Box Corners", (s, v) -> s.backgroundRadius = v));
 
-        addTextUnitAnimationFields(fields, clip);
     }
 
     private static final String[] UNIT_LABELS = {"Whole text", "Character", "Word", "Line"};
@@ -984,7 +989,7 @@ public class PropertyPanel extends VBox {
      */
     private void addTextUnitAnimationFields(VBox fields, Clip clip) {
         TextStyleData d = clip.effectiveTextStyle();
-        addSectionLabel(fields, I18n.t("Text animation"));
+        addSectionLabel(fields, I18n.t("Clip animation on the text"));
 
         ComboBox<String> unitCombo = new ComboBox<>();
         unitCombo.getItems().addAll(UNIT_LABELS);
@@ -1190,7 +1195,7 @@ public class PropertyPanel extends VBox {
         Button combo = new Button(current.label + "  \u25BE");
         combo.setMaxWidth(Double.MAX_VALUE);
         combo.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-        // The same tile picker as the clip effect and the transitions: each tile is the animation playing on a sample card.
+        // The same tile picker as the clip effect and the transitions: each tile is the animation as the real renderer plays it.
         combo.setOnAction(e -> {
             java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tiles = new java.util.ArrayList<>();
             for (AnimationChoices.Choice c : choices) {
@@ -1198,8 +1203,12 @@ public class PropertyPanel extends VBox {
                         ? null : com.vanvatcorporation.doubleclips.ClipAnimationLoader.get(c.id);
                 tiles.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile(c.id, c.label, null,
                         java.util.Collections.<String>emptySet(),
-                        () -> com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.still(def), false,
-                        def == null ? null : () -> com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.loop(def)));
+                        () -> context.tilePreviews().animationStill(c.id), false,
+                        () -> {
+                            javafx.scene.image.Image[] drawn = context.tilePreviews().animationLoop(c.id);
+                            return drawn != null ? drawn // no GPU worker: the simple card, better than nothing
+                                    : com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.loop(def);
+                        }));
             }
             java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections = new java.util.ArrayList<>();
             sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(title, tiles));
@@ -1212,7 +1221,7 @@ public class PropertyPanel extends VBox {
                     pickAnimation(clip, dir, title, tile.id);
                 }
                 @Override public boolean onDelete(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) { return false; }
-            }, null, null);
+            }, null, null, com.vanvatcorporation.doubleclips.ui.components.GpuTilePreviews.ANIMATION_FPS);
         });
         typeBox.getChildren().addAll(typeLabel, combo);
         fields.getChildren().add(typeBox);
@@ -1237,6 +1246,27 @@ public class PropertyPanel extends VBox {
             } catch (NumberFormatException ignored) {}
         }));
         if (!AnimationChoices.NONE.equals(currentType)) fields.getChildren().add(new AnimStrengthRow(context).build(clip, dir));
+    }
+
+    /** The text's own In / Out / Loop (text clips only); one undo step per change. */
+    private void addTextAnimationSection(VBox fields, Clip clip) {
+        addSectionLabel(fields, I18n.t("Text animations"));
+        fields.getChildren().add(new TextAnimationRows(context.tilePreviews(), clip::textAnimation, (d, next) -> {
+            AnimationClip before = clip.textAnimation(d);
+            context.executePropertyChange("Change Text Animation", () -> showTextAnimation(clip, d, next), () -> showTextAnimation(clip, d, before));
+        }));
+        Label hint = new Label(I18n.t("Letters, words or lines move on their own. Needs the OpenGL render engine; a background box makes the text move as one block."));
+        hint.setWrapText(true);
+        hint.getStyleClass().add("text-muted");
+        hint.setStyle("-fx-font-size: 11px;");
+        fields.getChildren().add(hint);
+    }
+
+    private void showTextAnimation(Clip clip, ClipAnimation.Direction d, AnimationClip slot) {
+        clip.setTextAnimation(d, slot);
+        context.refreshTimelineUI();
+        context.saveProject();
+        javafx.application.Platform.runLater(context::updatePropertiesPane);
     }
 
     /** The picked tile: type (and that animation's own default duration) into the slot, as one undo step. */

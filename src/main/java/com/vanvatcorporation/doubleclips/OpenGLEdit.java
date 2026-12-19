@@ -206,13 +206,16 @@ public class OpenGLEdit {
         public final float boxMinU, boxMinV, boxMaxU, boxMaxV;
         /** Pixelate: the square block's size in canvas u / v (0 = none); the grid starts at the picture's box corner (boxMinU, boxMinV). */
         public final float pixelU, pixelV;
+        /** The shape stage's numbers ({@link ShapeFx#pack}: reveals, 3D turn, twirl, split...), or null when it has nothing to do. */
+        public final float[] shape;
         /** Red cast (lifts red, cuts green / blue) and wash-out toward white, both 0 = none .. 1 = full. */
         public final float redTint, whiteMix;
 
         private PostFx(float streakU, float streakV, float streakLengthFraction, float slideU, float slideV,
                        float squeezeX, float squeezeAnchor, boolean edgeFill,
                        float boxMinU, float boxMinV, float boxMaxU, float boxMaxV, float pixelU, float pixelV,
-                       float redTint, float whiteMix) {
+                       float redTint, float whiteMix, float[] shape) {
+            this.shape = shape;
             this.pixelU = pixelU;
             this.pixelV = pixelV;
             this.redTint = redTint;
@@ -251,7 +254,7 @@ public class OpenGLEdit {
             boolean hasPixel = pixelFraction * canvasWidth > 1.5f;
             float redTint = anim.redTint(), whiteMix = anim.whiteMix();
             boolean hasTint = redTint > 0.001f || whiteMix > 0.001f;
-            if (!fill && !hasStreak && !hasSlideU && !hasSlideV && !hasSqueeze && !hasPixel && !hasTint) return null;
+            if (!fill && !hasStreak && !hasSlideU && !hasSlideV && !hasSqueeze && !hasPixel && !hasTint && !ShapeFx.isActive(anim)) return null;
 
             // The picture's bounding box: where the quad's corners land (mvp maps the unit quad to NDC; NDC +1 = canvas top = v 1).
             float minU = Float.MAX_VALUE, minV = Float.MAX_VALUE, maxU = -Float.MAX_VALUE, maxV = -Float.MAX_VALUE;
@@ -273,6 +276,9 @@ public class OpenGLEdit {
             double angle = Math.toRadians(anim.blurAngleDegrees());
             float half = motion * 0.5f;
             float aspect = canvasHeight > 0 ? canvasWidth / (float) canvasHeight : 1f;
+            // The shape stage works in the picture's own box; with edge fill the picture IS the whole canvas.
+            float[] shape = fill ? ShapeFx.pack(anim, 0f, 0f, 1f, 1f, canvasWidth, canvasHeight, false)
+                    : ShapeFx.pack(anim, minU, minV, maxU, maxV, canvasWidth, canvasHeight, false);
             return new PostFx(
                     hasStreak ? (float) Math.cos(angle) * half : 0f,
                     hasStreak ? (float) Math.sin(angle) * half * aspect : 0f,
@@ -280,7 +286,13 @@ public class OpenGLEdit {
                     hasSlideU ? slideU : 0f, hasSlideV ? slideV : 0f,
                     hasSqueeze ? squeeze : 1f, anim.squeezeAnchor(), fill,
                     minU, minV, maxU, maxV,
-                    hasPixel ? pixelFraction : 0f, hasPixel ? pixelFraction * aspect : 0f, redTint, whiteMix);
+                    hasPixel ? pixelFraction : 0f, hasPixel ? pixelFraction * aspect : 0f, redTint, whiteMix, shape);
+        }
+
+        /** Only the shape stage, over a whole opaque frame (the second half of an effect's look); null when it has nothing to do. */
+        static PostFx shapeOfFrame(ClipAnimationFrame look, int canvasWidth, int canvasHeight) {
+            float[] shape = ShapeFx.pack(look, 0f, 0f, 1f, 1f, canvasWidth, canvasHeight, true);
+            return shape == null ? null : new PostFx(0f, 0f, 0f, 0f, 0f, 1f, 0.5f, false, 0f, 0f, 1f, 1f, 0f, 0f, 0f, 0f, shape);
         }
     }
 
@@ -544,10 +556,11 @@ public class OpenGLEdit {
                     case SQUEEZE_X: case SQUEEZE_ANCHOR: case PIXELATE:
                         continue;
                     default:
+                        if (ch.modifier) continue;
                         if (Math.abs(f.get(ch) - ch.neutral) > 1e-5) return true;
                 }
             }
-            return false;
+            return ShapeFx.isActive(f); // the mirrors are flags, which the loop above skips
         }
 
         /** Whether the look (channels) has anything to draw now. */
@@ -1001,21 +1014,43 @@ public class OpenGLEdit {
         return template.intensity();
     }
 
+    private static TextMotion.Slot textSlot(AnimationClip slot, ClipAnimation.Direction direction) {
+        return slot == null ? null : TextMotion.Slot.of(slot.type, slot.duration, slot.strength, direction);
+    }
+
+    /** The text clip's own animation that plays at {@code t} (see {@link TextMotion}), or null. */
+    private static TextMotion textMotionAt(Clip clip, float t) {
+        if (clip.type != ClipType.TEXT
+                || clip.textInAnimation == null && clip.textOutAnimation == null && clip.textLoopAnimation == null) return null;
+        ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
+        ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
+        float inRaw = inDef != null ? clip.inAnimation.duration : 0f, outRaw = outDef != null ? clip.outAnimation.duration : 0f;
+        return TextMotion.at(t, clip.startTime, clip.duration, textSlot(clip.textInAnimation, ClipAnimation.Direction.IN),
+                textSlot(clip.textOutAnimation, ClipAnimation.Direction.OUT), textSlot(clip.textLoopAnimation, ClipAnimation.Direction.LOOP),
+                clip.startTime + ClipAnimation.fitDuration(inRaw, outRaw, clip.duration),
+                clip.startTime + clip.duration - ClipAnimation.fitDuration(outRaw, inRaw, clip.duration));
+    }
+
     /**
      * Per-unit text animation. When a TEXT clip animates per unit and its in or out animation window is open at t,
      * returns one command per unit: the clip's own in / out animation evaluated per unit, each starting a little
      * after the previous one (stagger), applied about the unit's own centre on top of the clip's (keyframed)
      * position, scale, rotation and pivot. Returns null when the whole-box path should be used (not a text clip,
      * no unit mode, outside the animation windows - where every unit is neutral anyway - or nothing to split).
+     * The clip's own text animation (textMotionAt) comes first: split its way, while the clip's In / Out animation, if one plays too,
+     * moves the whole block.
      * Same maths as buildClipMvp, so units sit exactly where the whole box would put them.
      * Per unit: delay = stagger * window * rank/(N-1), length = window * (1 - stagger).
      */
     private List<DrawCommand> buildTextUnitCommands(Clip clip, float t, int canvasWidth, int canvasHeight, float[] projection) {
-        if (!animatesPerUnit(clip) || textUnitProvider == null || textMetrics == null) return null;
+        if (clip.type != ClipType.TEXT || textUnitProvider == null || textMetrics == null) return null;
+        TextMotion motion = textMotionAt(clip, t);
+        // A background box belongs to the whole text, so with one the text moves as a block.
+        if (motion != null ? motion.unitMode() == null || clip.effectiveTextStyle().hasBackground() : !animatesPerUnit(clip)) return null;
 
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
         ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
-        if (inDef == null && outDef == null) return null;
+        if (motion == null && inDef == null && outDef == null) return null;
         float inRaw = inDef != null ? clip.inAnimation.duration : 0f;
         float outRaw = outDef != null ? clip.outAnimation.duration : 0f;
         float inDur = inDef != null ? ClipAnimation.fitDuration(inRaw, outRaw, clip.duration) : 0f;
@@ -1023,24 +1058,27 @@ public class OpenGLEdit {
         float clipEnd = clip.startTime + clip.duration;
         boolean inOpen = inDef != null && inDur > 0f && t - clip.startTime >= 0f && t - clip.startTime < inDur;
         boolean outOpen = outDef != null && outDur > 0f && t >= clipEnd - outDur;
-        if (!inOpen && !outOpen) return null;
+        if (motion == null && !inOpen && !outOpen) return null;
 
         float[] box = textMetrics.measure(clip, canvasWidth, canvasHeight);
         if (box == null || box[0] <= 0f || box[1] <= 0f) return null;
         com.vanvatcorporation.doubleclips.data.editing.TextStyleData textStyle = clip.effectiveTextStyle();
-        List<TextUnit> units = textUnitProvider.units(clip, textStyle.unitMode, canvasWidth, canvasHeight);
+        String unitMode = motion != null ? motion.unitMode() : textStyle.unitMode;
+        List<TextUnit> units = textUnitProvider.units(clip, unitMode, canvasWidth, canvasHeight);
         if (units == null || units.isEmpty()) return null;
         int n = units.size();
 
-        // Block transform: the same quantities buildClipMvp reads, with the clip-level animation left out.
+        // Block transform: the same quantities buildClipMvp reads, with the clip-level animation left out (it is on the units,
+        // or, under a text animation, on the block).
+        ClipAnimationFrame block = motion != null ? animationFrame(clip, t) : ClipAnimationFrame.NEUTRAL;
         float textW = box[0], textH = box[1];
-        float scaleX = readAtTime(clip, t, VideoProperties.ValueType.ScaleX);
-        float scaleY = readAtTime(clip, t, VideoProperties.ValueType.ScaleY);
-        float posX = readAtTime(clip, t, VideoProperties.ValueType.PosX) + (canvasWidth - textW) / 2f;
-        float posY = readAtTime(clip, t, VideoProperties.ValueType.PosY) + (canvasHeight - textH) / 2f;
+        float scaleX = readAtTime(clip, t, VideoProperties.ValueType.ScaleX) * block.scale();
+        float scaleY = readAtTime(clip, t, VideoProperties.ValueType.ScaleY) * block.scale();
+        float posX = readAtTime(clip, t, VideoProperties.ValueType.PosX) + block.offsetX() * canvasWidth + (canvasWidth - textW) / 2f;
+        float posY = readAtTime(clip, t, VideoProperties.ValueType.PosY) + block.offsetY() * canvasHeight + (canvasHeight - textH) / 2f;
         float pivotX = readAtTime(clip, t, VideoProperties.ValueType.PivotX);
         float pivotY = readAtTime(clip, t, VideoProperties.ValueType.PivotY);
-        float blockRot = readAtTime(clip, t, VideoProperties.ValueType.RotInRadians);
+        float blockRot = readAtTime(clip, t, VideoProperties.ValueType.RotInRadians) + (float) Math.toRadians(block.rotationDegrees());
         float cos = (float) Math.cos(blockRot), sin = (float) Math.sin(blockRot);
         float pivotCanvasX = posX + pivotX * textW;
         float pivotCanvasY = posY + pivotY * textH;
@@ -1053,15 +1091,16 @@ public class OpenGLEdit {
 
         float stagger = textStyle.stagger > 0f ? textStyle.stagger : DEFAULT_TEXT_STAGGER;
         stagger = Math.max(0f, Math.min(0.95f, stagger));
-        int[] rank = unitRanks(n, textStyle.unitOrder, clip);
+        int[] rank = unitRanks(n, motion != null ? motion.unitOrder() : textStyle.unitOrder, clip);
 
         List<DrawCommand> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             TextUnit u = units.get(i);
             float frac = n > 1 ? rank[i] / (float) (n - 1) : 0f;
-            ClipAnimationFrame anim = unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
+            ClipAnimationFrame anim = motion != null ? motion.unit(frac) : unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
                     .scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, inOpen, t));
 
+            ClipAnimationFrame look = block.merged(anim); // colours and light of both; the moves are applied apart
             float ux = u.x + u.w / 2f, uy = u.y + u.h / 2f;
             float dx = (ux - pivotX * textW) * scaleX;
             float dy = (uy - pivotY * textH) * scaleY;
@@ -1069,8 +1108,9 @@ public class OpenGLEdit {
             float centerY = pivotCanvasY + dx * sin + dy * cos + anim.offsetY() * canvasHeight;
             float rot = blockRot + (float) Math.toRadians(anim.rotationDegrees());
             float c = (float) Math.cos(rot), s = (float) Math.sin(rot);
-            float halfW = u.w * scaleX * anim.scale() / 2f;
-            float halfH = u.h * scaleY * anim.scale() / 2f;
+            // 3D turns: a unit is too small for the shape pass, so it is narrowed the way a turning card is seen.
+            float halfW = u.w * scaleX * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_Y), anim.get(ClipAnimation.Channel.STRETCH_X)) / 2f;
+            float halfH = u.h * scaleY * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_X), anim.get(ClipAnimation.Channel.STRETCH_Y)) / 2f;
 
             float[] model = new float[16];
             model[0] = halfW * c;   model[1] = halfW * s;   model[2] = 0; model[3] = 0;
@@ -1081,14 +1121,14 @@ public class OpenGLEdit {
             multiplyMM(mvp, projection, model);
 
             out.add(new DrawCommand(clip, 0f, mvp,
-                    opacityBase * anim.opacity(),
-                    hueBase + anim.hueDegrees(),
-                    satBase * anim.saturation(),
-                    brightBase + anim.brightness(),
-                    tempBase + anim.temperatureKelvin(),
+                    opacityBase * look.opacity(),
+                    hueBase + look.hueDegrees(),
+                    satBase * look.saturation(),
+                    brightBase + look.brightness(),
+                    tempBase + look.temperatureKelvin(),
                     0f, // blur is not applied per unit
-                    anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), anim.contrast(),
-                    textStyle.unitMode, i, anim.exposure(), null)); // exposure yes; the streak group is not applied per unit (as on iOS)
+                    anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), look.contrast(),
+                    unitMode, i, look.exposure(), null)); // exposure yes; the streak group is not applied per unit (as on iOS)
         }
         return out;
     }
@@ -1115,6 +1155,12 @@ public class OpenGLEdit {
         if (e >= length) return outDef.evaluate(1f);
         if (e >= 0f) return outDef.evaluate(e / length);
         return ClipAnimationFrame.NEUTRAL;
+    }
+
+    /** Width (or height) factor of one text unit for a 3D turn about its middle and a stretch. Same on every platform. */
+    static float unitNarrowing(float turnDegrees, float stretch) {
+        float f = (float) Math.cos(Math.toRadians(turnDegrees)) * stretch;
+        return Math.abs(f) < 0.001f ? 0.001f : f;
     }
 
     /** rank[i] = when unit i starts, 0 = first. Deterministic: the same clip always shuffles the same way. */
@@ -1212,6 +1258,8 @@ public class OpenGLEdit {
         // Every channel is neutral outside the animation window (the shared NEUTRAL frame, no
         // allocation), so the overwhelming majority of frames pay nothing for this.
         ClipAnimationFrame anim = animationFrame(clip, outputTimeSeconds, outWindow).merged(styleLook);
+        TextMotion motion = isText ? textMotionAt(clip, outputTimeSeconds) : null;
+        if (motion != null) anim = anim.merged(motion.whole());
 
         float[] box = new float[2];
         float[] mvp = buildClipMvp(clip, outputTimeSeconds, projection, canvasWidth, canvasHeight, stretchToFull, anim, textBox, box);

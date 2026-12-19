@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * The pictures of the transition and effect pickers' tiles, made by the REAL renderer in the preview worker (see
+ * The pictures of the transition, effect and animation pickers' tiles, made by the REAL renderer in the preview worker (see
  * TileRenderer): a tile is the style exactly as it plays in the preview and the export. Frames are made on request
  * and kept for the session, so a picker opens at once the second time.
  *
@@ -19,12 +19,14 @@ import java.util.function.Supplier;
  */
 public final class GpuTilePreviews {
 
-    /** Tile pictures are made this many pixels square and scaled down by the tile. */
-    public static final int SIDE = 96;
-    /** Transition: frames from progress 0 to 1, plus a short rest on A and on B at the ends of the loop, like the iOS tiles. */
+    /** Pictures are made in the tile's own size and shape, so they fill it. */
+    public static final int WIDTH = TileGridDialog.TILE_WIDTH, HEIGHT = TileGridDialog.PICTURE_HEIGHT;
+    /** Transition: frames from progress 0 to 1, plus a short rest on A and on B; the loop then plays back from B to A. */
     private static final int TRANSITION_RAMP = 20, TRANSITION_REST = 3;
     /** Effect: frames over its 2.4 s loop (12 per second, the tiles' clock). */
     private static final int EFFECT_FRAMES = 29, EFFECT_STILL_FRAME = 11;
+    /** In / Out animation: frames per second of its loop, which lasts the animation's own default duration (what a clip gets when it is picked) and a rest. */
+    public static final int ANIMATION_FPS = 20;
 
     private final Supplier<PreviewClient> clientSource;
     private final ConcurrentHashMap<String, Image[]> made = new ConcurrentHashMap<>();
@@ -58,19 +60,57 @@ public final class GpuTilePreviews {
         return frames == null ? placeholder() : frames[frames.length / 2];
     }
 
-    /** The loop of a transition: rest on A, A into B, rest on B. Null for a style the renderer does not draw. Blocks. */
+    /** The loop of a transition: rest on A, A into B, rest on B, and back the same way, so it never jumps from B to A. Null for a style the renderer does not draw. Blocks. */
     public Image[] transitionLoop(String style) {
         Image[] ramp = frames("transition", style, 1f, TRANSITION_RAMP, transitionKey(style));
         if (ramp == null) return null;
-        Image[] loop = new Image[ramp.length + 2 * TRANSITION_REST];
-        for (int i = 0; i < loop.length; i++) {
-            loop[i] = ramp[Math.max(0, Math.min(ramp.length - 1, i - TRANSITION_REST))];
+        int oneWay = ramp.length + 2 * TRANSITION_REST;
+        Image[] loop = new Image[oneWay * 2];
+        for (int i = 0; i < oneWay; i++) {
+            loop[i] = loop[loop.length - 1 - i] = ramp[Math.max(0, Math.min(ramp.length - 1, i - TRANSITION_REST))];
         }
         return loop;
     }
 
     private static String transitionKey(String style) {
         return "transition|" + style;
+    }
+
+    // ---- In / Out animations ----------------------------------------------------------------------
+
+    /** Part way through the animation, or a neutral picture until the frames exist. */
+    public Image animationStill(String id) {
+        Image[] frames = made.get("animation|" + id);
+        return frames == null ? placeholder() : frames[frames.length / 3];
+    }
+
+    /** The loop of an In / Out animation, drawn on a picture that fills the tile, or null. Blocks. */
+    public Image[] animationLoop(String id) {
+        if (com.vanvatcorporation.doubleclips.AnimationChoices.NONE.equals(id)) return frames("animation", id, 1f, 1, "animation|" + id);
+        com.vanvatcorporation.doubleclips.ClipAnimation animation = com.vanvatcorporation.doubleclips.ClipAnimationLoader.get(id);
+        if (animation == null) return null;
+        float seconds = Math.max(0.1f, animation.getDefaultDuration()) + com.vanvatcorporation.doubleclips.TileRenderer.ANIMATION_REST_SECONDS;
+        return frames("animation", id, 1f, Math.min(200, Math.round(seconds * ANIMATION_FPS)), "animation|" + id);
+    }
+
+    // ---- text animations --------------------------------------------------------------------------
+
+    private static String textKey(com.vanvatcorporation.doubleclips.ClipAnimation.Direction part, String id) { return "text-" + part.json + "|" + id; }
+
+    /** The letters part way through the In, Out or Loop of a text animation, or a neutral picture until the frames exist. */
+    public Image textStill(com.vanvatcorporation.doubleclips.ClipAnimation.Direction part, String id) {
+        Image[] frames = made.get(textKey(part, id));
+        return frames == null ? placeholder() : frames[frames.length / 3];
+    }
+
+    /** The loop of a text animation's In, Out or Loop at {@link #ANIMATION_FPS}, or null. Blocks. */
+    public Image[] textLoop(com.vanvatcorporation.doubleclips.ClipAnimation.Direction part, String id) {
+        if (com.vanvatcorporation.doubleclips.AnimationChoices.NONE.equals(id)) return frames("text-" + part.json, id, 1f, 1, textKey(part, id));
+        com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation animation = com.vanvatcorporation.doubleclips.SharedPackage.textAnimation(id);
+        if (animation == null) return null;
+        float seconds = animation.defaultSeconds(part)
+                + (part == com.vanvatcorporation.doubleclips.ClipAnimation.Direction.LOOP ? 0f : com.vanvatcorporation.doubleclips.TileRenderer.ANIMATION_REST_SECONDS);
+        return frames("text-" + part.json, id, 1f, Math.max(2, Math.min(200, Math.round(seconds * ANIMATION_FPS))), textKey(part, id));
     }
 
     // ---- the worker -------------------------------------------------------------------------------
@@ -82,7 +122,7 @@ public final class GpuTilePreviews {
         if (client == null) return null;
         byte[][] raw;
         try {
-            raw = client.requestTile(kind, style, intensity, SIDE, count).get();
+            raw = client.requestTile(kind, style, intensity, WIDTH, HEIGHT, count).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
@@ -93,8 +133,8 @@ public final class GpuTilePreviews {
         Image[] images = new Image[raw.length];
         for (int i = 0; i < raw.length; i++) {
             if (raw[i] == null) return null;
-            WritableImage image = new WritableImage(SIDE, SIDE);
-            image.getPixelWriter().setPixels(0, 0, SIDE, SIDE, PixelFormat.getByteBgraInstance(), raw[i], 0, SIDE * 4);
+            WritableImage image = new WritableImage(WIDTH, HEIGHT);
+            image.getPixelWriter().setPixels(0, 0, WIDTH, HEIGHT, PixelFormat.getByteBgraInstance(), raw[i], 0, WIDTH * 4);
             images[i] = image;
         }
         made.put(key, images);
@@ -104,10 +144,10 @@ public final class GpuTilePreviews {
     private Image placeholder() {
         Image p = placeholder;
         if (p == null) {
-            WritableImage image = new WritableImage(SIDE, SIDE);
-            int[] argb = new int[SIDE * SIDE];
+            WritableImage image = new WritableImage(WIDTH, HEIGHT);
+            int[] argb = new int[WIDTH * HEIGHT];
             java.util.Arrays.fill(argb, 0xFF2A2A2E);
-            image.getPixelWriter().setPixels(0, 0, SIDE, SIDE, PixelFormat.getIntArgbInstance(), argb, 0, SIDE);
+            image.getPixelWriter().setPixels(0, 0, WIDTH, HEIGHT, PixelFormat.getIntArgbInstance(), argb, 0, WIDTH);
             placeholder = p = image;
         }
         return p;

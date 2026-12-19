@@ -5761,6 +5761,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             @Override public List<Clip> selectedClips() { return orderedSelection(); }
             @Override public Clip primaryClip() { return selectedClip; }
             @Override public javafx.stage.Window window() { return EditorWindow.this; }
+            @Override public com.vanvatcorporation.doubleclips.ui.components.GpuTilePreviews tilePreviews() { return tilePreviews; }
             @Override public void placeCaptions(List<Clip> clips, boolean replaceOld) { placeCaptionClips(clips, replaceOld); }
         };
     }

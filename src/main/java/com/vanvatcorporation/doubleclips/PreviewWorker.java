@@ -404,22 +404,26 @@ public final class PreviewWorker {
     private static void serveTile(OutputStream frames, JsonObject cmd) {
         int req = cmd.get("req").getAsInt();
         try {
-            int side = Math.max(16, Math.min(256, cmd.get("side").getAsInt()));
+            int w = Math.max(16, Math.min(256, cmd.get("w").getAsInt())), h = Math.max(16, Math.min(256, cmd.get("h").getAsInt()));
             int count = Math.max(1, Math.min(200, cmd.get("frames").getAsInt()));
             String kind = str(cmd, "kind");
             String style = str(cmd, "style");
             float intensity = cmd.has("intensity") ? cmd.get("intensity").getAsFloat() : 1f;
-            TileRenderer renderer = tileRenderers.computeIfAbsent(side, TileRenderer::new);
+            TileRenderer renderer = tileRenderers.computeIfAbsent((w << 16) | h, key -> new TileRenderer(w, h));
             byte[][] pictures = null;
             if (style != null) {
                 if ("transition".equals(kind)) pictures = renderer.transition(style, count);
                 else if ("effect".equals(kind)) pictures = renderer.effect(style, intensity, count);
+                else if ("animation".equals(kind)) pictures = renderer.animation(style, count);
+                else if (kind != null && kind.startsWith("text-")) {
+                    pictures = renderer.text(style, ClipAnimation.Direction.valueOf(kind.substring(5).toUpperCase(java.util.Locale.ROOT)), count);
+                }
             }
             if (pictures == null) {
                 writePacket(frames, tileSeq(req, 255), 0, 0, null);
                 return;
             }
-            for (int i = 0; i < pictures.length; i++) writePacket(frames, tileSeq(req, i), side, side, pictures[i]);
+            for (int i = 0; i < pictures.length; i++) writePacket(frames, tileSeq(req, i), w, h, pictures[i]);
         } catch (Exception | LinkageError e) {
             log("Could not make a tile: " + e);
             try {

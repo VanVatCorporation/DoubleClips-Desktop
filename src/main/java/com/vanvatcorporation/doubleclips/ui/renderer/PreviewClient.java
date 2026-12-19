@@ -322,18 +322,18 @@ public final class PreviewClient {
 
     /**
      * Asks the worker for {@code frames} pictures of a transition ({@code kind} "transition", progress 0 to 1) or of an
-     * effect ({@code kind} "effect", spread over its loop), {@code side} pixels square, BGRA with the top row first.
+     * effect ({@code kind} "effect", spread over its loop) or of an In / Out animation ("animation"), BGRA with the top row first.
      * The future gives null when the worker cannot make it (a style the renderer does not draw, no worker, a timeout).
      * Any thread; do not block the FX thread on it.
      */
-    public java.util.concurrent.CompletableFuture<byte[][]> requestTile(String kind, String style, float intensity, int side, int frames) {
+    public java.util.concurrent.CompletableFuture<byte[][]> requestTile(String kind, String style, float intensity, int width, int height, int frames) {
         if (!isUsable() || frames < 1 || frames > 200) return java.util.concurrent.CompletableFuture.completedFuture(null);
         int req = tileCounter.incrementAndGet() & 0x7FFFFF;
         PendingTile pending = new PendingTile(frames);
         tiles.put(req, pending);
         pending.future.orTimeout(30, TimeUnit.SECONDS).whenComplete((r, e) -> tiles.remove(req));
         send("{\"cmd\":\"tile\",\"req\":" + req + ",\"kind\":" + GSON.toJson(kind) + ",\"style\":" + GSON.toJson(style)
-                + ",\"frames\":" + frames + ",\"side\":" + side + ",\"intensity\":" + intensity + "}");
+                + ",\"frames\":" + frames + ",\"w\":" + width + ",\"h\":" + height + ",\"intensity\":" + intensity + "}");
         return pending.future.handle((r, e) -> e == null ? r : null);
     }
 

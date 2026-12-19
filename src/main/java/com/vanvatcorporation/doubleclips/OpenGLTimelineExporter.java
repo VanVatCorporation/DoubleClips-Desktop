@@ -665,13 +665,13 @@ public final class OpenGLTimelineExporter {
         private final Set<Clip> reported;
         private final Listener listener;
         /** Animated text: one texture per unit of each text clip, kept while the clip is on screen. */
-        private final Map<Clip, Map<Integer, ImageLayer>> unitLayers = new IdentityHashMap<>();
+        private final Map<Clip, Map<String, ImageLayer>> unitLayers = new IdentityHashMap<>();
 
         /** Frees the unit textures of clips that are no longer active (they never come back). */
         void releaseInactiveUnits(Set<Clip> stillActive) {
-            Iterator<Map.Entry<Clip, Map<Integer, ImageLayer>>> it = unitLayers.entrySet().iterator();
+            Iterator<Map.Entry<Clip, Map<String, ImageLayer>>> it = unitLayers.entrySet().iterator();
             while (it.hasNext()) {
-                Map.Entry<Clip, Map<Integer, ImageLayer>> entry = it.next();
+                Map.Entry<Clip, Map<String, ImageLayer>> entry = it.next();
                 if (stillActive.contains(entry.getKey())) continue;
                 for (ImageLayer l : entry.getValue().values()) compositor.destroyLayer(l.layer);
                 it.remove();
@@ -679,7 +679,7 @@ public final class OpenGLTimelineExporter {
         }
 
         void releaseAllUnits() {
-            for (Map<Integer, ImageLayer> m : unitLayers.values()) for (ImageLayer l : m.values()) compositor.destroyLayer(l.layer);
+            for (Map<String, ImageLayer> m : unitLayers.values()) for (ImageLayer l : m.values()) compositor.destroyLayer(l.layer);
             unitLayers.clear();
         }
 
@@ -906,14 +906,15 @@ public final class OpenGLTimelineExporter {
 
             if (clip.type == ClipType.TEXT && cmd.textUnitMode != null && cmd.textUnitIndex >= 0) {
                 // One unit of an animated text (see OpenGLEdit.buildTextUnitCommands), rasterised once per unit.
-                Map<Integer, ImageLayer> perUnit = unitLayers.computeIfAbsent(clip, c -> new HashMap<>());
-                ImageLayer unit = perUnit.get(cmd.textUnitIndex);
+                Map<String, ImageLayer> perUnit = unitLayers.computeIfAbsent(clip, c -> new HashMap<>());
+                String unitKey = cmd.textUnitMode + cmd.textUnitIndex; // a clip's In, Out and Loop may split its text differently
+                ImageLayer unit = perUnit.get(unitKey);
                 if (unit == null) {
                     try {
                         TextLayoutEngine.Bitmap bitmap = TextLayoutEngine.renderUnit(
                                 TextStyle.of(clip, canvasWidth, TextStyle.fontsDirOf(projectData)), cmd.textUnitMode, cmd.textUnitIndex, 1f);
                         unit = new ImageLayer(compositor.createLayer(bitmap.width, bitmap.height), bitmap.rgba);
-                        perUnit.put(cmd.textUnitIndex, unit);
+                        perUnit.put(unitKey, unit);
                     } catch (RuntimeException e) {
                         if (reported.add(clip)) {
                             log(listener, "Could not draw an animated text clip, it will be missing from this export: " + e);
@@ -1057,6 +1058,10 @@ public final class OpenGLTimelineExporter {
                 if (clip == null) continue;
                 warnIfUnusable(clip.inAnimation, ClipAnimation.Direction.IN, warned, listener);
                 warnIfUnusable(clip.outAnimation, ClipAnimation.Direction.OUT, warned, listener);
+                for (AnimationClip text : new AnimationClip[]{clip.textInAnimation, clip.textOutAnimation, clip.textLoopAnimation}) {
+                    if (text == null || text.type == null || SharedPackage.textAnimation(text.type) != null || !warned.add("text:" + text.type)) continue;
+                    log(listener, "Text animation '" + text.type + "' is not installed - clips using it export without it");
+                }
             }
         }
     }

@@ -246,6 +246,19 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public AnimationClip inAnimation = null;
     @Expose public AnimationClip outAnimation = null;
     @Expose public AnimationClip comboAnimation = null;
+    /**
+     * A text clip's own animations ("Text animations"), apart from its In / Out animation: {@code type} is the id of a
+     * SharedPackage.TextAnimation, a loop's {@code duration} is one period. null = none (and every project saved before they existed).
+     */
+    @Expose public AnimationClip textInAnimation, textOutAnimation, textLoopAnimation;
+
+    public AnimationClip textAnimation(com.vanvatcorporation.doubleclips.ClipAnimation.Direction d) {
+        return switch (d) { case IN -> textInAnimation; case OUT -> textOutAnimation; case LOOP -> textLoopAnimation; };
+    }
+
+    public void setTextAnimation(com.vanvatcorporation.doubleclips.ClipAnimation.Direction d, AnimationClip slot) {
+        switch (d) { case IN -> textInAnimation = slot; case OUT -> textOutAnimation = slot; case LOOP -> textLoopAnimation = slot; }
+    }
 
     // UI Handle (Optional for desktop, can be used for the JavaFX Node)
     public transient Object viewRef;
@@ -310,6 +323,9 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.inAnimation = new AnimationClip(other.inAnimation);
         this.outAnimation = new AnimationClip(other.outAnimation);
         this.comboAnimation = new AnimationClip(other.comboAnimation);
+        this.textInAnimation = other.textInAnimation == null ? null : new AnimationClip(other.textInAnimation);
+        this.textOutAnimation = other.textOutAnimation == null ? null : new AnimationClip(other.textOutAnimation);
+        this.textLoopAnimation = other.textLoopAnimation == null ? null : new AnimationClip(other.textLoopAnimation);
         this.endTransition = other.endTransition == null ? null : new TransitionClip(other.endTransition); // its own copy, never the same object
         this.endTransitionEnabled = other.endTransitionEnabled;
         this.textContent = other.textContent;

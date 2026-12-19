@@ -187,7 +187,7 @@ final class PackagePreviewPane extends VBox {
         Timeline timeline = new Timeline();
         Track track = new Track();
         timeline.addTrack(track);
-        switch (item.section) {
+        switch (item.text != null ? "textAnimations" : item.section) { // a loop alone is an animation shown on text
             case "animations": {
                 Clip clip = image("scene.png", 0f, item.seconds + 0.9f);
                 putSlots(clip, item);
@@ -219,7 +219,7 @@ final class PackagePreviewPane extends VBox {
                 break;
             }
             default: {
-                timeline.duration = 2.4f;
+                timeline.duration = item.loopId != null ? 4f : 2.4f;
                 Clip clip = new Clip("text", 0f, timeline.duration, 0, ClipType.TEXT, false, W, H);
                 clip.textContent = I18n.t("Your text here");
                 clip.fontSize = 64;
@@ -237,6 +237,15 @@ final class PackagePreviewPane extends VBox {
     }
 
     private static void putSlots(Clip clip, PackageDraftPreview.Item item) {
+        if (item.text != null) {
+            if (item.inId != null) clip.textInAnimation = new AnimationClip(item.inId, item.seconds);
+            if (item.outId != null) clip.textOutAnimation = new AnimationClip(item.outId, item.seconds);
+            if (item.loopId != null) {
+                com.vanvatcorporation.doubleclips.ClipAnimation loop = item.text.part(com.vanvatcorporation.doubleclips.ClipAnimation.Direction.LOOP);
+                clip.textLoopAnimation = new AnimationClip(item.loopId, loop == null ? 1f : loop.getDefaultDuration());
+            }
+            return;
+        }
         if (item.inId != null) clip.inAnimation = new AnimationClip(item.inId, item.seconds);
         if (item.outId != null) clip.outAnimation = new AnimationClip(item.outId, item.seconds);
     }

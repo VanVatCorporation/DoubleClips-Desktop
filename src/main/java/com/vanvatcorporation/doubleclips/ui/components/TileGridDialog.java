@@ -99,6 +99,12 @@ public final class TileGridDialog {
      */
     public static Stage show(Window owner, String heading, List<Section> sections, String selectedId, Listener listener,
                              String footerText, Runnable footerAction) {
+        return show(owner, heading, sections, selectedId, listener, footerText, footerAction, 12);
+    }
+
+    /** The same with the tiles' loops played at {@code fps} frames per second. */
+    public static Stage show(Window owner, String heading, List<Section> sections, String selectedId, Listener listener,
+                             String footerText, Runnable footerAction, int fps) {
         Stage stage = new Stage();
         if (owner != null) {
             stage.initOwner(owner);
@@ -106,7 +112,7 @@ public final class TileGridDialog {
         }
         stage.setTitle(heading);
 
-        TilePreviewAnimator animator = new TilePreviewAnimator(12);
+        TilePreviewAnimator animator = new TilePreviewAnimator(fps);
         stage.setOnHidden(e -> animator.stop());
 
         VBox content = buildContent(sections, selectedId, listener, animator, stage::close, null);
@@ -167,9 +173,15 @@ public final class TileGridDialog {
         Image image = tile.thumbnail != null ? tile.thumbnail.get() : null;
         if (image != null) {
             ImageView view = new ImageView(image);
-            view.setPreserveRatio(true);
-            view.setFitWidth(TILE_WIDTH);
-            view.setFitHeight(PICTURE_HEIGHT);
+            // Cover: the picture fills the whole tile, whatever its shape; what does not fit is cut off evenly.
+            double cover = Math.max(TILE_WIDTH / image.getWidth(), PICTURE_HEIGHT / image.getHeight());
+            view.setPreserveRatio(false);
+            view.setFitWidth(image.getWidth() * cover);
+            view.setFitHeight(image.getHeight() * cover);
+            javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle(TILE_WIDTH, PICTURE_HEIGHT);
+            clip.setArcWidth(12);
+            clip.setArcHeight(12);
+            picture.setClip(clip);
             picture.getChildren().add(view);
             if (tile.animation != null) animator.add(view, tile.animation);
         }

@@ -302,6 +302,8 @@ public final class ClipCombiner {
         // Animations and transition stay at the edges they belong to.
         m.inAnimation = new AnimationClip(left.inAnimation);
         m.outAnimation = new AnimationClip(right.outAnimation);
+        m.textInAnimation = left.textInAnimation == null ? null : new AnimationClip(left.textInAnimation);
+        m.textOutAnimation = right.textOutAnimation == null ? null : new AnimationClip(right.textOutAnimation);
         m.endTransition = right.endTransition == null ? null : new TransitionClip(right.endTransition);
         m.endTransitionEnabled = right.endTransitionEnabled;
 

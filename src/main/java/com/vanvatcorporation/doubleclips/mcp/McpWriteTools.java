@@ -62,7 +62,7 @@ final class McpWriteTools {
     static JsonArray definitions(boolean editsAllowed) {
         JsonArray list = new JsonArray();
         list.add(read("list_effects", "Effects you can apply", "The effect styles for set_effect: id, title and the strength range.", obj()));
-        list.add(read("list_animations", "Animations you can apply", "The In / Out animation ids for set_animation (direction \"in\" or \"out\").", obj()));
+        list.add(read("list_animations", "Animations you can apply", "The animation ids for set_animation, by slot: \"in\" and \"out\" for any clip, \"text_in\", \"text_out\" and \"text_loop\" for text clips.", obj()));
         list.add(read("list_versions", "Saved versions", "The project's saved versions on the current branch, newest first, with who made them.",
                 obj(p("limit", "integer", "How many to list (default 20)."))));
         list.add(read("get_changes", "Unsaved changes", "What changed in the timeline since the last saved version, clip by clip.", obj()));
@@ -99,9 +99,9 @@ final class McpWriteTools {
                         p("audioFadeIn", "number", "Fade-in seconds."), p("audioFadeOut", "number", "Fade-out seconds."), "id")));
         list.add(write("set_effect", "Set a clip's effect", "Gives a clip one of the effects of list_effects (or removes it with effect null).",
                 obj(p("id", "string", "The clip id."), p("effect", "string", "Effect id, or empty to remove."), p("strength", "number", "Strength within the effect's range."), "id")));
-        list.add(write("set_animation", "Set an In / Out animation", "Sets a clip's in or out animation (ids from list_animations; \"none\" removes it).",
-                obj(p("id", "string", "The clip id."), p("slot", "string", "\"in\" or \"out\"."), p("type", "string", "Animation id."),
-                        p("duration", "number", "Seconds (default: the animation's own)."), p("strength", "number", "Strength, 1 = as designed."), "id", "slot", "type")));
+        list.add(write("set_animation", "Set an In / Out animation", "Sets a clip's in or out animation, or a text clip's own in, out or loop animation (ids from list_animations; \"none\" removes it).",
+                obj(p("id", "string", "The clip id."), p("slot", "string", "\"in\", \"out\", or for a text clip \"text_in\", \"text_out\", \"text_loop\"."), p("type", "string", "Animation id."),
+                        p("duration", "number", "Seconds (default: the animation's own); for text_loop one round."), p("strength", "number", "Strength, 1 = as designed."), "id", "slot", "type")));
         list.add(write("set_track_muted", "Mute a track", "Turns a track's sound off or on.",
                 obj(p("track", "string", "The track id from get_timeline."), p("muted", "boolean", "True to mute."), "track", "muted")));
         list.add(write("undo", "Undo", "Takes back the last change, but only if an AI made it (it never undoes the user's own edit).", obj()));
@@ -387,6 +387,7 @@ final class McpWriteTools {
     private static JsonObject setAnimation(JsonObject args, McpEditor e, McpCtx ctx, McpOps.Recorder rec) {
         Clip c = clipArg(args, e, ctx, "id");
         String slot = str(args, "slot") == null ? "" : str(args, "slot").toLowerCase();
+        if (slot.startsWith("text_")) return setTextAnimation(args, c, slot, rec);
         if (!slot.equals("in") && !slot.equals("out")) throw new McpTools.ToolError("\"slot\" must be \"in\" or \"out\".");
         String type = AnimationChoices.normalize(str(args, "type"));
         ClipAnimation.Direction dir = slot.equals("in") ? ClipAnimation.Direction.IN : ClipAnimation.Direction.OUT;
@@ -398,6 +399,22 @@ final class McpWriteTools {
             a.strength = strength;
             if (slot.equals("in")) c.inAnimation = a; else c.outAnimation = a;
         });
+        return clipResult(c);
+    }
+
+    private static JsonObject setTextAnimation(JsonObject args, Clip c, String slot, McpOps.Recorder rec) {
+        ClipAnimation.Direction dir = null;
+        for (ClipAnimation.Direction d : ClipAnimation.Direction.values()) if (slot.equals("text_" + d.json)) dir = d;
+        if (dir == null) throw new McpTools.ToolError("\"slot\" must be \"in\", \"out\", \"text_in\", \"text_out\" or \"text_loop\".");
+        if (c.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.TEXT) throw new McpTools.ToolError("Only a text clip has text animations.");
+        String type = AnimationChoices.normalize(str(args, "type"));
+        boolean none = AnimationChoices.NONE.equals(type);
+        com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation t = com.vanvatcorporation.doubleclips.SharedPackage.textAnimation(type);
+        if (!none && (t == null || t.part(dir) == null)) throw new McpTools.ToolError("Unknown animation \"" + type + "\" for " + slot + ". Call list_animations.");
+        final AnimationClip next = none ? null : new AnimationClip(type, Math.max(0.1f, (float) num(args, "duration", t.defaultSeconds(dir))));
+        if (next != null) next.strength = Math.max(0f, Math.min(2f, (float) num(args, "strength", 1)));
+        final ClipAnimation.Direction d = dir;
+        rec.edit("AI: text animation", c, () -> c.setTextAnimation(d, next));
         return clipResult(c);
     }
 
@@ -527,7 +544,7 @@ final class McpWriteTools {
 
     private static JsonObject listAnimations() {
         JsonObject out = new JsonObject();
-        for (ClipAnimation.Direction d : ClipAnimation.Direction.values()) {
+        for (ClipAnimation.Direction d : new ClipAnimation.Direction[]{ClipAnimation.Direction.IN, ClipAnimation.Direction.OUT}) {
             JsonArray arr = new JsonArray();
             for (AnimationChoices.Choice c : AnimationChoices.choices(d, null)) {
                 JsonObject o = new JsonObject();
@@ -536,6 +553,16 @@ final class McpWriteTools {
                 arr.add(o);
             }
             out.add(d.json, arr);
+        }
+        for (ClipAnimation.Direction d : ClipAnimation.Direction.values()) {
+            JsonArray arr = new JsonArray();
+            for (com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation t : com.vanvatcorporation.doubleclips.SharedPackage.textAnimations(d)) {
+                JsonObject o = new JsonObject();
+                o.addProperty("id", t.id);
+                o.addProperty("title", t.name);
+                arr.add(o);
+            }
+            out.add("text_" + d.json, arr);
         }
         return out;
     }

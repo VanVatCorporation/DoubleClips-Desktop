@@ -542,7 +542,8 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     // stretched into whatever gap the squeeze or slide leaves. uExtent is the whole canvas with edge fill, else the
     // picture's box, and nothing is output outside it. All coordinates are canvas uv (v = 0 at the bottom row of
     // the target, so "up" is +v). Input and output are PREMULTIPLIED, like every scratch layer (see composite blending below).
-    private static final String STREAK_FRAGMENT_SHADER =
+    // streakAt(uv) is that chain; main() is added below, with or without the shape stage (ShapeFx) around it.
+    private static final String STREAK_PICTURE =
             "#version 330 core\n" +
             "in vec2 vUV;\n" +
             "uniform sampler2D uTexture;\n" +
@@ -571,12 +572,8 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             "    if (uPixel.x > 0.0) p = (floor((p - uPixelOrigin) / uPixel) + 0.5) * uPixel + uPixelOrigin;\n" +
             "    return texture(uTexture, clampTo(p, uBox));\n" +
             "}\n" +
-            "void main() {\n" +
-            "    vec2 q = vUV;\n" +
-            "    if (q.x < uExtent.x || q.y < uExtent.y || q.x > uExtent.z || q.y > uExtent.w) {\n" +
-            "        fragColor = vec4(0.0);\n" +
-            "        return;\n" +
-            "    }\n" +
+            "vec4 pictureAt(vec2 q) {\n" +
+            "    if (q.x < uExtent.x || q.y < uExtent.y || q.x > uExtent.z || q.y > uExtent.w) return vec4(0.0);\n" +
             "    vec4 sum = vec4(0.0);\n" +
             // A long streak (Shake Slide reaches most of the canvas width) has taps many pixels apart, which would show as
             // ghost copies of sharp detail. Shifting every pixel's taps by up to half a spacing (interleaved gradient
@@ -591,8 +588,10 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             "    vec4 avg = sum / float(uTaps);\n" + // still premultiplied, like the layer it read
             "    vec3 rgb = avg.rgb * vec3(1.0 + 0.15 * uRedTint, 1.0 - 0.6 * uRedTint, 1.0 - 0.6 * uRedTint);\n" +
             "    rgb = rgb * (1.0 - uWhiteMix) + vec3(uWhiteMix) * avg.a;\n" +    // white is the layer's own coverage, premultiplied
-            "    fragColor = vec4(rgb, avg.a);\n" +
+            "    return vec4(rgb, avg.a);\n" +
             "}\n";
+    private static final String STREAK_FRAGMENT_SHADER = STREAK_PICTURE + "void main() { fragColor = pictureAt(vUV); }\n";
+    private static final String SHAPE_FRAGMENT_SHADER = STREAK_PICTURE + ShapeFx.GLSL + "void main() { fragColor = shapeAt(vUV); }\n";
 
     // ---- in-animation blur. Separable Gaussian, applied along uDirection only: call once
     // with (1,0), then again on its output with (0,1). 17 taps (centre + 8 per side) spaced
@@ -663,7 +662,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     private int uBlendLayerLoc, uBlendBackdropLoc, uBlendModeLoc;
     private int uTransALoc, uTransBLoc, uTransProgressLoc, uTransStyleLoc, uTransAspectLoc, uTransCanvasLoc;
     private int uBlurTexLoc, uBlurDirLoc, uBlurTexelLoc, uBlurSigmaLoc;
-    private int uStrTexLoc, uStrBoxLoc, uStrExtentLoc, uStrSlideLoc, uStrSqueezeLoc, uStrAnchorLoc, uStrHalfLoc, uStrTapsLoc, uStrPixelLoc, uStrPixelOriginLoc, uStrRedTintLoc, uStrWhiteMixLoc;
+    private int uStrTexLoc, uStrBoxLoc, uStrExtentLoc, uStrSlideLoc, uStrSqueezeLoc, uStrAnchorLoc, uStrHalfLoc, uStrTapsLoc, uStrPixelLoc, uStrPixelOriginLoc, uStrRedTintLoc, uStrWhiteMixLoc, uStrShapeLoc;
     // Effect clips: one program for the whole catalog (resources/shaders/effects.frag), built on first use.
     private int effectProgram = 0;
     private boolean effectsUnavailable = false;
@@ -1084,8 +1083,9 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             uBlendModeLoc = glGetUniformLocation(blendProgram, "uMode");
         }
         // Copy what the main canvas holds into the backdrop scratch canvas (the pass below reads it while writing the main one).
+        int backdrop = scratchTarget(backdropSlot).fbo; // before binding: making the canvas on first use rebinds both framebuffers
         glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scratchTarget(backdropSlot).fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, backdrop);
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         bindMain();
         glDisable(GL_BLEND); // the shader writes the finished, opaque pixel
@@ -1139,9 +1139,17 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         }
     }
 
-    private void ensureStreakProgram() {
-        if (streakProgram == 0) {
-            streakProgram = buildProgram(FULLSCREEN_VERTEX_SHADER, STREAK_FRAGMENT_SHADER);
+    /** The streak program and its uniforms: [0] plain, [1] with the shape stage, built the first time a style needs it. */
+    private final int[] streakPrograms = new int[2];
+
+    private void ensureStreakProgram(boolean shaped) {
+        int which = shaped ? 1 : 0;
+        if (streakPrograms[which] == 0) {
+            streakPrograms[which] = buildProgram(FULLSCREEN_VERTEX_SHADER, shaped ? SHAPE_FRAGMENT_SHADER : STREAK_FRAGMENT_SHADER);
+        }
+        if (streakProgram != streakPrograms[which]) {
+            streakProgram = streakPrograms[which];
+            uStrShapeLoc = glGetUniformLocation(streakProgram, "uShape[0]");
             uStrTexLoc = glGetUniformLocation(streakProgram, "uTexture");
             uStrBoxLoc = glGetUniformLocation(streakProgram, "uBox");
             uStrExtentLoc = glGetUniformLocation(streakProgram, "uExtent");
@@ -1178,7 +1186,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
 
     @Override
     public void streak(int sourceSlot, int destSlot, OpenGLEdit.PostFx fx) {
-        ensureStreakProgram();
+        ensureStreakProgram(fx.shape != null);
         // Output extent: the whole canvas with edge fill, else the picture's own box.
         float[] extent = fx.edgeFill ? new float[]{0f, 0f, 1f, 1f}
                 : new float[]{fx.boxMinU, fx.boxMinV, fx.boxMaxU, fx.boxMaxV};
@@ -1220,6 +1228,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glUniform2f(uStrPixelOriginLoc, fx.boxMinU, fx.boxMinV);
         glUniform1f(uStrRedTintLoc, fx.redTint);
         glUniform1f(uStrWhiteMixLoc, fx.whiteMix);
+        if (fx.shape != null) glUniform4fv(uStrShapeLoc, fx.shape);
         GlTrace.pass("compositor: streak");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         if (toMain) useStraightBlend(); else glEnable(GL_BLEND);
@@ -1328,8 +1337,9 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             glBindVertexArray(vao);
 
             // 1. the picture so far
+            int capture = scratchTarget(FX_CAPTURE).fbo; // before binding: making the canvas on first use rebinds both framebuffers
             glBindFramebuffer(GL_READ_FRAMEBUFFER, dst.fbo);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scratchTarget(FX_CAPTURE).fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, capture);
             glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
             // 2. the look
@@ -1392,6 +1402,14 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
         int cur = out;
+        // The shape stage (reveals, 3D turn, twirl...): the same pass a clip's own look uses, over the whole frame.
+        OpenGLEdit.PostFx shape = OpenGLEdit.PostFx.shapeOfFrame(f, width, height);
+        if (shape != null) {
+            int shaped = freeSlot(cur);
+            streak(cur, shaped, shape);
+            glDisable(GL_BLEND);
+            cur = shaped;
+        }
         float sigma = f.blurWidthFraction() * width;
         if (sigma > 0.25f) cur = blurSlot(cur, sigma, -1);
         return cur;
@@ -1838,7 +1856,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         }
         if (transitionProgram != 0) glDeleteProgram(transitionProgram);
         if (blurProgram != 0) glDeleteProgram(blurProgram);
-        if (streakProgram != 0) glDeleteProgram(streakProgram);
+        for (int p : streakPrograms) if (p != 0) glDeleteProgram(p);
         if (blendProgram != 0) glDeleteProgram(blendProgram);
         if (effectProgram != 0) glDeleteProgram(effectProgram);
         if (opsProgram != 0) glDeleteProgram(opsProgram);

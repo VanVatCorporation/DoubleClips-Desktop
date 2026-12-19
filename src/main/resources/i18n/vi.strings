@@ -1245,3 +1245,11 @@
 "Out" = "Ra";
 "whole file" = "cả tệp";
 "Type a time: seconds (12.5), minutes (1:20) or a timecode (00:01:20:15)" = "Nhập thời gian: giây (12.5), phút (1:20) hoặc mã thời gian (00:01:20:15)";
+"Text animations" = "Hoạt ảnh văn bản";
+"Text In" = "Văn bản vào";
+"Text Out" = "Văn bản ra";
+"Text Loop" = "Văn bản lặp";
+"One round (s)" = "Một vòng (giây)";
+"Strength" = "Cường độ";
+"Clip animation on the text" = "Hoạt ảnh clip trên văn bản";
+"Letters, words or lines move on their own. Needs the OpenGL render engine; a background box makes the text move as one block." = "Chữ cái, từ hoặc dòng tự chuyển động. Cần công cụ kết xuất OpenGL; có khung nền thì văn bản chuyển động như một khối.";

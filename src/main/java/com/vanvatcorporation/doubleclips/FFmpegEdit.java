@@ -1127,6 +1127,7 @@ public class FFmpegEdit {
                     // Masks are drawn by the OpenGL shader (GlCompositor); the FFmpeg filter graph has no counterpart yet.
                     found.add("Clip masks are skipped (only the OpenGL export draws them; FFmpeg shows those clips unmasked)");
                 }
+                if (clip.type == ClipType.TEXT) collectTextAnimations(clip, found);
                 if (OpenGLEdit.animatesPerUnit(clip) && (isRealAnimation(clip.inAnimation) || isRealAnimation(clip.outAnimation))) {
                     found.add("Text animated per " + clip.effectiveTextStyle().unitMode.toLowerCase(java.util.Locale.ROOT)
                             + " animates as one block (FFmpeg can't animate parts of a text)");
@@ -1134,6 +1135,14 @@ public class FFmpegEdit {
             }
         }
         return new ArrayList<>(found);
+    }
+
+    /** A text clip's own In / Out / Loop animations: drawtext can't play any of them. */
+    private static void collectTextAnimations(Clip clip, java.util.Set<String> found) {
+        for (AnimationClip slot : new AnimationClip[]{clip.textInAnimation, clip.textOutAnimation, clip.textLoopAnimation}) {
+            if (slot == null || SharedPackage.textAnimation(slot.type) == null) continue;
+            found.add("Text animations are skipped (only the OpenGL export draws them)");
+        }
     }
 
     private static boolean isRealAnimation(AnimationClip slot) {

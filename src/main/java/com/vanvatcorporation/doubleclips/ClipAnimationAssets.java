@@ -20,7 +20,7 @@ import java.util.List;
  * and {@code /animations/out/*.json} ("out" animations); the folder a file is in must match the
  * direction it declares. A classpath folder can't be listed once the app is packed into a jar,
  * so the bundled files are named in {@code /animations/index.txt} (one {@code in/name.json},
- * {@code out/name.json}, {@code transitions/name.json} or {@code effects/name.json} per line; blank lines and lines
+ * {@code out/name.json}, {@code transitions/name.json}, {@code effects/name.json} or {@code text/name.json} per line; blank lines and lines
  * starting with # are ignored). To add a bundled animation, drop its .json into the folder AND add its line to that list.
  * {@code transitions/} files are data-driven transition styles ({@link TransitionStyleLoader}); {@code effects/} files are
  * data-driven effect styles ({@link EffectStyleLoader}).
@@ -80,6 +80,7 @@ public final class ClipAnimationAssets {
         }
         List<Pending> pending = new ArrayList<>();
         List<String> transitionFiles = new ArrayList<>(); // transitions/<file>.json: data-driven transition styles
+        List<String> textFiles = new ArrayList<>();       // text/<file>.json: text animations
         List<String> effectFiles = new ArrayList<>();     // effects/<file>.json: data-driven effect styles
         for (String line : index.split("\\R")) {
             String n = line.trim();
@@ -90,6 +91,10 @@ public final class ClipAnimationAssets {
             }
             if (n.startsWith(TransitionStyleLoader.ASSET_FOLDER + "/") && n.endsWith(".json")) {
                 transitionFiles.add(n);
+                continue;
+            }
+            if (n.startsWith(SharedPackage.TEXT_FOLDER + "/") && n.endsWith(".json")) {
+                textFiles.add(n);
                 continue;
             }
             ClipAnimation.Direction dir = null;
@@ -133,6 +138,17 @@ public final class ClipAnimationAssets {
             pending = stillPending;
         }
         for (Pending p : pending) errors.add(p.name + ": its \"mirrorOf\" animation was never loaded");
+
+        // Text animations name in / out animations, so they come after them.
+        for (String name : textFiles) {
+            try {
+                SharedPackage.registerBuiltInText(readResource(name), name);
+            } catch (ClipAnimationLoader.FormatException e) {
+                errors.add(e.getMessage());
+            } catch (IOException e) {
+                errors.add(name + ": can't read file: " + e.getMessage());
+            }
+        }
 
         // Effect styles are independent files too (a bad one is reported and skipped, the others still load).
         for (String name : effectFiles) {

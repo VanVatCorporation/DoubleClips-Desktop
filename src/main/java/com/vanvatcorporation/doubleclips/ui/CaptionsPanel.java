@@ -70,6 +70,8 @@ public final class CaptionsPanel extends VBox {
         /** The clip whose inspector is open (null when none). */
         Clip primaryClip();
         Window window();
+        /** The moving pictures of the text animation tiles. */
+        com.vanvatcorporation.doubleclips.ui.components.GpuTilePreviews tilePreviews();
         /**
          * FX thread. Adds the clips as one undo step: on a new track, or, when {@code replaceOld}, in place of the clips of the
          * previous captions (those whose group id starts with {@link CaptionsPanel#GROUP_PREFIX}).
@@ -114,6 +116,8 @@ public final class CaptionsPanel extends VBox {
     private volatile boolean cancelRequested;
     private volatile String jobId;
     private TextStyleData chosenPreset = TextPresets.defaultStyle();
+    private final java.util.Map<com.vanvatcorporation.doubleclips.ClipAnimation.Direction, com.vanvatcorporation.doubleclips.data.editing.AnimationClip>
+            chosenAnimations = new java.util.EnumMap<>(com.vanvatcorporation.doubleclips.ClipAnimation.Direction.class);
     private boolean loadingLanguages;
     private boolean resettingLanguages;
     private boolean languageListenerAdded;
@@ -212,7 +216,7 @@ public final class CaptionsPanel extends VBox {
                 labelled(I18n.t("Translate captions to"), translateTo),
                 keepOriginal,
                 labelled(I18n.t("Part of the timeline"), range),
-                new VBox(4, label(I18n.t("Caption style")), new HBox(6, stylePresetRadio, presetButton), styleClipRadio),
+                new VBox(4, label(I18n.t("Caption style")), new HBox(6, stylePresetRadio, presetButton), animationPane(), styleClipRadio),
                 deleteOld, runBox, bottom);
         HBox.setHgrow(presetButton, Priority.ALWAYS);
 
@@ -310,6 +314,20 @@ public final class CaptionsPanel extends VBox {
     private String translateCode() {
         SttClient.Language l = translateTo.getValue();
         return l == null || l.code == null || l.code.isEmpty() ? null : l.code;
+    }
+
+    /** How the captions come, go and move meanwhile: used with a text style (a copied clip brings its own). */
+    private javafx.scene.Node animationPane() {
+        TextAnimationRows[] rows = new TextAnimationRows[1];
+        rows[0] = new TextAnimationRows(host.tilePreviews(), chosenAnimations::get, (d, next) -> {
+            stylePresetRadio.setSelected(true);
+            if (next == null) chosenAnimations.remove(d); else chosenAnimations.put(d, next);
+            rows[0].refresh();
+        });
+        javafx.scene.control.TitledPane pane = new javafx.scene.control.TitledPane(I18n.t("Text animations"), rows[0]);
+        pane.setExpanded(false);
+        pane.disableProperty().bind(styleClipRadio.selectedProperty());
+        return pane;
     }
 
     private void updatePresetButton() {
@@ -454,7 +472,8 @@ public final class CaptionsPanel extends VBox {
         everything.addAll(mine);
 
         java.util.function.Function<TextStyleData, TileGridDialog.Tile> tileOf = d ->
-                new TileGridDialog.Tile(d.id, d.name, d.author, enginesOf(d), () -> thumbnail(d, fontsDir), TextPresetLibrary.isUserStyle(d));
+                new TileGridDialog.Tile(d.id, d.name, d.author, enginesOf(d), () -> thumbnail(d, fontsDir),
+                        TextPresetLibrary.isUserStyle(d), null);
         List<TileGridDialog.Tile> builtInTiles = new ArrayList<>();
         for (TextStyleData d : builtIns) builtInTiles.add(tileOf.apply(d));
         List<TileGridDialog.Tile> myTiles = new ArrayList<>();
@@ -791,6 +810,9 @@ public final class CaptionsPanel extends VBox {
             com.vanvatcorporation.doubleclips.data.editing.AnimationClip out = TextPresets.slotFor(c.outAnimation, c.textStyle.outAnimationId, installed);
             if (in != null) c.inAnimation = in;
             if (out != null) c.outAnimation = out;
+            for (var chosen : chosenAnimations.entrySet()) {
+                c.setTextAnimation(chosen.getKey(), new com.vanvatcorporation.doubleclips.data.editing.AnimationClip(chosen.getValue()));
+            }
             VideoSettings vs = host.videoSettings();
             if (vs != null && vs.videoHeight > 0) c.videoProperties.valuePosY = CAPTION_OFFSET_Y * vs.videoHeight;
         }

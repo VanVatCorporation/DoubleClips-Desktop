@@ -186,6 +186,9 @@ final class McpTools {
         if (hasAnim(c.inAnimation)) o.add("inAnimation", anim(c.inAnimation));
         if (hasAnim(c.outAnimation)) o.add("outAnimation", anim(c.outAnimation));
         if (hasAnim(c.comboAnimation)) o.add("comboAnimation", anim(c.comboAnimation));
+        if (hasAnim(c.textInAnimation)) o.add("textInAnimation", anim(c.textInAnimation));
+        if (hasAnim(c.textOutAnimation)) o.add("textOutAnimation", anim(c.textOutAnimation));
+        if (hasAnim(c.textLoopAnimation)) o.add("textLoopAnimation", anim(c.textLoopAnimation));
         if (c.endTransition != null && c.endTransitionEnabled) {
             JsonObject tr = new JsonObject();
             tr.addProperty("durationSeconds", r(c.endTransition.duration));
