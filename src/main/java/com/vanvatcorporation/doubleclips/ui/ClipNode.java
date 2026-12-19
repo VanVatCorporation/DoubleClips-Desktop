@@ -41,7 +41,10 @@ public class ClipNode extends Pane {
     private final PropertyContext context;
     /** The clip's opacity / volume curves drawn on it (editable while the clip is selected). */
     private final ClipCurveLayer curves;
-    private final HBox    thumbnailRow;
+    /** The tiles of a video clip: plain image views placed by {@link #refreshThumbnails}. They are reused, never remade, when the zoom
+        changes: a new node has to be styled, which made every step of a zoom slow. The first {@link #tileCount} are in use. */
+    private final Pane    thumbnailRow;
+    private int tileCount;
     private final ImageView singleImageOverlay;
     /** A video clip's own audio as a thin waveform band along the bottom edge (like the iOS app). */
     private final ImageView waveBand;
@@ -144,7 +147,7 @@ public class ClipNode extends Pane {
         bg.getStyleClass().add("clip-bg");
 
         // ── Thumbnail strip ───────────────────────────────────────────────────
-        thumbnailRow = new HBox(1);
+        thumbnailRow = new Pane();
         thumbnailRow.setLayoutX(0);
         thumbnailRow.setLayoutY(0);
         thumbnailRow.prefWidthProperty().bind(widthProperty());
@@ -338,12 +341,8 @@ public class ClipNode extends Pane {
      * Call this from a background thread result once frames are decoded.
      */
     public void setThumbnailImage(int tileIndex, Image image) {
-        if (tileIndex < 0 || tileIndex >= thumbnailRow.getChildren().size()) return;
-        var node = thumbnailRow.getChildren().get(tileIndex);
-        if (node instanceof StackPane sp && !sp.getChildren().isEmpty()
-                && sp.getChildren().get(0) instanceof ImageView iv) {
-            iv.setImage(image);
-        }
+        if (tileIndex < 0 || tileIndex >= tileCount) return;
+        ((ImageView) thumbnailRow.getChildren().get(tileIndex)).setImage(image);
     }
 
     /**
@@ -390,8 +389,8 @@ public class ClipNode extends Pane {
 
     /** Number of currently rendered thumbnail tiles. */
     public int getTileCount() {
-        if (thumbnailRow.getChildren().isEmpty()) refreshThumbnails();
-        return thumbnailRow.getChildren().size();
+        if (tileCount == 0) refreshThumbnails();
+        return tileCount;
     }
 
     public Clip getContainerClip() { return clip; }
@@ -888,47 +887,42 @@ public class ClipNode extends Pane {
 
         double tw      = h * THUMB_ASPECT;                    // tile pixel width
         int    needed  = (int) Math.ceil(w / tw) + 1;         // +1 for partial right tile
-        int    current = thumbnailRow.getChildren().size();
-        if (needed == current && tw == lastTileWidth && h == lastTileHeight) return; // nothing changed
+        if (needed == tileCount && tw == lastTileWidth && h == lastTileHeight) return; // nothing changed
+        boolean resized = tw != lastTileWidth || h != lastTileHeight;
         lastTileWidth = tw;
         lastTileHeight = h;
 
-        if (needed > current) {
-            for (int i = current; i < needed; i++) {
-                thumbnailRow.getChildren().add(buildThumbTile(tw, h));
+        List<javafx.scene.Node> tiles = thumbnailRow.getChildren();
+        if (clip.type == ClipType.VIDEO && needed > tiles.size()) {   // the other kinds show one picture, not tiles
+            List<javafx.scene.Node> more = new ArrayList<>(needed - tiles.size());
+            for (int i = tiles.size(); i < needed; i++) {
+                ImageView iv = new ImageView();
+                iv.setManaged(false);
+                iv.setPreserveRatio(false);
+                iv.setSmooth(true);
+                iv.setX(i * (tw + 1));
+                iv.setFitWidth(tw);
+                iv.setFitHeight(h);
+                more.add(iv);
             }
-        } else if (needed < current) {
-            thumbnailRow.getChildren().remove(needed, current);
+            tiles.addAll(more);
         }
-
-        // Keep all tiles sized correctly (h drives width through aspect ratio)
-        for (var node : thumbnailRow.getChildren()) {
-            if (node instanceof StackPane sp) {
-                sp.setPrefWidth(tw);  sp.setMinWidth(tw);  sp.setMaxWidth(tw);
-                sp.setPrefHeight(h);  sp.setMinHeight(h);  sp.setMaxHeight(h);
-                if (!sp.getChildren().isEmpty() && sp.getChildren().get(0) instanceof ImageView iv) {
-                    iv.setFitWidth(tw);
-                    iv.setFitHeight(h);
-                }
+        tileCount = Math.min(needed, tiles.size());
+        for (int i = 0; i < tiles.size(); i++) {
+            ImageView iv = (ImageView) tiles.get(i);
+            if (resized) {
+                iv.setX(i * (tw + 1));
+                iv.setFitWidth(tw);
+                iv.setFitHeight(h);
+            }
+            if (iv.isVisible() != i < tileCount) {
+                iv.setVisible(i < tileCount);
+                if (i >= tileCount) iv.setImage(null);   // out of use: its picture is not kept
             }
         }
     }
 
     // ── Private helpers ────────────────────────────────────────────────────────
-
-    private StackPane buildThumbTile(double w, double h) {
-        ImageView iv = new ImageView();
-        iv.setFitWidth(w);
-        iv.setFitHeight(h);
-        iv.setPreserveRatio(false);
-        iv.setSmooth(true);
-
-        StackPane sp = new StackPane(iv);
-        sp.getStyleClass().add("clip-thumb-tile");
-        sp.setPrefWidth(w);  sp.setMinWidth(w);  sp.setMaxWidth(w);
-        sp.setPrefHeight(h); sp.setMinHeight(h); sp.setMaxHeight(h);
-        return sp;
-    }
 
     private static String formatDuration(float secs) {
         int total = (int) secs;

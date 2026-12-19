@@ -38,6 +38,10 @@ public class AppSettings {
     public static final float MAX_CLIP_DURATION = 3600f;
     private final javafx.beans.property.FloatProperty defaultClipDuration = new javafx.beans.property.SimpleFloatProperty();
 
+    /** The speed from which an export may use the nearest keyframe (see FastSpeedup); 0 = always the exact frame. */
+    public static final float DEFAULT_FAST_SPEEDUP = 30f;
+    private final javafx.beans.property.FloatProperty fastSpeedup = new javafx.beans.property.SimpleFloatProperty();
+
     private final StringProperty deleteKeybind = new SimpleStringProperty();
     private final StringProperty selectAllKeybind = new SimpleStringProperty();
     private final StringProperty undoKeybind = new SimpleStringProperty();
@@ -66,6 +70,7 @@ public class AppSettings {
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
         previewQuality.set(normalQuality(prefs.get("preview_quality", "high")));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
+        fastSpeedup.set(clampFastSpeedup(prefs.getFloat("fast_speedup", DEFAULT_FAST_SPEEDUP)));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
         selectAllKeybind.set(prefs.get("select_all_keybind", "Shortcut+A"));
         undoKeybind.set(prefs.get("undo_keybind", "Shortcut+Z"));
@@ -91,6 +96,7 @@ public class AppSettings {
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
         previewQuality.addListener((obs, oldVal, newVal) -> prefs.put("preview_quality", normalQuality(newVal)));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
+        fastSpeedup.addListener((obs, oldVal, newVal) -> prefs.putFloat("fast_speedup", newVal.floatValue()));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
         undoKeybind.addListener((obs, oldVal, newVal) -> prefs.put("undo_keybind", newVal));
@@ -198,6 +204,13 @@ public class AppSettings {
     public float getDefaultClipDuration() { return defaultClipDuration.get(); }
     public void setDefaultClipDuration(float value) { defaultClipDuration.set(clampDuration(value)); }
     public javafx.beans.property.FloatProperty defaultClipDurationProperty() { return defaultClipDuration; }
+
+    public float getFastSpeedup() { return fastSpeedup.get(); }
+    public void setFastSpeedup(float value) { fastSpeedup.set(clampFastSpeedup(value)); }
+    public static float clampFastSpeedup(float v) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return DEFAULT_FAST_SPEEDUP;
+        return v <= 0 ? 0 : Math.max(1f, Math.min(10000f, v));
+    }
 
     public String getDeleteKeybind() { return deleteKeybind.get(); }
     public void setDeleteKeybind(String value) { deleteKeybind.set(value); }

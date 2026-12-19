@@ -916,6 +916,13 @@
     -fx-opacity: 0.45;
 }
 
+/* a toggle used as a tab / filter chip */
+.app-button:selected {
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-text-fill: -color-accent-fg;
+}
+
 .app-button .ikonli-font-icon {
     -fx-icon-size: 16px;
     -fx-icon-color: -color-fg-muted;

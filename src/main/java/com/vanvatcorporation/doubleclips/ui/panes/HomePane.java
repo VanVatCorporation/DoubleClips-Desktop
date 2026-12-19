@@ -193,7 +193,7 @@ public class HomePane extends VBox {
 
         String stats = project.isCreator() ? creatorStats(project)
                 : DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()) + " • " +
-                       String.format("%.2f MB", project.getProjectSize() / (1024.0 * 1024.0));
+                       com.vanvatcorporation.doubleclips.helper.ProjectBackup.formatBytes(project.getProjectSize());
         Label statsLabel = new Label(stats);
         statsLabel.getStyleClass().add("text-muted");
 

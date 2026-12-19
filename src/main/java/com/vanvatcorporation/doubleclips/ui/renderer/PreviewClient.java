@@ -240,6 +240,16 @@ public final class PreviewClient {
                 + ",\"playing\":" + playing + "}");
     }
 
+    /** The package editor: the draft item the stand-in clips show (see PackageDraftPreview), read by the worker before the next frame. */
+    public void setPackageDraft(String draft, String section, String itemText) {
+        JsonObject cmd = new JsonObject();
+        cmd.addProperty("cmd", "draft");
+        cmd.addProperty("package", draft);
+        cmd.addProperty("section", section);
+        cmd.addProperty("item", itemText);
+        send(cmd.toString());
+    }
+
     /**
      * The worker's copy of the timeline no longer matches the editor's (a gesture patched it, then
      * was cancelled or committed): the next requestFrame re-sends the whole timeline.

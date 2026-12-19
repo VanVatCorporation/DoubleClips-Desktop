@@ -83,16 +83,21 @@ public final class TextPresets {
 
         // Text animations that came in an installed package (read-only, like the built-ins).
         for (SharedPackage.TextAnimation t : SharedPackage.textAnimations()) {
-            TextStyleData d = animated(t.id, t.name, t.colorHex != null ? t.colorHex : "#FFFFFF",
-                    t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f,
-                    "none".equals(t.unit) ? null : t.unit.toUpperCase(java.util.Locale.ROOT), t.stagger,
-                    "centerOut".equals(t.order) ? "CENTER_OUT" : t.order.toUpperCase(java.util.Locale.ROOT), t.inId, t.outId);
-            d.author = t.author;
-            list.add(d);
+            list.add(ofPackage(t));
         }
 
         for (TextStyleData d : list) d.withAndroidFields(); // both spellings + the engines each one needs
         return list;
+    }
+
+    /** A package's text animation as a preset (not finished with {@code withAndroidFields} yet). */
+    public static TextStyleData ofPackage(SharedPackage.TextAnimation t) {
+        TextStyleData d = animated(t.id, t.name, t.colorHex != null ? t.colorHex : "#FFFFFF",
+                t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f,
+                "none".equals(t.unit) ? null : t.unit.toUpperCase(java.util.Locale.ROOT), t.stagger,
+                "centerOut".equals(t.order) ? "CENTER_OUT" : t.order.toUpperCase(java.util.Locale.ROOT), t.inId, t.outId);
+        d.author = t.author;
+        return d;
     }
 
     /** What a new text clip starts as: the "Classic" look (white, no outline). */

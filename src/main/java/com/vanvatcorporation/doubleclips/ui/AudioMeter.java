@@ -74,8 +74,12 @@ public final class AudioMeter extends Region {
         raw[1] = 0f;
         source.accept(raw);
         double l = toFraction(raw[0]), r = toFraction(raw[1]);
-        left = Math.max(l, left - FALL_PER_SECOND * dt);
-        right = Math.max(r, right - FALL_PER_SECOND * dt);
+        double newLeft = Math.max(l, left - FALL_PER_SECOND * dt), newRight = Math.max(r, right - FALL_PER_SECOND * dt);
+        if (newLeft < 0.001) newLeft = 0;
+        if (newRight < 0.001) newRight = 0;
+        if (newLeft == left && newRight == right) return;   // silence: nothing to redraw (it repainted the window at every screen refresh)
+        left = newLeft;
+        right = newRight;
         draw();
     }
 

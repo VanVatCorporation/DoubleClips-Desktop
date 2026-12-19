@@ -140,6 +140,7 @@ public class OpenGLEditNative {
             // LWJGL still reads fields through sun.misc.Unsafe, which Java 24+ warns about on every start: allowed quietly
             // (the switch exists from Java 23 on; an older java would refuse to start with it).
             if (Runtime.version().feature() >= 23) command.add("--sun-misc-unsafe-memory-access=allow");
+            command.add("-D" + FastSpeedup.PROPERTY + "=" + FastSpeedup.speed());
             command.add("-cp");
             command.add(System.getProperty("java.class.path"));
             command.add("com.vanvatcorporation.doubleclips.OpenGLExportWorker");

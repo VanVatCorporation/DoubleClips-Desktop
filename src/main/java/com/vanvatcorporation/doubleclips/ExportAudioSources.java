@@ -50,6 +50,14 @@ public final class ExportAudioSources {
         if (timeline == null || timeline.tracks == null) return result;
         final String ffmpeg = FFmpegEditNative.getFfmpegPath();
         Map<String, String> byKey = new HashMap<>();
+        // How far into each file any clip plays: a short clip from a long recording doesn't need the rest of it decoded.
+        Map<String, Double> end = new HashMap<>();
+        for (Track track : timeline.tracks) {
+            if (track == null || track.clips == null) continue;
+            for (Clip clip : track.clips) {
+                if (audible(clip, track)) end.merge(clip.getAbsolutePath(project) + "|" + AudioDenoise.ffmpegStage(clip), usedUntil(clip), Math::max);
+            }
+        }
         int n = 0;
         for (Track track : timeline.tracks) {
             if (track == null || track.clips == null) continue;
@@ -65,6 +73,7 @@ public final class ExportAudioSources {
                 }
                 String denoise = AudioDenoise.ffmpegStage(clip);          // "" or "afftdn=...,"
                 String key = source + "|" + denoise;
+                Double until = end.get(key);
                 String done = byKey.get(key);
                 if (done == null) {
                     File out = File.createTempFile("export_audio_" + (n++) + "_", ".wav", new File(project.getProjectPath()));
@@ -74,6 +83,7 @@ public final class ExportAudioSources {
                         cmd.add("-af");
                         cmd.add(denoise.endsWith(",") ? denoise.substring(0, denoise.length() - 1) : denoise);
                     }
+                    if (until != null && until < 1e9) cmd.addAll(List.of("-t", String.format(Locale.US, "%.3f", until)));
                     cmd.addAll(List.of("-ac", "2", "-ar", String.valueOf(com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.MIX_RATE),
                             "-c:a", "pcm_s16le", out.getPath()));
                     if (log != null) log.accept("Audio: decoding " + clip.getClipName());
@@ -104,6 +114,24 @@ public final class ExportAudioSources {
             }
         }
         return result;
+    }
+
+    /** The last second of its source a clip plays, with a little to spare. */
+    private static double usedUntil(Clip clip) {
+        double by = clip.startClipTrim + clip.timeMap().sourceOffset(clip.duration);
+        if (clip.originalDuration > 0) by = Math.max(by, clip.originalDuration - clip.endClipTrim);
+        return by + 2.0;
+    }
+
+    /** {@link #prepare} on a thread of its own, so the sound is decoded while the video renders. */
+    public static java.util.concurrent.Future<Result> prepareAsync(Timeline timeline, ProjectData project, BooleanSupplier cancelled,
+                                                                  Consumer<String> log) {
+        java.util.concurrent.FutureTask<Result> task =
+                new java.util.concurrent.FutureTask<>(() -> prepare(timeline, project, cancelled, log));
+        Thread t = new Thread(task, "export-audio-decode");
+        t.setDaemon(true);
+        t.start();
+        return task;
     }
 
     public static void cleanup(Result r) {

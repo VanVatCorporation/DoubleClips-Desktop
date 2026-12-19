@@ -31,8 +31,18 @@ public final class AppUi {
         return t;
     }
 
-    /** A new window's scene does not inherit the main window's style.css: give it the same sheets. */
+    /**
+     * A new window's scene does not inherit the main window's style.css: give it the same sheets. A ScrollPane that is the window's
+     * root does not take the theme's background (a dark theme then shows light text on white), so it goes into a plain pane.
+     */
     public static void applyAppStyles(Scene scene) {
+        if (scene.getRoot() instanceof javafx.scene.control.ScrollPane) {
+            javafx.scene.Parent content = scene.getRoot();
+            StackPane backdrop = new StackPane();
+            scene.setRoot(backdrop);
+            content.getStyleClass().remove("root");
+            backdrop.getChildren().add(content);
+        }
         Stage primary = DoubleClipsDesktop.getInstance().getPrimaryStage();
         if (primary != null && primary.getScene() != null) scene.getStylesheets().addAll(primary.getScene().getStylesheets());
     }

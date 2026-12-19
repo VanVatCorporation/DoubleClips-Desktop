@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.AppSettings;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
@@ -23,6 +24,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.SplitMenuButton;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
@@ -94,6 +96,9 @@ public class SourcePreview {
     private final Button playBtn = new Button();
     private final SourceSeekBar seek = new SourceSeekBar();
     private final Label rangeLabel = new Label();
+    private final TextField inField = new TextField();   // the in and out points can be typed
+    private final TextField outField = new TextField();
+    private final HBox rangeRow = new HBox(8);
     private final Button resetBtn = new Button("Reset");
     private final SplitMenuButton addBtn = new SplitMenuButton();
 
@@ -202,10 +207,21 @@ public class SourcePreview {
 
         // Row 3: what is chosen
         rangeLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 11px;");
-        rangeLabel.setMaxWidth(Double.MAX_VALUE);
-        rangeLabel.setAlignment(Pos.CENTER);
+        Tooltip typed = new Tooltip(I18n.t("Type a time: seconds (12.5), minutes (1:20) or a timecode (00:01:20:15)"));
+        for (TextField f : new TextField[]{inField, outField}) {
+            f.setPrefColumnCount(8);
+            f.setStyle("-fx-font-size: 11px; -fx-padding: 2 6;");
+            f.setTooltip(typed);
+            f.setOnAction(e -> { rangeTyped(); overlay.requestFocus(); });
+            f.focusedProperty().addListener((o, was, is) -> { if (was && !is) rangeTyped(); });
+        }
+        Label inName = new Label(I18n.t("In")), outName = new Label(I18n.t("Out"));
+        inName.setStyle(rangeLabel.getStyle());
+        outName.setStyle(rangeLabel.getStyle());
+        rangeRow.getChildren().addAll(inName, inField, outName, outField, rangeLabel);
+        rangeRow.setAlignment(Pos.CENTER);
 
-        controls.getChildren().addAll(row1, seek, rangeLabel);
+        controls.getChildren().addAll(row1, seek, rangeRow);
         controls.setPadding(new Insets(10, 16, 8, 16));
         controls.getStyleClass().add("playback-controls");
         controls.setVisible(false);
@@ -351,6 +367,45 @@ public class SourcePreview {
         return !trimmable() || (in <= 0.0005f && out >= clip.duration - 0.0005f);
     }
 
+    /** The boxes were edited: their times become the range. One that can't be read, or an out at or before the in, changes nothing. */
+    private void rangeTyped() {
+        if (!trimmable() || (inField.getText().equals(timecode(in)) && outField.getText().equals(timecode(out)))) return;
+        double a = parseTime(inField.getText(), host.fps()), b = parseTime(outField.getText(), host.fps());
+        if (a >= 0 && b >= 0) {
+            float from = snap((float) a), to = Math.min(clip.duration, snap((float) b));
+            if (to - from >= frame() / 2f) {
+                in = from;
+                // the box shows whole frames: an out that was not touched keeps its exact value
+                if (!outField.getText().equals(timecode(out))) out = to;
+                rangeEdited();
+            }
+        }
+        inField.setText(timecode(in));
+        outField.setText(timecode(out));
+    }
+
+    /** Seconds in "12.5", "1:20", "1:02:03" or "00:01:20:15" (the last part of four is frames); -1 when it is none of them. */
+    static double parseTime(String text, int fps) {
+        String[] parts = text == null ? new String[0] : text.trim().replace(',', '.').split(":", -1);
+        if (parts.length == 0 || parts.length > 4) return -1;
+        try {
+            double seconds = 0;
+            for (int i = 0; i < Math.min(parts.length, 3); i++) {
+                double v = Double.parseDouble(parts[i].trim());
+                if (!(v >= 0) || Double.isInfinite(v)) return -1;
+                seconds = seconds * 60 + v;
+            }
+            if (parts.length == 4) {
+                double frames = Double.parseDouble(parts[3].trim());
+                if (!(frames >= 0) || Double.isInfinite(frames)) return -1;
+                seconds += frames / Math.max(1, fps);
+            }
+            return seconds;
+        } catch (NumberFormatException notATime) {
+            return -1;
+        }
+    }
+
     /** The range changed (arrows, keys, reset): redraw, and tell the editor so the Media tab remembers it. */
     private void rangeEdited() {
         updateBar();
@@ -363,6 +418,7 @@ public class SourcePreview {
      */
     public boolean handleKey(KeyEvent e) {
         if (!sourceMode || e.isShortcutDown() || e.isAltDown() || e.isControlDown() || e.isMetaDown()) return false;
+        if (inField.isFocused() || outField.isFocused()) return false;   // typing a time
         if (e.getCode() == KeyCode.I) { markIn(); return true; }
         if (e.getCode() == KeyCode.O) { markOut(); return true; }
         if (e.getCode() == KeyCode.ESCAPE && trimmable() && !isWhole()) { resetRange(); return true; }
@@ -446,9 +502,11 @@ public class SourcePreview {
         timeLabel.setText(timecode(time));
         seek.setPosition(time);
         seek.setRange(in, out);
-        if (clip == null || !trimmable()) { rangeLabel.setText(""); return; }
-        rangeLabel.setText("In " + timecode(in) + "   Out " + timecode(out) + "   Length " + timecode(out - in)
-                + (isWhole() ? "   (whole file)" : ""));
+        rangeRow.setVisible(clip != null && trimmable());
+        if (clip == null || !trimmable()) return;
+        if (!inField.isFocused()) inField.setText(timecode(in));
+        if (!outField.isFocused()) outField.setText(timecode(out));
+        rangeLabel.setText(I18n.t("Length") + " " + timecode(out - in) + (isWhole() ? "   (" + I18n.t("whole file") + ")" : ""));
     }
 
     // ── Picture ─────────────────────────────────────────────────────────

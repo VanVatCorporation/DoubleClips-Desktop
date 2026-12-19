@@ -421,6 +421,7 @@ public final class OpenGLFrameIO {
             changed = false;
             long wantedIndex = (long) Math.floor(targetSourceSec * sourceFps + 1e-4) - baseFrame;
             if (wantedIndex < 0) wantedIndex = 0;
+            if (planned) planIndex(wantedIndex);            // normally planned long ago (planTime); never waits for a frame nobody makes
             // Frame index i is the (i+1)-th frame in the stream.
             while (!ended && framesRead < wantedIndex + 1) {
                 readOneFrame();
@@ -455,7 +456,7 @@ public final class OpenGLFrameIO {
                     current = next;
                     next = tmp;
                 }
-                framesRead++;
+                framesRead = planned ? lib.lastSlot() - baseFrame + 1 : framesRead + 1;
                 hasFrame = true;
                 changed = true;
             } catch (IOException e) {
@@ -467,6 +468,35 @@ public final class OpenGLFrameIO {
          * Keeps the frame before the current one too, see {@link #previousFrame()}. Call right after opening, before the
          * first {@link #advanceToTime}; costs one more frame-sized buffer.
          */
+        private boolean readsAhead = false;
+
+        /** Optical flow draws between a frame and the next: this stream is read one frame further than the time. */
+        public void setReadsAhead(boolean ahead) { readsAhead = ahead; }
+        public boolean readsAhead() { return readsAhead; }
+
+        private boolean planned = false;
+
+        /**
+         * The times this stream will be asked for are announced with {@link #planTime}: it then decodes only those frames and jumps
+         * over the rest, which is what makes a sped-up clip fast. Call before the first frame, after {@link #keepPrevious()}.
+         */
+        public void usePlan(double exportFps) {
+            if (lib == null) return;                        // the ffmpeg process hands out every frame
+            planned = true;
+            lib.setNearKeyframeFrom(FastSpeedup.minStep(exportFps));
+            lib.setPlanned();
+        }
+
+        /** One more time {@link #advanceToTime} will be called with (non-decreasing, any thread). */
+        public void planTime(double sourceSec) {
+            if (planned) planIndex(Math.max(0L, (long) Math.floor(sourceSec * sourceFps + 1e-4) - baseFrame));
+        }
+
+        private void planIndex(long index) {
+            if (previous != null && index > 0) lib.plan(baseFrame + index - 1);     // the frame before it is read too
+            lib.plan(baseFrame + index);
+        }
+
         /** Starts decoding ahead now (a clip opened before it is needed: its first frames are ready when it starts). */
         public void prime() {
             if (lib != null) lib.start();

@@ -148,7 +148,25 @@ public class SettingsOverlay extends StackPane {
         ToggleSwitch importSwitch = new ToggleSwitch();
         importSwitch.selectedProperty().bindBidirectional(settings.importCopiesMediaProperty());
         importRow.getChildren().add(importSwitch);
-        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow);
+        // Export: from this speed on the nearest keyframe may stand in for the exact frame (FastSpeedup)
+        HBox speedupRow = createSettingRow(I18n.t("Fast speedup"),
+                I18n.t("Clips at this speed or faster export much quicker by using the nearest keyframe, at most a quarter of a frame off. 0 = always the exact frame"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignF.FAST_FORWARD_OUTLINE));
+        TextField speedupField = new TextField(formatSeconds(settings.getFastSpeedup()));
+        speedupField.setId("fast-speedup");
+        speedupField.setPrefWidth(90);
+        speedupField.setMinWidth(Region.USE_PREF_SIZE);
+        Runnable commitSpeedup = () -> {
+            try {
+                float v = Float.parseFloat(speedupField.getText().trim().replace(',', '.').replaceAll("[xX]$", ""));
+                if (v >= 0f && !Float.isInfinite(v)) settings.setFastSpeedup(v);
+            } catch (NumberFormatException ignored) { }
+            speedupField.setText(formatSeconds(settings.getFastSpeedup()));   // shows what was kept
+        };
+        speedupField.setOnAction(e -> commitSpeedup.run());
+        speedupField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitSpeedup.run(); });
+        speedupRow.getChildren().addAll(speedupField, new Label("x"));
+        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow, new Separator(), speedupRow);
 
         VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
         com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);

@@ -167,7 +167,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // Background operations
     private final java.util.concurrent.ExecutorService thumbnailExecutor = java.util.concurrent.Executors
             .newFixedThreadPool(
-                    Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
+                    // each job is an ffmpeg process of its own: half the processors left none for drawing the window
+                    Math.max(2, Runtime.getRuntime().availableProcessors() / 4),
                     r -> {
                         Thread t = new Thread(r, "ThumbnailGenerator");
                         t.setDaemon(true);
@@ -3676,6 +3677,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         tracksScrollPane.hvalueProperty().addListener((obs, old, newVal) -> {
             updatePlayheadPosition();
             syncVirtualizedClips();
+            placeRulerMarks();
             scheduleVisibleThumbnailRefresh();
         });
 
@@ -3683,6 +3685,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         tracksScrollPane.viewportBoundsProperty().addListener((obs, old, newVal) -> {
             updatePlayheadPosition();
             syncVirtualizedClips();
+            placeRulerMarks();
             scheduleVisibleThumbnailRefresh();
         });
 
@@ -4003,63 +4006,92 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return f + "f";
     }
 
+    /** A tick of the ruler with its label. */
+    private static final class RulerMark {
+        final Line tick = new Line();
+        final javafx.scene.text.Text label = new javafx.scene.text.Text();
+    }
+    /** The marks by kind (0 = the start of a second, 1 = major, 2 = minor). They are moved, never remade: styling a new node is slow. */
+    private final java.util.List<java.util.List<RulerMark>> rulerMarks =
+            java.util.List.of(new java.util.ArrayList<>(), new java.util.ArrayList<>(), new java.util.ArrayList<>());
+    private final int[] rulerMarksUsed = new int[3];
+    /** The stretch of the ruler (content x) that has marks now. */
+    private double rulerFromX, rulerToX;
+
     /**
      * One tick of the ruler. The start of a second is drawn to stand out (taller, thicker, bold label, always labelled);
      * frames in between are plain, and minor ones fainter.
      */
     private void addRulerMark(Pane ruler, double x, long frame, int fps, boolean major, boolean labelled) {
         boolean second = frame % fps == 0;
-        Line tick = new Line(x, second ? 2 : (major ? 10 : 18), x, 30);
-        tick.getStyleClass().add(major || second ? "ruler-tick-major" : "ruler-tick-minor");
-        if (second) tick.setStyle("-fx-stroke-width: 2;");
-        else if (!major) tick.setStyle("-fx-opacity: 0.5;");
-        ruler.getChildren().add(tick);
-
-        if (labelled || second) {
-            javafx.scene.text.Text label = new javafx.scene.text.Text(x + 3, 9, rulerLabel(frame, fps));
-            label.getStyleClass().add("ruler-text");
-            label.setStyle(second ? "-fx-font-weight: bold; -fx-fill: -color-fg-default;" : "-fx-opacity: 0.7;");
-            ruler.getChildren().add(label);
+        int kind = second ? 0 : major ? 1 : 2;
+        java.util.List<RulerMark> pool = rulerMarks.get(kind);
+        RulerMark m;
+        if (rulerMarksUsed[kind] < pool.size()) {
+            m = pool.get(rulerMarksUsed[kind]);
+        } else {
+            m = new RulerMark();
+            m.tick.setManaged(false);
+            m.label.setManaged(false);
+            m.tick.getStyleClass().add(kind < 2 ? "ruler-tick-major" : "ruler-tick-minor");
+            if (second) m.tick.setStyle("-fx-stroke-width: 2;");
+            else if (!major) m.tick.setStyle("-fx-opacity: 0.5;");
+            m.tick.setStartY(second ? 2 : (major ? 10 : 18));
+            m.tick.setEndY(30);
+            m.label.setY(9);
+            m.label.getStyleClass().add("ruler-text");
+            m.label.setStyle(second ? "-fx-font-weight: bold; -fx-fill: -color-fg-default;" : "-fx-opacity: 0.7;");
+            ruler.getChildren().addAll(m.tick, m.label);
+            pool.add(m);
+        }
+        rulerMarksUsed[kind]++;
+        m.tick.setStartX(x);
+        m.tick.setEndX(x);
+        m.tick.setVisible(true);
+        boolean text = labelled || second;
+        m.label.setVisible(text);
+        if (text) {
+            m.label.setX(x + 3);
+            m.label.setText(rulerLabel(frame, fps));
         }
     }
 
-    /** What the ruler's ticks were last made for (see buildRuler). */
+    /** What the ruler's ticks were last placed for (see placeRulerMarks). */
     private String rulerBuiltFor;
+    private boolean rulerReady;
 
-    private void buildRuler(double width) {
-        Pane ruler;
-        if (rulerScrollPane.getContent() instanceof Pane) {
-            ruler = (Pane) rulerScrollPane.getContent();
-        } else {
-            ruler = new Pane();
-            ruler.setPickOnBounds(true);
-            ruler.getStyleClass().add("timeline-ruler-pane");
-            rulerScrollPane.setContent(ruler);
-        }
-
-        ruler.setPrefWidth(width);
-        ruler.setPrefHeight(30);
-        // Every timeline refresh (every click) came here and remade every tick of a long project: only when the ticks would differ.
-        String rulerKey = width + "|" + pixelsPerSecond + "|" + rulerFps() + "|" + timeline.duration;
-        if (rulerKey.equals(rulerBuiltFor) && !ruler.getChildren().isEmpty()) return;
-        rulerBuiltFor = rulerKey;
-        ruler.getChildren().clear(); // Clearing ruler ticks is okay, they are light
-
+    /**
+     * Puts the marks on the stretch of the ruler around the view (a view on either side). A long project zoomed in has tens of
+     * thousands of ticks: all of them used to be made again at every step of a zoom.
+     */
+    private void placeRulerMarks() {
+        if (!(rulerScrollPane.getContent() instanceof Pane ruler)) return;
+        double view = tracksScrollPane == null ? 0 : tracksScrollPane.getViewportBounds().getWidth();
+        if (view <= 0) view = Math.max(1200, getWidth());
+        view = Math.min(view, 4000);                       // the first layout passes can report the whole content as the view
+        double left = tracksScrollPane == null ? 0 : currentScrollPx();
         int fps = rulerFps();
-        float rulerInterval = getRulerInterval(pixelsPerSecond);
-        float visibleDuration = timeline.duration;
-        long steps = (long) Math.ceil(visibleDuration / rulerInterval);
+        String key = pixelsPerSecond + "|" + fps + "|" + timeline.duration;
+        if (key.equals(rulerBuiltFor) && left >= rulerFromX && left + view <= rulerToX) return;
+        rulerBuiltFor = key;
+        rulerFromX = left <= view ? Double.NEGATIVE_INFINITY : left - view;
+        rulerToX = left + 2 * view;
+        java.util.Arrays.fill(rulerMarksUsed, 0);
 
+        float rulerInterval = getRulerInterval(pixelsPerSecond);
+        long steps = (long) Math.ceil(timeline.duration / rulerInterval);
         // long and double: with a very high frame rate a second is more frames than an int holds
         long framesInInterval = Math.max(1L, Math.round((double) rulerInterval * fps));
         float pixelsPerFrame = pixelsPerSecond / fps;
+        double stepPx = framesInInterval * (double) pixelsPerSecond / fps;
+        long first = Math.max(0, (long) Math.floor(Math.max(0, rulerFromX) / stepPx));
+        long last = Math.min(steps, (long) Math.ceil(rulerToX / stepPx));
+        if (last >= steps) rulerToX = Double.POSITIVE_INFINITY;   // nothing further right to draw
 
-        for (long step = 0; step <= steps; step++) {
+        for (long step = first; step <= last; step++) {
             // counted in whole frames, so every tick and label is exact (no 1/30 s rounding)
             long frame = step * framesInInterval;
-            double x = frame * (double) pixelsPerSecond / fps;
-
-            addRulerMark(ruler, x, frame, fps, true, true);
+            addRulerMark(ruler, frame * (double) pixelsPerSecond / fps, frame, fps, true, true);
 
             // Minor ticks (frames) between this major tick and the next
             if (step < steps) {
@@ -4079,6 +4111,31 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 }
             }
         }
+        for (int kind = 0; kind < 3; kind++) {
+            java.util.List<RulerMark> pool = rulerMarks.get(kind);
+            for (int i = rulerMarksUsed[kind]; i < pool.size(); i++) {
+                pool.get(i).tick.setVisible(false);
+                pool.get(i).label.setVisible(false);
+            }
+        }
+    }
+
+    private void buildRuler(double width) {
+        Pane ruler;
+        if (rulerScrollPane.getContent() instanceof Pane) {
+            ruler = (Pane) rulerScrollPane.getContent();
+        } else {
+            ruler = new Pane();
+            ruler.setPickOnBounds(true);
+            ruler.getStyleClass().add("timeline-ruler-pane");
+            rulerScrollPane.setContent(ruler);
+        }
+
+        ruler.setPrefWidth(width);
+        ruler.setPrefHeight(30);
+        placeRulerMarks();
+        if (rulerReady) return;   // the gestures below are set once
+        rulerReady = true;
 
         // Hover scrubbing (the ghost line, and the preview following the mouse) only while stopped / paused. While playing, the
         // preview belongs to the playhead: hovering showed other frames in between and made the decoders jump back and forth.
@@ -4222,7 +4279,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     float time = clip.isReverse()
                             ? Math.max(0f, (clip.originalDuration - clip.endClipTrim) - (float) elapsed)
                             : clip.startClipTrim + (float) elapsed;
-                    Image img = decodeVideoFrame(clip, time);
+                    Image img = thumbnailAt(clip, time);
                     if (img != null) {
                         decoded++;
                         int finalI = i;
@@ -4276,6 +4333,28 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         }
     }
 
+    /** Frames already decoded for the tiles, least recently used first out. A clip scrolled away and back used to decode them all again. */
+    private final java.util.Map<String, Image> thumbnailCache = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<>(256, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Image> e) { return size() > 1500; }
+            });
+    private final Object thumbnailPlayGate = new Object();
+
+    /** The tile picture at a time of the clip's source: from the cache, or decoded (one at a time while the project plays). */
+    private Image thumbnailAt(Clip clip, float time) {
+        java.io.File source = new java.io.File(clip.getAbsolutePath(project));
+        String key = source.getPath() + "|" + source.lastModified() + "|" + Math.round(time * 1000);
+        Image img = thumbnailCache.get(key);
+        if (img != null) return img;
+        if (isPlaying) {
+            synchronized (thumbnailPlayGate) { img = decodeVideoFrame(clip, time); }   // the playback needs the processor more
+        } else {
+            img = decodeVideoFrame(clip, time);
+        }
+        if (img != null) thumbnailCache.put(key, img);
+        return img;
+    }
+
     private Image decodeVideoFrame(Clip clip, float clipTime) {
         // "Use proxy clips" off means off: the original is read, even when a proxy from an earlier time is still in PreviewClips.
         final boolean proxyOn = AppSettings.getInstance().isPreviewUseProxy();
@@ -4307,6 +4386,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         java.util.List<String> cmd = new java.util.ArrayList<>();
         cmd.add(FFmpegEditNative.getFfmpegPath());
+        cmd.add("-threads");
+        cmd.add("1");            // one picture: more threads only take them from the editor
         cmd.add("-accurate_seek");
         cmd.add("-ss");
         cmd.add(String.format(java.util.Locale.US, "%.6f", clipTime));
@@ -4488,7 +4569,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     layoutClipNode(node, clip, y, groupCounts);
                     node.setAudioMuted(track.muted);
                     renderTransitionCubeIfNeededStable(track, clip, new java.util.HashSet<>(), true);
-                    ensureThumbnails(node);
+                    // A scroll by hand: its tiles come when it settles (scheduleVisibleThumbnailRefresh). Decoding them while it moves
+                    // took the processor from the drawing. Playback scrolls all the time, so there they come at once, one by one.
+                    if (isPlaying) ensureThumbnails(node);
                 } else if (!realize && has) {
                     tracksPane.getChildren().remove((ClipNode) clip.viewRef);
                     clip.viewRef = null;

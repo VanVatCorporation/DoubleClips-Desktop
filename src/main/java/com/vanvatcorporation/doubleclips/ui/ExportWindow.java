@@ -135,9 +135,14 @@ public class ExportWindow extends Stage {
         VBox body = new VBox(20);
         body.setPadding(new Insets(20));
 
+        // The FFmpeg command only means something to the FFmpeg engine: with OpenGL chosen the whole card is gone.
+        var advanced = buildSection(I18n.t("Advanced"), buildAdvancedPane());
+        advanced.visibleProperty().bind(ffmpegEngineRadio.selectedProperty());
+        advanced.managedProperty().bind(advanced.visibleProperty());
+
         body.getChildren().addAll(
                 buildSection(I18n.t("Output"), buildOutputPane()),
-                buildSection(I18n.t("Advanced"), buildAdvancedPane()),
+                advanced,
                 buildSection(I18n.t("Log & Progress"), buildLogPane())
         );
 
@@ -340,6 +345,9 @@ public class ExportWindow extends Stage {
             final java.util.Map<Clip, String> reversedClipPaths = new java.util.IdentityHashMap<>();
             final OpenGLEditNative gl = new OpenGLEditNative();
             activeOpenGlExport = gl;
+            // The sound is decoded while the video renders (a long recording takes as long as the video itself).
+            final java.util.concurrent.atomic.AtomicBoolean audioUnwanted = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.Future<com.vanvatcorporation.doubleclips.ExportAudioSources.Result> audioDecode = null;
             // FPS tracking state for onProgress
             final long[] lastProgressTimeMs = {System.currentTimeMillis()};
             final int[] lastFrameIndex = {0};
@@ -401,6 +409,9 @@ public class ExportWindow extends Stage {
                     return;
                 }
 
+                audioDecode = com.vanvatcorporation.doubleclips.ExportAudioSources.prepareAsync(timeline, project,
+                        () -> gl.isCancelled() || audioUnwanted.get(),
+                        msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
                 Platform.runLater(() -> taskStatusLabel.setText(I18n.t("Compositing video (OpenGL)…")));
                 gl.exportTimeline(timeline, settings, project.getProjectPath(), width, height, frameRate, videoOnlyPath,
                         reversedClipPaths, listener);
@@ -417,9 +428,8 @@ public class ExportWindow extends Stage {
                     taskStatusLabel.setText(I18n.t("Mixing audio…"));
                     appendLog("OpenGL: mixing audio (native)...");
                 });
-                final com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources =
-                        com.vanvatcorporation.doubleclips.ExportAudioSources.prepare(timeline, project, gl::isCancelled,
-                                msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
+                final com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources = audioDecode.get();
+                audioDecode = null;                     // its files are deleted below, not in the finally
                 final java.io.File mixWav = new java.io.File(IOHelper.CombinePath(project.getProjectPath(), "opengl_audio_only_tmp.wav"));
                 boolean mixed = false;
                 if (!gl.isCancelled() && !sources.paths.isEmpty()) {
@@ -486,6 +496,14 @@ public class ExportWindow extends Stage {
                 });
             } finally {
                 activeOpenGlExport = null;
+                if (audioDecode != null) {              // the video failed or was cancelled: stop the decode and delete what it made
+                    audioUnwanted.set(true);
+                    try {
+                        com.vanvatcorporation.doubleclips.ExportAudioSources.cleanup(audioDecode.get());
+                    } catch (Exception ignored) {
+                        // nothing was decoded
+                    }
+                }
             }
         });
         worker.setDaemon(true);

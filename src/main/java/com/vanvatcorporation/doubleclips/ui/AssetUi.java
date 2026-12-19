@@ -34,7 +34,8 @@ final class AssetUi {
         if (kb < 1024) return String.format(Locale.ROOT, kb < 10 ? "%.1f KB" : "%.0f KB", kb);
         double mb = kb / 1024.0;
         if (mb < 1024) return String.format(Locale.ROOT, mb < 10 ? "%.1f MB" : "%.0f MB", mb);
-        return String.format(Locale.ROOT, "%.1f GB", mb / 1024.0);
+        double gb = mb / 1024.0;
+        return gb < 1024 ? String.format(Locale.ROOT, "%.1f GB", gb) : String.format(Locale.ROOT, "%.1f TB", gb / 1024.0);
     }
 
     /** 980, 1.2K, 3.4M. */

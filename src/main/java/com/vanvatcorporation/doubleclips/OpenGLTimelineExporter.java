@@ -706,6 +706,13 @@ public final class OpenGLTimelineExporter {
          * decoding. render() then takes it instead of opening the file itself; if anything went wrong it opens it as before.
          */
         void preOpen(List<OpenGLEdit.FrameLayer> layers) {
+            for (OpenGLEdit.FrameLayer layer : layers) {
+                if (layer.simpleDraw != null) plan(layer.simpleDraw);
+                else if (layer.transition != null) {
+                    plan(layer.transition.clipACommand);
+                    plan(layer.transition.clipBCommand);
+                }
+            }
             if ("0".equals(System.getenv("DOUBLECLIPS_PREOPEN"))) return;
             for (OpenGLEdit.FrameLayer layer : layers) {
                 if (layer.simpleDraw != null) preOpen(layer.simpleDraw);
@@ -716,12 +723,50 @@ public final class OpenGLTimelineExporter {
             }
         }
 
+        /** The source times of a clip's coming frames; its decoder is told them, so it decodes those and skips the rest. */
+        private final class Plan {
+            private final List<Double> waiting = new java.util.ArrayList<>();
+            private OpenGLFrameIO.ClipFrameSource source;
+            private double offset;
+
+            synchronized void add(double localTime) {
+                if (source == null) waiting.add(localTime);
+                else tell(localTime);
+            }
+
+            /** The clip was opened (on whatever thread); must come before its first frame is decoded. */
+            synchronized void attach(OpenGLFrameIO.ClipFrameSource opened, double timeOffset) {
+                source = opened;
+                offset = timeOffset;
+                source.usePlan(frameRate);
+                for (double t : waiting) tell(t);
+                waiting.clear();
+            }
+
+            private void tell(double localTime) {
+                source.planTime(decodeTime(source, localTime + offset));
+            }
+        }
+
+        private final Map<Clip, Plan> plans = new IdentityHashMap<>();      // GL thread only
+
+        private void plan(OpenGLEdit.DrawCommand cmd) {
+            if (cmd.clip.type == ClipType.VIDEO) plans.computeIfAbsent(cmd.clip, c -> new Plan()).add(cmd.localSourceTimeSeconds);
+        }
+
+        /** What a decoder that {@code keepsPrevious} is asked for: optical flow reads the frame AFTER the one the time falls in. */
+        private static double decodeTime(OpenGLFrameIO.ClipFrameSource source, double localTime) {
+            double t = Math.max(0.0, localTime);
+            return source.readsAhead() ? t + 1.0 / source.getSourceFps() : t;
+        }
+
         private void preOpen(OpenGLEdit.DrawCommand cmd) {
             Clip clip = cmd.clip;
             if (clip.type != ClipType.VIDEO || !seen.add(clip) || videoLayers.containsKey(clip)) return;
             // Decided here, on the GL thread (it may set optical flow up).
             boolean keepPrevious = (clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow();
             float localTime = cmd.localSourceTimeSeconds;
+            final Plan plan = plans.get(clip);
             if (openPool == null) {
                 openPool = java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
                     Thread t = new Thread(r, "clip-pre-open");
@@ -741,6 +786,8 @@ public final class OpenGLTimelineExporter {
                 OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
                         ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, localTime + timeOffset), frameRate, false, false);
                 if (keepPrevious) source.keepPrevious();
+                source.setReadsAhead(keepPrevious && clip.hasOpticalFlow());
+                if (plan != null) plan.attach(source, timeOffset);
                 source.prime();
                 return new Opened(source, timeOffset);
             }));
@@ -933,6 +980,9 @@ public final class OpenGLTimelineExporter {
                     if ((clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow()) {
                         source.keepPrevious(); // optical flow draws between this frame and the one before, motion blur smears along the motion since it
                     }
+                    source.setReadsAhead(clip.hasOpticalFlow() && source.hasKeptPrevious());
+                    Plan plan = plans.get(clip);
+                    if (plan != null) plan.attach(source, timeOffset);
                     video = new VideoLayer(source, compositor.createLayer(source.getWidth(), source.getHeight()));
                     video.timeOffset = timeOffset;
                     videoLayers.put(clip, video);
@@ -949,7 +999,7 @@ public final class OpenGLTimelineExporter {
             final boolean flow = clip.hasOpticalFlow() && video.source.hasKeptPrevious() && compositor.supportsOpticalFlow();
             final double sourceFps = video.source.getSourceFps();
             final double localTime = Math.max(0.0, cmd.localSourceTimeSeconds + video.timeOffset);
-            if (!video.source.advanceToTime(flow ? localTime + 1.0 / sourceFps : localTime)) {
+            if (!video.source.advanceToTime(decodeTime(video.source, localTime))) {
                 // Only when the decoder never produced a single frame. Once per clip.
                 if (reported.add(clip)) {
                     String detail = video.source.errorTail();

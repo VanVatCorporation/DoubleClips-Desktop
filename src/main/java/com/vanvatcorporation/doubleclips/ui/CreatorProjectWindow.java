@@ -64,6 +64,9 @@ public final class CreatorProjectWindow {
     private final TextArea editor = new TextArea();
     private final Label itemStatus = new Label();
     private final Label status = new Label();
+    private final PackagePreviewPane preview = new PackagePreviewPane();
+    /** The preview follows the typing, a moment after the last key. */
+    private final javafx.animation.PauseTransition previewDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(350));
     private final Button applyItem = new Button(I18n.t("Apply"));
     private CreatorProject.Item current;
     private boolean dirty;
@@ -137,14 +140,16 @@ public final class CreatorProjectWindow {
 
         editor.setStyle("-fx-font-family: 'monospace'; -fx-font-size: 13px;");
         editor.setWrapText(false);
-        editor.textProperty().addListener((o, was, now) -> { if (!loadingEditor) { dirty = true; applyItem.setDisable(false); } });
+        editor.textProperty().addListener((o, was, now) -> { if (!loadingEditor) { dirty = true; applyItem.setDisable(false); previewDelay.playFromStart(); } });
+        previewDelay.setOnFinished(e -> showPreview());
         applyItem.setOnAction(e -> applyEditor());
         itemStatus.setWrapText(true);
         VBox right = new VBox(8, editor, new HBox(10, applyItem, itemStatus));
         VBox.setVgrow(editor, Priority.ALWAYS);
         ((HBox) right.getChildren().get(1)).setAlignment(Pos.CENTER_LEFT);
 
-        HBox body = new HBox(12, left, right);
+        VBox side = new VBox(8, preview);
+        HBox body = new HBox(12, left, right, side);
         HBox.setHgrow(right, Priority.ALWAYS);
         VBox.setVgrow(body, Priority.ALWAYS);
 
@@ -163,6 +168,8 @@ public final class CreatorProjectWindow {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox actions = new HBox(8, check, test, spacer, exportBundle, exportJson, post);
+        for (javafx.scene.Node n : actions.getChildren()) if (n instanceof Button b) b.setMinWidth(Region.USE_PREF_SIZE);   // never "Expor..."
+        saveDetails.setMinWidth(Region.USE_PREF_SIZE);
         actions.setAlignment(Pos.CENTER_LEFT);
         status.setWrapText(true);
         status.setStyle("-fx-font-size: 13px;");
@@ -177,13 +184,19 @@ public final class CreatorProjectWindow {
 
         stage.setTitle(project.getProjectTitle());
         if (owner != null) stage.initOwner(owner);
-        Scene scene = new Scene(root, 980, 680);
+        Scene scene = new Scene(root, 1180, 700);
         AppUi.applyAppStyles(scene);
         stage.setScene(scene);
         stage.setOnCloseRequest(e -> {
             if (dirty && !confirmDiscard()) e.consume();
         });
-        stage.setOnHidden(e -> OPEN.remove(project.getProjectPath()));
+        stage.setMinWidth(1000);
+        stage.setMinHeight(520);
+        stage.setOnHidden(e -> {
+            OPEN.remove(project.getProjectPath());
+            previewDelay.stop();
+            preview.close();
+        });
 
         loadDetails();
         reloadList(null);
@@ -234,6 +247,20 @@ public final class CreatorProjectWindow {
         dirty = false;
         applyItem.setDisable(true);
         itemStatus.setText("");
+        showPreview();
+    }
+
+    /** Plays what the editor holds now, applied or not; text that can't be read keeps the last picture and says why. */
+    private void showPreview() {
+        previewDelay.stop();
+        if (current == null) { preview.clear(); return; }
+        try {
+            preview.show(draft, current.section, editor.getText());
+            if (dirty) itemStatus.setText("");
+        } catch (ClipAnimationLoader.FormatException e) {
+            itemStatus.setText(e.getMessage());
+            itemStatus.setStyle("-fx-text-fill: -color-danger-fg;");
+        }
     }
 
     // ---- editing --------------------------------------------------------------------------------------------

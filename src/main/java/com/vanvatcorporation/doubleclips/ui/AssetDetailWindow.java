@@ -127,7 +127,7 @@ public final class AssetDetailWindow {
 
         stage.setTitle(I18n.t(asset.kind.singular) + " - " + asset.title);
         if (owner != null) stage.initOwner(owner);
-        Scene scene = folder ? new Scene(sceneRoot, 1160, 700) : new Scene(sceneRoot, 540, 660);
+        Scene scene = folder ? new Scene(sceneRoot, 1160, 700) : new Scene(sceneRoot, PREVIEW_W + 56, 660)   /* the picture, its margins and the scroll bar */;
         AppUi.applyAppStyles(scene);
         stage.setScene(scene);
     }
@@ -455,6 +455,12 @@ public final class AssetDetailWindow {
         }
     }
 
+    /** Nothing to look at (most sounds and fonts): a low strip instead of a big empty box. */
+    private void noCover() {
+        coverRatio = PREVIEW_W / 120;
+        fitPreview(coverRatio, null, null);
+    }
+
     private Region buildPreview() {
         StackPane box = new StackPane();
         previewBox = box;
@@ -465,8 +471,10 @@ public final class AssetDetailWindow {
         box.setMaxWidth(PREVIEW_W);
         FontIcon placeholder = new FontIcon(AssetUi.icon(asset.kind));
         placeholder.setIconSize(48);
-        box.getChildren().add(placeholder);
-        if (asset.previewUrl != null) {
+        if (asset.kind != AssetKind.VIDEO && asset.kind != AssetKind.AUDIO) box.getChildren().add(placeholder);   // those have the play button there
+        if (asset.previewUrl == null) {
+            noCover();
+        } else {
             Image image = new Image(asset.previewUrl, 500, 0, true, true, true);
             ImageView view = new ImageView(image);
             view.setFitWidth(500);
@@ -475,6 +483,7 @@ public final class AssetDetailWindow {
             view.setVisible(false);
             Runnable decide = () -> {
                 boolean ready = image.getProgress() >= 1.0 && !image.isError();
+                if (image.isError() && player == null) noCover();
                 view.setVisible(ready);
                 if (ready && image.getHeight() > 0 && player == null) {
                     coverRatio = image.getWidth() / image.getHeight();
@@ -592,6 +601,12 @@ public final class AssetDetailWindow {
             t.start();
         }
         HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton);
+        if (com.vanvatcorporation.doubleclips.drive.CommunityPack.holds(asset.kind)) {
+            Button collect = new Button(I18n.t("Save to collection"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAYLIST_PLUS));
+            collect.getStyleClass().add("button-transparent");
+            collect.setOnAction(e -> { if (requireSignIn()) SaveToCollectionWindow.show(asset, stage); });
+            row.getChildren().add(collect);
+        }
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }

@@ -493,6 +493,13 @@ public final class PreviewWorker {
                             LOCK.notifyAll();
                         }
                         break;
+                    case "draft":          // the package editor's preview: the item its stand-in clips use (PackagePreviewPane)
+                        try {
+                            PackageDraftPreview.load(str(cmd, "package"), str(cmd, "section"), str(cmd, "item"));
+                        } catch (ClipAnimationLoader.FormatException | RuntimeException e) {
+                            log("Ignoring an unusable package item: " + e);
+                        }
+                        break;
                     case "livemasks":
                         try {
                             applyLiveMasks(cmd);
