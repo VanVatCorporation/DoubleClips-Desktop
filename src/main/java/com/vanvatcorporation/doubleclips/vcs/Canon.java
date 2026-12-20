@@ -76,7 +76,7 @@ public final class Canon {
         return o == null ? new JsonObject() : o.deepCopy();
     }
 
-    static String str(JsonObject o, String key) {
+    public static String str(JsonObject o, String key) {
         if (o == null || !o.has(key) || o.get(key).isJsonNull()) return null;
         return o.get(key).getAsString();
     }

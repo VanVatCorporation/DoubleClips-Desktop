@@ -67,7 +67,11 @@ public class HomePane extends VBox {
         sharedButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ACCOUNT_MULTIPLE_OUTLINE));
         sharedButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.SharedProjectsWindow.show(getScene() == null ? null : getScene().getWindow()));
 
-        HBox header = new HBox(titleLabel, spacer, sharedButton, sortButton);
+        Button joinButton = new Button(I18n.t("Join on this network"));
+        joinButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAN_CONNECT));
+        joinButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.LanJoinWindow.show(getScene() == null ? null : getScene().getWindow(), null));
+
+        HBox header = new HBox(titleLabel, spacer, joinButton, sharedButton, sortButton);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setSpacing(10);
         header.setPadding(new Insets(0, 0, 8, 0));

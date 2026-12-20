@@ -34,6 +34,71 @@ public final class TemplateTimelineSelfTest {
         return t;
     }
 
+    /** The "Custom group" screen's rules, and what they write into the posted document. */
+    private static void groupEditorChecks() {
+        Timeline tl = new Timeline();
+        Clip late = clip("v.mp4", 4, 1, ClipType.VIDEO, false);
+        late.startClipTrim = 9;
+        tl.tracks.add(track(0, clip("p.png", 0, 1, ClipType.IMAGE, false), clip("v.mp4", 1, 1, ClipType.VIDEO, false),
+                clip("p.png", 2, 1, ClipType.IMAGE, false), clip("w.mp4", 3, 1, ClipType.VIDEO, false), late,
+                clip("locked.mp4", 5, 1, ClipType.VIDEO, true)));
+        String document = TemplateTimelineJson.wrap(ProjectGson.forSave().toJson(tl), 1080, 1920, 30, false);
+        List<TemplateGrouping.Item> items = TemplateGrouping.items(document);
+        check("custom: the locked clip is not shown", items.size() == 5 && items.get(4).mediaTime == 9, "");
+
+        TemplateGroupEditor e = new TemplateGroupEditor(items, null);
+        check("custom: starts as the automatic grouping", e.isAutomatic() && e.groups().size() == 1 && e.groups().get(0).members.equals(List.of(0, 2)), "");
+        e.toggle(1);
+        check("custom: one clip alone can't be grouped, but can join a group", !e.canGroup() && e.canAddToGroup() && !e.canUngroup(), "");
+        e.toggle(4);
+        e.group();
+        check("custom: two pieces of a video put together", e.groups().size() == 2 && e.colorIndexOf(1) == 1 && e.colorIndexOf(4) == 1 && e.colorIndexOf(3) == -1
+                && !e.isAutomatic() && e.selectedCount() == 0, "");
+        TemplateGrouping.Result two = TemplateGrouping.apply(document, e.labels());
+        check("custom: the document gets g1 and g2, 3 slots to fill first", two.groupCount == 2 && two.slotCount == 3, two.groupCount + " " + two.slotCount);
+        List<TemplateTimelineInfo.Slot> slots;
+        try {
+            slots = TemplateTimelineInfo.make(ProjectGson.forLoad().fromJson(TemplateTimelineJson.parse(two.timelineJson).timelineJson, Timeline.class)).slots;
+        } catch (TemplateTimelineJson.NotATimelineException bad) {
+            throw new IllegalStateException(bad);
+        }
+        check("custom: \"Use template\" reads those groups", "g1".equals(slots.get(0).group) && "g2".equals(slots.get(1).group) && "g1".equals(slots.get(2).group)
+                && slots.get(3).group == null && "g2".equals(slots.get(4).group), "");
+
+        TemplateGroupEditor again = new TemplateGroupEditor(items, e.labels());
+        again.toggle(0);
+        again.toggle(3);
+        again.group();
+        check("custom: a clip leaves its old group, and a group left with one clip is gone", again.groups().size() == 2 && again.colorIndexOf(2) == -1
+                && again.colorIndexOf(0) == again.colorIndexOf(3) && again.colorIndexOf(1) == again.colorIndexOf(4), "");
+        again.toggle(2);
+        again.addTo(again.groups().get(0));
+        check("custom: added to a group that exists", again.colorIndexOf(2) == 0 && again.groups().get(0).members.size() == 3, "");
+        again.select(again.groups().get(1));
+        check("custom: a group's chip selects its clips", again.selectedCount() == 2 && again.isSelected(1) && again.isSelected(4) && again.canUngroup(), "");
+        again.ungroup();
+        check("custom: taken apart", again.groups().size() == 1 && again.colorIndexOf(1) == -1, "");
+        again.reset();
+        check("custom: reset is the automatic grouping again", again.isAutomatic() && again.groups().size() == 1, "");
+
+        for (int i = 0; i < 5; i++) if (again.colorIndexOf(i) >= 0) again.toggle(i);
+        again.ungroup();
+        check("custom: no groups at all, and the document has none", again.groups().isEmpty() && !TemplateGrouping.apply(two.timelineJson, again.labels()).timelineJson.contains("templateGroup"), "");
+    }
+
+    /** Groups a timeline the way a post does (on its JSON) and puts the ids back on these clips; returns how many groups. */
+    static int group(Timeline timeline) {
+        String json = ProjectGson.forSave().toJson(timeline);
+        String[] ids = TemplateGrouping.ids(TemplateGrouping.automatic(TemplateGrouping.items(json)));
+        List<Clip> clips = TemplateTimelineInfo.replaceableInOrder(TemplateTimelineInfo.visibleTracks(timeline));
+        java.util.Set<String> groups = new java.util.HashSet<>();
+        for (int i = 0; i < ids.length; i++) {
+            clips.get(i).templateGroup = ids[i];
+            if (ids[i] != null) groups.add(ids[i]);
+        }
+        return groups.size();
+    }
+
     public static void main(String[] args) {
         // roles
         check("video unlocked = replaceable", TemplateTimelineInfo.roleOf(clip("a", 0, 1, ClipType.VIDEO, false)) == TemplateTimelineInfo.Role.REPLACEABLE, "");
@@ -111,7 +176,7 @@ public final class TemplateTimelineSelfTest {
         check("a passed check enables FFmpeg", td.isFfmpegAvailable() && td.hasVerifiedFfmpegCommand(), "");
 
 
-        // ---- template groups (iOS TemplateGrouping): clips sharing ONE source get g1, g2 ... in slot order
+        // ---- template groups (iOS TemplateGrouping): the same photo, or copies of one video piece, get g1, g2 ... in slot order
         Clip g1a = clip("same.mp4", 6, 2, ClipType.VIDEO, false);      // 3rd in time
         Clip g1b = clip("same.mp4", 0, 2, ClipType.VIDEO, false);      // 1st in time -> group g1
         Clip solo = clip("alone.mp4", 2, 2, ClipType.VIDEO, false);
@@ -124,7 +189,7 @@ public final class TemplateTimelineSelfTest {
         Timeline gt = new Timeline();
         gt.tracks.add(track(0, g1a, g2a, g2b, lockedSame));
         gt.tracks.add(track(1, g1b, solo, sameNameVideo, stale));
-        int made = TemplateGrouping.assign(gt);
+        int made = group(gt);
         check("groups: two ids made", made == 2, "made " + made);
         check("groups: first appearance in slot order gets g1", "g1".equals(g1b.templateGroup) && "g1".equals(g1a.templateGroup), g1b.templateGroup + "," + g1a.templateGroup);
         check("groups: a photo used twice is g2", "g2".equals(g2a.templateGroup) && "g2".equals(g2b.templateGroup), g2a.templateGroup + "," + g2b.templateGroup);
@@ -144,6 +209,30 @@ public final class TemplateTimelineSelfTest {
         check("a standing-alone slot has no group and the clip's own trim", gi.slots.stream().anyMatch(sl -> sl.clip == solo && sl.group == null && sl.sourceTrim == 0), "");
         check("numbering is unchanged by grouping (time order)", gi.slots.get(0).clip == g1b && gi.slots.get(1).clip == solo, "");
         check("legacy slots have no group", TemplateTimelineInfo.legacy(3, 6, 0).slots.stream().allMatch(sl -> sl.group == null && sl.sourceTrim == 0), "");
+        // ---- one video cut into pieces: every piece is a slot of its own, only copies (the same start) are together
+        Timeline cut = new Timeline();
+        Clip[] pieces = new Clip[5];
+        for (int i = 0; i < 5; i++) {
+            pieces[i] = clip("a.mp4", i * 2, 2, ClipType.VIDEO, false);
+            pieces[i].startClipTrim = i * 3;
+        }
+        cut.tracks.add(track(0, pieces));
+        check("groups: a video cut into 5 pieces makes no group", group(cut) == 0, "");
+        Clip copy = clip("a.mp4", 10, 4, ClipType.VIDEO, false);
+        copy.startClipTrim = 6.02f;                                     // the third piece again, a rounding away and longer
+        Clip near = clip("a.mp4", 14, 2, ClipType.VIDEO, false);
+        near.startClipTrim = 6.2f;
+        cut.tracks.get(0).clips.add(copy);
+        cut.tracks.get(0).clips.add(near);
+        check("groups: a copy with the same start joins its piece", group(cut) == 1 && "g1".equals(pieces[2].templateGroup) && "g1".equals(copy.templateGroup), "");
+        check("groups: the other pieces, and one that starts a little later, stay alone", pieces[0].templateGroup == null && pieces[3].templateGroup == null && near.templateGroup == null, "");
+        Timeline photos = new Timeline();
+        Clip[] shots = {clip("photo.png", 0, 1, ClipType.IMAGE, false), clip("photo.png", 1, 3, ClipType.IMAGE, false), clip("photo.png", 4, 1, ClipType.IMAGE, false)};
+        shots[1].startClipTrim = 5;                                     // means nothing for a photo
+        photos.tracks.add(track(0, shots));
+        check("groups: a photo used three times is one group", group(photos) == 1 && "g1".equals(shots[0].templateGroup) && "g1".equals(shots[1].templateGroup) && "g1".equals(shots[2].templateGroup), "");
+        groupEditorChecks();
+
         check("copy keeps templateGroup", new Clip(g2a).templateGroup.equals("g2"), "");
         System.exit(failures == 0 ? 0 : 1);
     }

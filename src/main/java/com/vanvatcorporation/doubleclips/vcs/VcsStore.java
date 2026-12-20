@@ -21,9 +21,15 @@ import java.util.List;
  */
 public final class VcsStore {
     private final File root;
+    /** Which remote {@link #remoteTip}, {@link #remoteInfo}... are about. */
+    private final String remoteName;
 
-    public VcsStore(File projectDir) {
+    public VcsStore(File projectDir) { this(projectDir, "origin"); }
+
+    /** The same history with another remote's bookkeeping: "origin" is the Drive copy, live editing on the local network has its own. */
+    public VcsStore(File projectDir, String remoteName) {
         this.root = new File(projectDir, ".vcs");
+        this.remoteName = remoteName;
     }
 
     public File root() { return root; }
@@ -99,7 +105,7 @@ public final class VcsStore {
     public void setHead(String branch) { writeAtomic(headFile(), branch.getBytes(StandardCharsets.UTF_8)); }
 
     private File branchFile(String name) { return new File(new File(root, "refs/heads"), safe(name)); }
-    private File remoteFile(String name) { return new File(new File(root, "refs/remotes/origin"), safe(name)); }
+    private File remoteFile(String name) { return new File(new File(root, "refs/remotes/" + remoteName), safe(name)); }
 
     public String tip(String branch) { return readText(branchFile(branch)); }
     public void setTip(String branch, String commitId) { writeAtomic(branchFile(branch), commitId.getBytes(StandardCharsets.UTF_8)); }
@@ -109,7 +115,7 @@ public final class VcsStore {
     public void setRemoteTip(String branch, String commitId) { writeAtomic(remoteFile(branch), commitId.getBytes(StandardCharsets.UTF_8)); }
 
     public List<String> branches() { return names(new File(root, "refs/heads")); }
-    public List<String> remoteBranches() { return names(new File(root, "refs/remotes/origin")); }
+    public List<String> remoteBranches() { return names(new File(root, "refs/remotes/" + remoteName)); }
 
     private static List<String> names(File dir) {
         String[] n = dir.list();
@@ -129,14 +135,16 @@ public final class VcsStore {
 
     // ---- remote.json (what is remembered about the Drive copy) ----------------------------------------
 
+    private File infoFile() { return new File(root, remoteName.equals("origin") ? "remote.json" : "remote-" + remoteName + ".json"); }
+
     public JsonObject remoteInfo() {
-        String t = readText(new File(root, "remote.json"));
+        String t = readText(infoFile());
         if (t == null || t.isEmpty()) return new JsonObject();
         try { return JsonParser.parseString(t).getAsJsonObject(); } catch (RuntimeException e) { return new JsonObject(); }
     }
 
     public void setRemoteInfo(JsonObject o) {
-        writeAtomic(new File(root, "remote.json"), Canon.text(o).getBytes(StandardCharsets.UTF_8));
+        writeAtomic(infoFile(), Canon.text(o).getBytes(StandardCharsets.UTF_8));
     }
 
     // ---- files -----------------------------------------------------------------------------------------

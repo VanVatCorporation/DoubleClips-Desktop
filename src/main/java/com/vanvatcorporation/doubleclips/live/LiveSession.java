@@ -15,6 +15,7 @@ import com.vanvatcorporation.doubleclips.mcp.McpEditor;
 import com.vanvatcorporation.doubleclips.vcs.DriveRemote;
 import com.vanvatcorporation.doubleclips.vcs.LiveDoc;
 import com.vanvatcorporation.doubleclips.vcs.ProjectSync;
+import com.vanvatcorporation.doubleclips.vcs.RemoteStorage;
 import com.vanvatcorporation.doubleclips.vcs.Snap;
 import com.vanvatcorporation.doubleclips.vcs.Vcs;
 import com.vanvatcorporation.doubleclips.vcs.VcsAuthor;
@@ -62,7 +63,7 @@ import java.util.concurrent.Executors;
 public final class LiveSession {
     public enum State { OFF, SYNCING, CONNECTING, LIVE, RECONNECTING }
 
-    public record Person(String id, String name, boolean canEdit, boolean me) {}
+    public record Person(String id, String name, boolean canEdit, boolean me, boolean host) {}
 
     private static final int MAX_CHANGE_CHARS = 600_000;                    // the server refuses messages over 1 MB
     private static final long MAX_AUTO_MEDIA = 200L * 1024 * 1024;
@@ -92,8 +93,12 @@ public final class LiveSession {
     private long nextNumber = 1;
 
     private boolean canEdit = true, needApply, needCapture, applying;
-    private String folderId, myId;
+    private String myId;
+    private Place place;
+    /** The kind of the session, also after it ended. */
+    private volatile boolean lan;
     private VcsRemote remote;
+    private Vcs remoteVcs;
     private ExecutorService worker;
 
     private WebSocket socket;
@@ -104,7 +109,7 @@ public final class LiveSession {
     private int retries;
     private long lastHeard;
     private String lastHere = "";
-    private final Set<String> mediaBusy = new HashSet<>();
+    private final Set<String> mediaBusy = new HashSet<>(), mediaFailed = new HashSet<>();
     private final Timeline tick = new Timeline(new KeyFrame(Duration.millis(500), e -> onTick()));
 
     public LiveSession(McpEditor editor, OpenEditzClient drive) {
@@ -130,35 +135,110 @@ public final class LiveSession {
 
     // ---- start / leave ---------------------------------------------------------------------------------
 
+    /** Where people meet to edit a project together: a folder in the Drive, or a computer on the local network. */
+    private interface Place {
+        /** What to say while the project is brought up to date. */
+        String hello();
+        /** Which remote the project's history is synced with, see VcsStore. */
+        String remoteName();
+        RemoteStorage files(Vcs vcs) throws IOException;
+        /** Checks it is there (blocks), and tells whether I may edit. */
+        boolean arrive(Vcs vcs) throws IOException;
+        /** Both sides have the same version now. Blocks. */
+        default void ready(Vcs vcs) throws IOException {}
+        CompletableFuture<WebSocket> connect(WebSocket.Listener listener);
+        default boolean lan() { return true; }
+        default void close() {}
+    }
+
+    private final class DrivePlace implements Place {
+        private DriveRemote files;
+        private DriveNode folder;
+        @Override public String hello() { return I18n.t("Syncing with your Drive..."); }
+        @Override public String remoteName() { return "origin"; }
+        @Override public RemoteStorage files(Vcs vcs) { return files = ProjectSync.remote(drive, vcs.store(), title); }
+        @Override public boolean arrive(Vcs vcs) throws IOException { folder = files.projectFolder(); return ProjectSync.canEdit(folder); }
+        @Override public void ready(Vcs vcs) { ProjectSync.link(vcs.store(), folder); }
+        @Override public CompletableFuture<WebSocket> connect(WebSocket.Listener l) { return drive.drive().live(folder.id, l); }
+        @Override public boolean lan() { return false; }
+        private final String title;
+        DrivePlace(String title) { this.title = title; }
+    }
+
+    private static final class HostPlace implements Place {
+        private final String path, title;
+        private volatile LanHost host;
+        private boolean closed;
+        HostPlace(McpEditor e) { path = e.mcpProjectPath(); title = e.mcpProjectTitle(); }
+        @Override public String hello() { return I18n.t("Getting the project ready..."); }
+        @Override public String remoteName() { return ProjectSync.LAN_HOST; }
+        @Override public RemoteStorage files(Vcs vcs) throws IOException { host = new LanHost(new File(path), vcs.currentBranch(), title, VcsAuthor.current()); return host.store(); }
+        @Override public boolean arrive(Vcs vcs) { return true; }
+        @Override public synchronized void ready(Vcs vcs) throws IOException { if (!closed) host.open(); }
+        @Override public CompletableFuture<WebSocket> connect(WebSocket.Listener l) { return host.connectHost(l); }
+        @Override public synchronized void close() { closed = true; if (host != null && host.port() != 0) host.close(); }
+    }
+
+    private static final class GuestPlace implements Place {
+        private final LanGuest guest;
+        private final String path;
+        GuestPlace(LanGuest guest, McpEditor e) { this.guest = guest; path = e.mcpProjectPath(); }
+        @Override public String hello() { return I18n.t("Getting the project from the host..."); }
+        @Override public String remoteName() { return ProjectSync.LAN; }
+        @Override public RemoteStorage files(Vcs vcs) { return guest; }
+        @Override public boolean arrive(Vcs vcs) throws IOException {
+            if (!guest.id.equals(ProjectSync.linkedLanId(new File(path)))) throw new IOException(I18n.t("The host has another project open. Join from the Home screen to get a copy of it."));
+            if (!guest.branch.equals(vcs.currentBranch())) throw new IOException(I18n.f("The host is on the branch \"%s\". Switch to it in Versions first.", guest.branch));
+            return guest.canEdit;
+        }
+        @Override public CompletableFuture<WebSocket> connect(WebSocket.Listener l) { return guest.connect(l); }
+    }
+
     /** Brings the project and its Drive copy to the same version (uploading it the first time), then joins the live room of its folder. */
-    public void start() {
+    public void start() { McpEditor e = editor(); if (e != null) start(new DrivePlace(e.mcpProjectTitle())); }
+
+    /** Hosts the project on the local network from this computer, see {@link LanHost}. */
+    public void host() { McpEditor e = editor(); if (e != null) start(new HostPlace(e)); }
+
+    /** Joins a project somebody hosts on the local network; this project is the copy of it on this computer. */
+    public void join(LanGuest guest) { McpEditor e = editor(); if (e != null) start(new GuestPlace(guest, e)); }
+
+    /** What others need to join, while this computer hosts; else null. */
+    public LanHost hosting() { return place instanceof HostPlace h && h.host != null && h.host.port() != 0 ? h.host : null; }
+
+    /** The session is on the local network, not in the Drive. */
+    public boolean isLan() { return place != null && lan; }
+
+    private void start(Place where) {
         McpEditor e = editor();
         if (e == null || state.get() != State.OFF) return;
+        place = where;
+        lan = where.lan();
         state.set(State.SYNCING);
-        message.set(I18n.t("Syncing with your Drive..."));
+        message.set(where.hello());
         int g = ++generation;
         worker = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "live-media"); t.setDaemon(true); return t; });
-        DriveRemote files = ProjectSync.remote(drive, vcs.store(), e.mcpProjectTitle());
-        remote = new VcsRemote(vcs, files);
-        ExecutorService w = worker;
-        VcsRemote r = remote;
-        w.execute(() -> {
+        Vcs history = new Vcs(new File(e.mcpProjectPath()), where.remoteName());
+        VcsRemote r;
+        try { r = new VcsRemote(history, where.files(history)); }
+        catch (IOException | RuntimeException ex) { stop(friendly(ex)); return; }
+        remote = r;
+        remoteVcs = history;
+        worker.execute(() -> {
             try {
-                DriveNode folder = files.projectFolder();
-                boolean edit = ProjectSync.canEdit(folder);
-                Map<String, JsonElement> mine = ProjectSync.syncBoth(e, vcs, r, edit, this::say);
-                ProjectSync.link(vcs.store(), folder);
-                Platform.runLater(() -> { if (g == generation) begin(folder.id, edit, mine); });
+                boolean edit = where.arrive(history);
+                Map<String, JsonElement> mine = ProjectSync.syncBoth(e, history, r, edit, this::say);
+                where.ready(history);
+                Platform.runLater(() -> { if (g == generation) begin(edit, mine); });
             } catch (IOException | RuntimeException ex) {
                 Platform.runLater(() -> { if (g == generation) stop(friendly(ex)); });
             }
         });
     }
 
-    private void begin(String folder, boolean edit, Map<String, JsonElement> mine) {
+    private void begin(boolean edit, Map<String, JsonElement> mine) {
         McpEditor e = editor();
         if (e == null) return;
-        folderId = folder;
         canEdit = edit;
         confirmed = new TreeMap<>();
         pending.clear();
@@ -175,18 +255,20 @@ public final class LiveSession {
     }
 
     /** Leaves the room; the result is saved as a version and uploaded, so the next person starts from it. */
-    public void leave() { leave(I18n.t("You left the live session."), true); }
+    public void leave() { leave(hosting() != null ? I18n.t("You stopped hosting.") : I18n.t("You left the live session."), true, true); }
 
     /** The editor is closing. */
-    public void editorClosing() { if (isOn()) leave("", false); }
+    public void editorClosing() { if (isOn()) leave("", false, true); }
 
-    private void leave(String why, boolean editorStays) {
+    /** {@code reachable}: the other side is still there to take my last version. */
+    private void leave(String why, boolean editorStays, boolean reachable) {
         McpEditor e = editor();
         if (e == null || state.get() == State.OFF) return;
         boolean wasLive = state.get() == State.LIVE || state.get() == State.RECONNECTING;
-        if (wasLive) capture();
-        boolean upload = wasLive && canEdit;
+        if (wasLive) { applyIfNeeded(); capture(); }   // what arrived together with the goodbye is not on the timeline yet
+        boolean upload = wasLive && canEdit && reachable;
         VcsRemote r = remote;
+        Vcs history = remoteVcs;
         ExecutorService w = worker;
         Set<String> with = new LinkedHashSet<>(metNames);
         // What is still waiting goes out before the goodbye.
@@ -197,22 +279,27 @@ public final class LiveSession {
         stop(why);
         if (!wasLive) return;
         vcs.ensureInit(e.mcpTimeline(), e.mcpVideoSettings(), VcsAuthor.current());
-        vcs.commit(e.mcpTimeline(), e.mcpVideoSettings(), with.isEmpty() ? "Live session" : "Live session with " + String.join(", ", with), VcsAuthor.current(), null);
+        vcs.commit(e.mcpTimeline(), e.mcpVideoSettings(), with.isEmpty() ? "Live session" : "Live session with " + namesOf(with), VcsAuthor.current(), null);
         if (!upload) return;
         Map<String, File> media = ProjectSync.mediaFiles(e.mcpProjectPath(), e.mcpTimeline());
-        media.values().removeIf(f -> f.length() > MAX_AUTO_MEDIA);
+        if (!lan) media.values().removeIf(f -> f.length() > MAX_AUTO_MEDIA);
         Thread t = new Thread(() -> {
             try {
                 w.awaitTermination(60, java.util.concurrent.TimeUnit.SECONDS);   // a media transfer may still be running on the same remote
-                if (editorStays) ProjectSync.syncBoth(e, vcs, r, true, null);
+                if (editorStays) ProjectSync.syncBoth(e, history, r, true, null);
                 else r.push(media, null);
             } catch (IOException | RuntimeException ex) {
                 // Nothing is lost: the version is saved here and goes up with the next upload.
-                if (editorStays) Platform.runLater(() -> { if (state.get() == State.OFF) message.set(I18n.t("Saved here, but not uploaded:") + " " + friendly(ex)); });
+                if (editorStays) Platform.runLater(() -> { if (state.get() == State.OFF) message.set((lan ? I18n.t("Saved here, but the host did not get your last version:") : I18n.t("Saved here, but not uploaded:")) + " " + friendly(ex)); });
             } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
         }, "live-leave");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static String namesOf(Set<String> names) {
+        if (names.size() <= 8) return String.join(", ", names);
+        return String.join(", ", names.stream().limit(7).toList()) + " and " + (names.size() - 7) + " others";
     }
 
     private void stop(String why) {
@@ -220,12 +307,16 @@ public final class LiveSession {
         tick.stop();
         if (socket != null) { socket.abort(); socket = null; }
         if (worker != null) { worker.shutdown(); worker = null; }
+        Place p = place;
+        place = null;
+        if (p != null) { Thread t = new Thread(p::close, "live-close"); t.setDaemon(true); t.start(); }   // a host says goodbye to the guests
         McpEditor e = editor();
         if (e != null && e.mcpHistory().journal() == journal) { e.mcpHistory().setJournal(null); e.mcpHistory().clear(); }
         undoSets.clear();
         pending.clear();
         unreadable.clear();
         mediaBusy.clear();
+        mediaFailed.clear();
         metNames.clear();
         people.clear();
         ready = needApply = needCapture = false;
@@ -234,10 +325,19 @@ public final class LiveSession {
         message.set(why);
     }
 
-    private void say(String text) { Platform.runLater(() -> { if (state.get() == State.SYNCING) message.set(text); }); }
+    private void say(String text) { Platform.runLater(() -> { if (state.get() == State.SYNCING) message.set(step(text)); }); }
 
-    private static String friendly(Throwable ex) {
-        if (ex instanceof java.net.ConnectException || ex instanceof java.net.http.HttpTimeoutException) return I18n.t("Could not reach your Drive.");
+    /** What VcsRemote says it is doing, in the user's language. */
+    static String step(String text) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(Downloading|Uploading) (.+)\\.\\.\\.").matcher(text);
+        if (!m.matches()) return I18n.t(text);
+        boolean versions = m.group(2).matches("p-[0-9a-f-]+\\.json|\\d+ versions?");
+        if (m.group(1).equals("Downloading")) return versions ? I18n.t("Downloading versions...") : I18n.f("Downloading %s...", m.group(2));
+        return versions ? I18n.t("Uploading versions...") : I18n.f("Uploading %s...", m.group(2));
+    }
+
+    private String friendly(Throwable ex) {
+        if (ex instanceof java.net.ConnectException || ex instanceof java.net.http.HttpTimeoutException) return lan ? LanGuest.unreachable() : I18n.t("Could not reach your Drive.");
         String m = ex.getMessage();
         return m == null || m.isEmpty() ? ex.getClass().getSimpleName() : m;
     }
@@ -249,13 +349,15 @@ public final class LiveSession {
         ready = false;
         sendTail = CompletableFuture.completedFuture(null);
         lastHeard = System.currentTimeMillis();
-        drive.drive().live(folderId, new Ears(g)).whenComplete((ws, ex) -> Platform.runLater(() -> {
+        place.connect(new Ears(g)).whenComplete((ws, ex) -> Platform.runLater(() -> {
             if (g != generation) { if (ws != null) ws.abort(); return; }
             if (ex == null) { socket = ws; return; }
             Throwable cause = ex;
             while (cause.getCause() != null && !(cause instanceof WebSocketHandshakeException)) cause = cause.getCause();
             int code = cause instanceof WebSocketHandshakeException h && h.getResponse() != null ? h.getResponse().statusCode() : 0;
-            if (code == 401) stop(I18n.t("Your session expired. Please sign in again."));
+            if (lan && (code == 401 || code == 503)) leave(I18n.t("Hosting ended or was started again. To come back, join with the code the host sees now."), true, false);
+            else if (lan) retry();
+            else if (code == 401) stop(I18n.t("Your session expired. Please sign in again."));
             else if (code == 403 || code == 404) stop(I18n.t("Live editing is not available: the project is not shared with you, or the server does not support it yet."));
             else retry();
         }));
@@ -309,10 +411,16 @@ public final class LiveSession {
             case "error" -> {
                 String code = m.get("code").getAsString(), text = m.get("message").getAsString();
                 if (code.equals("too_fast")) retry();
-                else leave(I18n.t(text), true);
+                else leave(refusal(text), true, !isLan());
             }
             default -> { }
         }
+    }
+
+    /** The server's words in the user's language; the number of seats comes inside the sentence. */
+    private static String refusal(String text) {
+        java.util.regex.Matcher seats = java.util.regex.Pattern.compile("All (\\d+) live editing seats .*").matcher(text);
+        return seats.matches() ? I18n.f("All %d live editing seats of the project's owner are in use.", Integer.parseInt(seats.group(1))) : I18n.t(text);
     }
 
     private void setCanEdit(boolean edit) {
@@ -346,6 +454,8 @@ public final class LiveSession {
             ready = true;
             if (canEdit) pending.forEach(this::sendChange);   // made before joining, or while the connection was down
         }
+        mediaBusy.removeAll(mediaFailed);   // what failed before the connection came back is tried again
+        mediaFailed.clear();
         needApply = true;
         applyIfNeeded();
         shareMedia();
@@ -365,7 +475,7 @@ public final class LiveSession {
         for (JsonElement e : list) {
             JsonObject p = e.getAsJsonObject();
             boolean me = p.get("id").getAsString().equals(myId);
-            now.add(new Person(p.get("id").getAsString(), "@" + p.get("name").getAsString(), p.get("canEdit").getAsBoolean(), me));
+            now.add(new Person(p.get("id").getAsString(), "@" + p.get("name").getAsString(), p.get("canEdit").getAsBoolean(), me, p.has("host") && p.get("host").getAsBoolean()));
             if (!me) metNames.add("@" + p.get("name").getAsString());
         }
         people.setAll(now);
@@ -557,7 +667,7 @@ public final class LiveSession {
         for (Map.Entry<String, File> f : ProjectSync.mediaFiles(e.mcpProjectPath(), e.mcpTimeline()).entrySet()) {
             String key = "m/" + f.getKey();
             if (confirmed.containsKey(key) || key.length() > 500 || !mediaBusy.add(key)) continue;
-            if (f.getValue().length() > MAX_AUTO_MEDIA) {
+            if (!isLan() && f.getValue().length() > MAX_AUTO_MEDIA) {
                 message.set(I18n.t("%s is larger than 200 MB, so it is not sent by itself. Use Upload in Versions.").replace("%s", f.getKey()));
                 continue;
             }
@@ -572,7 +682,7 @@ public final class LiveSession {
                         queue(set);
                     });
                 } catch (IOException | RuntimeException ex) {
-                    Platform.runLater(() -> { if (isOn()) message.set(f.getKey() + ": " + friendly(ex)); });
+                    Platform.runLater(() -> { if (isOn()) { mediaFailed.add(key); message.set(f.getKey() + ": " + friendly(ex)); } });
                 }
             });
         }
@@ -585,7 +695,8 @@ public final class LiveSession {
         VcsRemote r = remote;
         ProjectSync.mediaTargets(e.mcpProjectPath(), e.mcpTimeline()).forEach((name, dest) -> {
             JsonElement entry = shown.get("m/" + name);
-            if (entry == null || !entry.isJsonObject() || !mediaBusy.add("get " + name + entry)) return;
+            String key = "get " + name + entry;
+            if (entry == null || !entry.isJsonObject() || !mediaBusy.add(key)) return;
             JsonObject copy = entry.getAsJsonObject().deepCopy();
             worker.execute(() -> {
                 try {
@@ -595,7 +706,7 @@ public final class LiveSession {
                         if (ed != null && isOn()) ed.mcpRefresh();
                     });
                 } catch (IOException | RuntimeException ex) {
-                    Platform.runLater(() -> { if (isOn()) message.set(name + ": " + friendly(ex)); });
+                    Platform.runLater(() -> { if (isOn()) { mediaFailed.add(key); message.set(name + ": " + friendly(ex)); } });
                 }
             });
         });

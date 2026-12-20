@@ -136,6 +136,7 @@ runtime {
         'jdk.unsupported',
         'java.sql',
         'java.net.http',
+        'jdk.httpserver',   // the MCP server (mcp/McpServer)
 
         'jdk.crypto.ec',
         'jdk.crypto.cryptoki'

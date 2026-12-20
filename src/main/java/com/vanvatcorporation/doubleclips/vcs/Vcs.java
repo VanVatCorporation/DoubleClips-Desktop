@@ -27,8 +27,11 @@ public final class Vcs {
 
     private final VcsStore store;
 
-    public Vcs(File projectDir) {
-        this.store = new VcsStore(projectDir);
+    public Vcs(File projectDir) { this(projectDir, "origin"); }
+
+    /** See {@link VcsStore#VcsStore(File, String)}. */
+    public Vcs(File projectDir, String remoteName) {
+        this.store = new VcsStore(projectDir, remoteName);
     }
 
     public VcsStore store() { return store; }

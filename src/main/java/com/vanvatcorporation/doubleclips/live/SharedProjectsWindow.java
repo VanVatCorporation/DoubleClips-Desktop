@@ -12,6 +12,7 @@ import com.vanvatcorporation.doubleclips.drive.OpenEditzClient;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.vcs.DriveRemote;
 import com.vanvatcorporation.doubleclips.vcs.ProjectSync;
+import com.vanvatcorporation.doubleclips.vcs.RemoteStorage;
 import com.vanvatcorporation.doubleclips.vcs.Vcs;
 import com.vanvatcorporation.doubleclips.vcs.VcsRemote;
 import javafx.application.Platform;
@@ -103,12 +104,26 @@ public final class SharedProjectsWindow {
         for (ProjectData p : onUi(() -> new ArrayList<>(repo.projectsProperty()))) {
             if (folder.id.equals(ProjectSync.linkedId(new File(p.getProjectPath())))) return p;
         }
-        ProjectData project = onUi(() -> repo.createNewProject(OpenEditzClient.safeFileName(folder.name)));
+        return copy(folder.name, "origin", new DriveRemote(drive, folder.name, folder.id, true), dir -> ProjectSync.link(new Vcs(dir).store(), folder), say);
+    }
+
+    /** The same for a project somebody hosts on the local network. */
+    static ProjectData open(LanGuest guest, Consumer<String> say) throws IOException {
+        for (ProjectData p : onUi(() -> new ArrayList<>(ProjectRepository.getInstance().projectsProperty()))) {
+            if (guest.id.equals(ProjectSync.linkedLanId(new File(p.getProjectPath())))) return p;
+        }
+        return copy(guest.project, ProjectSync.LAN, guest, dir -> ProjectSync.linkLan(dir, guest.id), say);
+    }
+
+    /** A new project with the history and the media a remote has. */
+    private static ProjectData copy(String name, String remoteName, RemoteStorage files, Consumer<File> link, Consumer<String> say) throws IOException {
+        ProjectRepository repo = ProjectRepository.getInstance();
+        ProjectData project = onUi(() -> repo.createNewProject(OpenEditzClient.safeFileName(name)));
         if (project == null) throw new IOException("The project folder could not be made.");
         try {
-            Vcs vcs = new Vcs(new File(project.getProjectPath()));
-            ProjectSync.link(vcs.store(), folder);
-            VcsRemote remote = new VcsRemote(vcs, new DriveRemote(drive, folder.name, folder.id, true));
+            File dir = new File(project.getProjectPath());
+            link.accept(dir);
+            VcsRemote remote = new VcsRemote(new Vcs(dir, remoteName), files);
             Timeline timeline = new Timeline();
             VideoSettings settings = VideoSettings.createDefault();
             remote.cloneInto(timeline, settings, say);   // nobody else has this timeline yet

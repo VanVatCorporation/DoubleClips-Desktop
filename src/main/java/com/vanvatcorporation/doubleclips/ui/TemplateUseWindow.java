@@ -74,7 +74,7 @@ public final class TemplateUseWindow extends Stage {
 
     private static final double TILE = 124;
     /** The dot colours of the groups (the same sequence the first stage uses). */
-    private static final Color[] PALETTE = {
+    static final Color[] PALETTE = {
             Color.web("#007AFF"), Color.web("#34C759"), Color.web("#FF9500"), Color.web("#AF52DE"),
             Color.web("#FF2D55"), Color.web("#5AC8FA"), Color.web("#FFCC00"), Color.web("#8E8E93")};
     private static final Set<String> VIDEO_EXT = Set.of("mp4", "mov", "mkv", "avi", "webm", "m4v", "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "mts");

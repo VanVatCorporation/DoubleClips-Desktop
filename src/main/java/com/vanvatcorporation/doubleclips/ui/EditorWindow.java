@@ -134,7 +134,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // Direct references instead of tracksPane.lookup("#id"), which walks the ENTIRE node tree
     // (every clip, thumbnail tile, knot ...) once per lookup.
     private final java.util.Map<Integer, Rectangle> trackBands = new java.util.HashMap<>();
-    private final java.util.Map<Clip, Rectangle> transitionCubes = new java.util.IdentityHashMap<>();
+    private final java.util.Map<Clip, TransitionKnot> transitionCubes = new java.util.IdentityHashMap<>();
     private final float TRACK_HEIGHT = 70f;
     /** The track headers' column. */
     private static final double TRACK_SIDEBAR_WIDTH = 150;
@@ -3844,9 +3844,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             }
         }
 
-        for (java.util.Map.Entry<Clip, Rectangle> entry : transitionCubes.entrySet()) {
-            Clip clip = entry.getKey();
-            entry.getValue().setX((clip.startTime + clip.duration) * newPps - TRANSITION_CUBE_SIZE / 2.0);
+        for (java.util.Map.Entry<Clip, TransitionKnot> entry : transitionCubes.entrySet()) {
+            placeTransitionKnot(entry.getValue(), entry.getKey(), getTransitionNextClip(entry.getKey()), newPps);
         }
     }
 
@@ -4575,7 +4574,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 } else if (!realize && has) {
                     tracksPane.getChildren().remove((ClipNode) clip.viewRef);
                     clip.viewRef = null;
-                    Rectangle cube = transitionCubes.remove(clip);
+                    TransitionKnot cube = transitionCubes.remove(clip);
                     if (cube != null) tracksPane.getChildren().remove(cube);
                 }
             }
@@ -4684,7 +4683,6 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // Transition cube rendering
     // =========================================================================
 
-    private static final double TRANSITION_CUBE_SIZE = 16.0;
     private static final double SNAP_TOLERANCE = 0.05f; // seconds — clips this close are "touching"
 
     /** Optimized transition cube rendering that reuses nodes. */
@@ -4703,28 +4701,17 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         clip.endTransitionEnabled = true;
         if (!withCube) return;   // far from the viewport: no cube node (made when it comes near)
 
-        double trackY = track.timelineIndex * (TRACK_HEIGHT + TRACK_SPACING);
-        double cubeX = (clip.startTime + clip.duration) * pixelsPerSecond - TRANSITION_CUBE_SIZE / 2.0;
-        double cubeY = trackY + (TRACK_HEIGHT / 2.0) - (TRANSITION_CUBE_SIZE / 2.0);
-
-        String cubeId = "transition-cube-" + clip.hashCode();
-        Rectangle cube = transitionCubes.get(clip);
+        TransitionKnot cube = transitionCubes.get(clip);
         if (cube != null && cube.getParent() != tracksPane) cube = null;
         if (cube == null) {
-            cube = new Rectangle(cubeX, cubeY, TRANSITION_CUBE_SIZE, TRANSITION_CUBE_SIZE);
-            cube.setId(cubeId);
-            cube.setArcWidth(3);
-            cube.setArcHeight(3);
-            cube.getStyleClass().add("transition-cube");
-            cube.setFill(Color.web("#5C67FF"));
-            cube.setStroke(Color.web("#9BA3FF"));
-            cube.setStrokeWidth(1.5);
+            cube = new TransitionKnot();
+            cube.setId("transition-cube-" + clip.hashCode());
             cube.setUserData(clip);
 
-            final Rectangle newCube = cube;
+            final TransitionKnot newCube = cube;
             final Clip finalClip = clip;
-            newCube.setOnMouseEntered(e -> styleTransitionCube(newCube, finalClip == selectedTransitionSourceClip, true));
-            newCube.setOnMouseExited(e -> styleTransitionCube(newCube, finalClip == selectedTransitionSourceClip, false));
+            newCube.setOnMouseEntered(e -> styleTransitionCube(newCube, finalClip, finalClip == selectedTransitionSourceClip, true));
+            newCube.setOnMouseExited(e -> styleTransitionCube(newCube, finalClip, finalClip == selectedTransitionSourceClip, false));
             newCube.setOnMouseClicked(e -> {
                 selectTransition(finalClip);
                 e.consume();
@@ -4735,38 +4722,28 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             javafx.scene.control.Tooltip.install(newCube, tip);
             tracksPane.getChildren().add(newCube);
             transitionCubes.put(clip, newCube);
-        } else {
-            cube.setX(cubeX);
-            cube.setY(cubeY);
-            cube.toFront();
         }
-        styleTransitionCube(cube, clip == selectedTransitionSourceClip, cube.isHover());
+        placeTransitionKnot(cube, clip, next, pixelsPerSecond);
+        styleTransitionCube(cube, clip, clip == selectedTransitionSourceClip, cube.isHover());
         activeNodes.add(cube);
     }
 
-    /** Normal / hover / selected look of a transition cube; the selected one is also a little bigger (a bigger target). */
-    private static void styleTransitionCube(Rectangle cube, boolean selected, boolean hover) {
-        if (selected) {
-            cube.setFill(Color.web("#B4BBFF"));
-            cube.setStroke(Color.WHITE);
-            cube.setStrokeWidth(2.5);
-            cube.setScaleX(1.3);
-            cube.setScaleY(1.3);
-        } else {
-            cube.setFill(Color.web(hover ? "#7B85FF" : "#5C67FF"));
-            cube.setStroke(Color.web("#9BA3FF"));
-            cube.setStrokeWidth(1.5);
-            cube.setScaleX(1.0);
-            cube.setScaleY(1.0);
-        }
+    private void placeTransitionKnot(TransitionKnot knot, Clip clip, Clip next, double pps) {
+        knot.place((clip.startTime + clip.duration) * pps, clip.trackIndex * (TRACK_HEIGHT + TRACK_SPACING), TRACK_HEIGHT,
+                Math.min(clip.duration, next == null ? clip.duration : next.duration) * pps);
+    }
+
+    private static void styleTransitionCube(TransitionKnot knot, Clip clip, boolean selected, boolean hover) {
+        TransitionClip t = clip.endTransition;
+        knot.look(t != null && t.effect != null && t.effect.style != null && !t.effect.style.isEmpty() && !"none".equals(t.effect.style), selected, hover);
     }
 
     /** Restyle every cube after the selection changed. */
     private void refreshTransitionCubeVisuals() {
         Clip selected = getSelectedTransitionSourceClip();
-        for (java.util.Map.Entry<Clip, Rectangle> entry : transitionCubes.entrySet()) {
-            Rectangle cube = entry.getValue();
-            styleTransitionCube(cube, entry.getKey() == selected, cube.isHover());
+        for (java.util.Map.Entry<Clip, TransitionKnot> entry : transitionCubes.entrySet()) {
+            TransitionKnot cube = entry.getValue();
+            styleTransitionCube(cube, entry.getKey(), entry.getKey() == selected, cube.isHover());
         }
     }
 
@@ -5177,6 +5154,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         marqueeRect.setStroke(Color.web("#00D4FF"));
         marqueeRect.setStrokeWidth(1);
         marqueeRect.setMouseTransparent(true);
+        marqueeRect.setViewOrder(-2);                         // over the transition knots too
         tracksPane.getChildren().add(marqueeRect);
 
         if (!marqueeAdditive) {
@@ -5682,7 +5660,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     @Override
     public void executePropertyChange(String name, Runnable redo, Runnable undo) {
-        historyManager.execute(new PropertyChangeCommand(name, redo, undo));
+        // the knots show whether a cut has a transition: they follow every change, its undo and its redo
+        historyManager.execute(new PropertyChangeCommand(name, () -> { redo.run(); refreshTransitionCubeVisuals(); },
+                () -> { undo.run(); refreshTransitionCubeVisuals(); }));
     }
 
     /** Length of anything without a length of its own (text, effect, image...), from the preferences. */
@@ -5941,12 +5921,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (inScroll == null || !tracksScrollPane.contains(inScroll)) return null; // a knot scrolled out of view can't be reached
         Clip best = null;
         double bestDistance = Double.MAX_VALUE;
-        for (java.util.Map.Entry<Clip, Rectangle> entry : transitionCubes.entrySet()) {
-            Rectangle cube = entry.getValue();
+        for (java.util.Map.Entry<Clip, TransitionKnot> entry : transitionCubes.entrySet()) {
+            TransitionKnot cube = entry.getValue();
             if (cube.getParent() != tracksPane || !cube.isVisible()) continue;
             javafx.geometry.Bounds b = cube.localToScene(cube.getBoundsInLocal());
             double distance = Math.hypot(sceneX - (b.getMinX() + b.getMaxX()) / 2.0, sceneY - (b.getMinY() + b.getMaxY()) / 2.0);
-            double reach = Math.max(b.getWidth(), b.getHeight()) / 2.0 + 8.0; // a little forgiving: the knot is only 16 px
+            double reach = Math.max(b.getWidth(), b.getHeight()) / 2.0 + 8.0; // a little forgiving: the knot is small
             if (distance <= reach && distance < bestDistance) {
                 best = entry.getKey();
                 bestDistance = distance;
@@ -5959,8 +5939,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private void highlightTransitionDropTarget(Clip clip) {
         refreshTransitionCubeVisuals();
         if (clip == null) return;
-        Rectangle cube = transitionCubes.get(clip);
-        if (cube != null) styleTransitionCube(cube, true, true);
+        TransitionKnot cube = transitionCubes.get(clip);
+        if (cube != null) styleTransitionCube(cube, clip, true, true);
     }
 
     /** Gives the transition after {@code clipA} the dropped style, as one undoable step, and shows it in the properties panel. */

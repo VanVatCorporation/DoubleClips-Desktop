@@ -29,8 +29,11 @@ public final class MediaThumbnails {
         return t;
     });
 
-    public void load(String path, boolean video, Consumer<Image> onImage) {
-        final String key = (video ? "v|" : "i|") + path;
+    public void load(String path, boolean video, Consumer<Image> onImage) { load(path, video, 0, onImage); }
+
+    /** @param seconds which moment of a video */
+    public void load(String path, boolean video, double seconds, Consumer<Image> onImage) {
+        final String key = (video ? "v|" + seconds + "|" : "i|") + path;
         Image known = cache.get(key);
         if (known != null) {
             onImage.accept(known);
@@ -39,7 +42,7 @@ public final class MediaThumbnails {
         pool.submit(() -> {
             Image image = null;
             try {
-                image = video ? videoFrame(new File(path)) : photo(new File(path));
+                image = video ? videoFrame(new File(path), seconds) : photo(new File(path));
             } catch (Exception ignored) {
                 /* no picture: the tile shows its number only */
             }
@@ -63,14 +66,14 @@ public final class MediaThumbnails {
         return image.isError() ? null : image;
     }
 
-    private static Image videoFrame(File file) throws Exception {
+    private static Image videoFrame(File file, double seconds) throws Exception {
         File dir = new File(StorageHelper.getCacheDirectory(), "TemplateThumbs");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
-        File out = new File(dir, Integer.toHexString((file.getAbsolutePath() + file.lastModified()).hashCode()) + ".jpg");
+        File out = new File(dir, Integer.toHexString((file.getAbsolutePath() + file.lastModified() + (seconds > 0 ? "@" + seconds : "")).hashCode()) + ".jpg");
         if (!out.isFile()) {
             ProcessBuilder pb = new ProcessBuilder(FFmpegEditNative.getFfmpegPath(), "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", file.getAbsolutePath(), "-frames:v", "1", "-vf", "scale=" + SIZE + ":-2", out.getAbsolutePath());
+                    "-ss", String.format(java.util.Locale.ROOT, "%.3f", Math.max(0, seconds)), "-i", file.getAbsolutePath(), "-frames:v", "1", "-vf", "scale=" + SIZE + ":-2", out.getAbsolutePath());
             pb.redirectErrorStream(true);
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             Process process = pb.start();

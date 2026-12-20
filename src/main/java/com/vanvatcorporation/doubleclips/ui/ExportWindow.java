@@ -195,6 +195,12 @@ public class ExportWindow extends Stage {
                 new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
                 return;
             }
+            try {
+                packageTemplate();              // refused before the long render, not after it
+            } catch (com.vanvatcorporation.doubleclips.TemplatePackager.PackageException refused) {
+                new AlertDialog.Builder().setTitle(I18n.t("Export as Template")).setMessage(I18n.t(refused.getMessage())).create().show();
+                return;
+            }
             exportClipViaChosenEngine(true);
         });
 
@@ -510,6 +516,13 @@ public class ExportWindow extends Stage {
         worker.start();
     }
 
+    /** The timeline as it is now, packaged for posting: the document (with its canvas) and the files that go up with it. */
+    private com.vanvatcorporation.doubleclips.TemplatePackager.Draft packageTemplate() throws com.vanvatcorporation.doubleclips.TemplatePackager.PackageException {
+        return com.vanvatcorporation.doubleclips.TemplatePackager.make(project.getProjectPath(),
+                com.vanvatcorporation.doubleclips.ProjectGson.forSave().toJson(timeline),
+                settings.videoWidth, settings.videoHeight, settings.getFrameRate(), settings.isStretchToFull());
+    }
+
     /**
      * The second half of "Export as Template", for BOTH engines (the FFmpeg and the OpenGL export call it once the preview
      * video has been rendered to the project's export file): the preview becomes preview.mp4, the template's own FFmpeg
@@ -519,6 +532,15 @@ public class ExportWindow extends Stage {
      * in place or the command can't be generated.
      */
     private void finishTemplateExport() {
+        com.vanvatcorporation.doubleclips.TemplatePackager.Draft draft;
+        try {
+            draft = packageTemplate();
+        } catch (com.vanvatcorporation.doubleclips.TemplatePackager.PackageException e) {
+            appendLog(I18n.t(e.getMessage()));
+            failTemplateExport();
+            return;
+        }
+
         File exported = new File(project.getProjectPath(), Constants.DEFAULT_EXPORT_CLIP_FILENAME);
         File preview = new File(project.getProjectPath(), Constants.DEFAULT_PREVIEW_CLIP_FILENAME);
         try {
@@ -540,28 +562,23 @@ public class ExportWindow extends Stage {
             return;
         }
 
-        ArrayList<String> strVideoFiles = new ArrayList<>();
-        for (Clip clip : timeline.getLockedForTemplateClip()) strVideoFiles.add(new File(clip.getAbsolutePath(project)).getAbsolutePath());
-
         ArrayList<String> strPreviewFiles = new ArrayList<>();
-        strPreviewFiles.add(new File(IOHelper.CombinePath(project.getProjectPath(), "preview.png")).getAbsolutePath());
+        File previewImage = new File(project.getProjectPath(), "preview.png");
+        if (previewImage.isFile()) strPreviewFiles.add(previewImage.getAbsolutePath());
         strPreviewFiles.add(preview.getAbsolutePath());
-
-        String timelineFilePath = IOHelper.CombinePath(project.getProjectPath(), Constants.DEFAULT_TIMELINE_FILENAME);
 
         finishExportRendering();
         taskStatusLabel.setText(I18n.t("Export Completed! ✓"));
         taskProgressBar.setProgress(1.0);
         appendLog("\n>>> EXPORT FINISHED SUCCESSFULLY <<<");
+        for (String warning : draft.warnings) appendLog(warning);
         appendLog("\nPassing to the uploader...");
 
         com.vanvatcorporation.doubleclips.ui.PostTemplateWindow.show(
                 (Stage) ExportWindow.this.getOwner(),
                 ffmpegCommand,
-                timeline.getAllReplacementClipCount(),
-                strVideoFiles,
+                draft,
                 strPreviewFiles,
-                timelineFilePath,
                 project.getProjectTitle()
         );
     }
@@ -1106,8 +1123,8 @@ public class ExportWindow extends Stage {
     public static void uploadTemplateNecessityItems(Context context,
                                                     String serverUrl,
                                                     Map<String, String> fields,
-                                                    List<File> videoFiles,
-                                                    List<File> previewFiles,
+                                                    List<com.vanvatcorporation.doubleclips.TemplatePackager.PostFile> videoFiles,
+                                                    List<com.vanvatcorporation.doubleclips.TemplatePackager.PostFile> previewFiles,
                                                     UploadCallback callback) {
         OkHttpClient client = new OkHttpClient();
         try {
@@ -1122,17 +1139,17 @@ public class ExportWindow extends Stage {
 
             // Add video files
             if (videoFiles != null) {
-                for (File file : videoFiles) {
-                    RequestBody fileBody = RequestBody.create(file, MediaType.parse("video/mp4"));
-                    multipartBuilder.addFormDataPart("videoFiles", file.getName(), fileBody);
+                for (com.vanvatcorporation.doubleclips.TemplatePackager.PostFile post : videoFiles) {
+                    RequestBody fileBody = RequestBody.create(post.file, MediaType.parse(post.mimeType()));
+                    multipartBuilder.addFormDataPart("videoFiles", post.name, fileBody);
                 }
             }
 
             // Add preview files
             if (previewFiles != null) {
-                for (File file : previewFiles) {
-                    RequestBody fileBody = RequestBody.create(file, MediaType.parse("video/mp4"));
-                    multipartBuilder.addFormDataPart("previewFiles", file.getName(), fileBody);
+                for (com.vanvatcorporation.doubleclips.TemplatePackager.PostFile post : previewFiles) {
+                    RequestBody fileBody = RequestBody.create(post.file, MediaType.parse(post.mimeType()));
+                    multipartBuilder.addFormDataPart("previewFiles", post.name, fileBody);
                 }
             }
 
@@ -1140,10 +1157,11 @@ public class ExportWindow extends Stage {
             CountingRequestBody countingBody = new CountingRequestBody(requestBody, callback);
 
             // Build request
-            Request request = new Request.Builder()
-                    .url(serverUrl)
-                    .post(countingBody)
-                    .build();
+            Request.Builder builder = new Request.Builder().url(serverUrl).post(countingBody);
+            // The account's login: the server's proof of who posts (iOS sends it too).
+            String token = com.vanvatcorporation.doubleclips.auth.RetrofitClient.getInstance().getAuthToken();
+            if (token != null && !token.isEmpty()) builder.header("Authorization", "Bearer " + token);
+            Request request = builder.build();
 
             // Execute asynchronously
             client.newCall(request).enqueue(new Callback() {

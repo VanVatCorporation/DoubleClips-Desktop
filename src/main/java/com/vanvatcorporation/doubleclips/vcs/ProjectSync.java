@@ -51,6 +51,21 @@ public final class ProjectSync {
         return info.has("drive") && info.get("drive").isJsonObject() ? Canon.str(info.getAsJsonObject("drive"), "id") : null;
     }
 
+    // ---- the project on the local network this one is a copy of -------------------------------------------
+
+    /** The name of the remote a guest's copy has ({@link VcsStore#VcsStore(File, String)}); a host's own is "lan-host". */
+    public static final String LAN = "lan", LAN_HOST = "lan-host";
+
+    public static void linkLan(File projectDir, String shareId) {
+        VcsStore store = new VcsStore(projectDir, LAN);
+        JsonObject info = store.remoteInfo();
+        info.addProperty("share", shareId);
+        store.setRemoteInfo(info);
+    }
+
+    /** The id of the project somebody hosted that this one is a copy of, or null. */
+    public static String linkedLanId(File projectDir) { return Canon.str(new VcsStore(projectDir, LAN).remoteInfo(), "share"); }
+
     public static boolean canEdit(DriveNode folder) { return !"viewer".equals(folder.myRole); }
 
     // ---- media ---------------------------------------------------------------------------------------

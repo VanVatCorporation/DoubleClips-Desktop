@@ -42,6 +42,9 @@ public final class ShareWindow {
     private final OpenEditzClient drive;
     final Stage stage = new Stage();
     private final Label liveText = new Label(), shareText = new Label();
+    private final Label lanText = new Label();
+    private final Button lanButton = new Button(), joinButton = new Button(I18n.t("Join again"));
+    private final VBox lanInfo = new VBox(8);
     private final Button liveButton = new Button(), invite = new Button(I18n.t("Invite"));
     private final VBox here = new VBox(4), access = new VBox(6);
     private final TextField who = new TextField();
@@ -98,6 +101,18 @@ public final class ShareWindow {
         liveButton.setOnAction(e -> { if (live.isOn()) live.leave(); else if (signedIn()) live.start(); });
         VBox liveBox = new VBox(8, liveTitle, liveText, here, liveButton);
 
+        lanText.setWrapText(true);
+        lanText.getStyleClass().add("text-muted");
+        lanButton.setOnAction(e -> live.host());
+        joinButton.setOnAction(e -> LanJoinWindow.show(stage, editor));
+        boolean guestCopy = ProjectSync.linkedLanId(new File(editor.mcpProjectPath())) != null;
+        joinButton.setVisible(guestCopy);
+        joinButton.setManaged(guestCopy);
+        HBox lanButtons = new HBox(8, lanButton, joinButton);
+        lanButtons.managedProperty().bind(lanButtons.visibleProperty());
+        lanButtons.visibleProperty().bind(live.stateProperty().isEqualTo(LiveSession.State.OFF));
+        VBox lanBox = new VBox(8, title(I18n.t("On this network")), lanText, lanInfo, lanButtons);
+
         Label shareTitle = title(I18n.t("People with access"));
         who.setPromptText(I18n.t("Email or username of a Van Vat account"));
         HBox.setHgrow(who, Priority.ALWAYS);
@@ -112,11 +127,11 @@ public final class ShareWindow {
         shareText.setText(I18n.t("The project is kept in your Van Vat Drive. People you invite find it under \"Shared with me\" on the Home screen."));
         shareBox = new VBox(8, shareTitle, shareText, new HBox(8, who, role, invite), access);
 
-        VBox root = new VBox(16, liveBox, new Separator(), shareBox);
+        VBox root = new VBox(16, liveBox, new Separator(), lanBox, new Separator(), shareBox);
         root.setPadding(new Insets(18));
         ScrollPane scroll = new ScrollPane(root);
         scroll.setFitToWidth(true);
-        stage.setScene(new Scene(new StackPane(scroll), 520, 480));   // the theme paints its background on the root, which a scroll pane does not show
+        stage.setScene(new Scene(new StackPane(scroll), 520, 640));   // the theme paints its background on the root, which a scroll pane does not show
         if (owner != null && owner.getScene() != null) stage.getScene().getStylesheets().addAll(owner.getScene().getStylesheets());
 
         javafx.beans.value.ChangeListener<Object> changed = (o, a, b) -> showLive();
@@ -141,7 +156,8 @@ public final class ShareWindow {
 
     private void showLive() {
         LiveSession.State s = live.state();
-        liveButton.setText(live.isOn() ? I18n.t("Leave") : I18n.t("Start live editing"));
+        LanHost hosting = live.hosting();
+        liveButton.setText(hosting != null ? I18n.t("Stop hosting") : live.isOn() ? I18n.t("Leave") : I18n.t("Start live editing"));
         liveButton.getStyleClass().remove("accent");
         if (!live.isOn()) liveButton.getStyleClass().add("accent");
         String m = live.messageProperty().get();
@@ -150,8 +166,54 @@ public final class ShareWindow {
                 : I18n.t("Everybody with access who starts live editing works on the same timeline at the same time."));
         here.getChildren().clear();
         for (LiveSession.Person p : live.people()) {
-            here.getChildren().add(new Label("\u2022 " + p.name() + (p.me() ? " (" + I18n.t("you") + ")" : "") + (p.canEdit() ? "" : " - " + I18n.t("Can view"))));
+            Label name = new Label("\u2022 " + p.name() + (p.me() ? " (" + I18n.t("you") + ")" : p.host() ? " (" + I18n.t("host") + ")" : "") + (p.canEdit() ? "" : " - " + I18n.t("Can view")));
+            if (hosting == null || p.me()) { here.getChildren().add(name); continue; }
+            Button remove = new Button(I18n.t("Remove"));
+            remove.setOnAction(e -> { hosting.remove(p.id()); showLive(); });   // the code they used changes with it
+            HBox row = new HBox(10, name, gap(), remove);
+            row.setAlignment(Pos.CENTER_LEFT);
+            here.getChildren().add(row);
         }
+        showLan(hosting);
+    }
+
+    private static Region gap() { Region r = new Region(); HBox.setHgrow(r, Priority.ALWAYS); return r; }
+
+    private void showLan(LanHost hosting) {
+        lanButton.setText(I18n.t("Host on this network"));
+        lanInfo.getChildren().clear();
+        lanInfo.setVisible(hosting != null);
+        lanInfo.setManaged(hosting != null);
+        if (hosting == null) {
+            lanText.setText(live.isLan() && live.isOn() ? I18n.t("You are in a project hosted on this network.")
+                    : I18n.t("Edit together with people on the same network, from this computer. Nobody needs a Van Vat account, and any number of people can join."));
+            return;
+        }
+        lanText.setText(I18n.t("Others choose \"Join on this network\" on the Home screen, pick this project or type the address, then type one of the codes. Keep this project open while they work."));
+        List<String> at = hosting.addresses();
+        if (at.isEmpty()) lanInfo.getChildren().add(new Label(I18n.t("This computer is not connected to a network.")));
+        else lanInfo.getChildren().add(copyRow(I18n.t("Address"), at.get(0)));
+        lanInfo.getChildren().addAll(copyRow(I18n.t("Code to edit"), hosting.editCode()), copyRow(I18n.t("Code to view"), hosting.viewCode()));
+        if (at.size() > 1) lanInfo.getChildren().add(muted(I18n.f("If that address does not work: %s", String.join(", ", at.subList(1, at.size())))));
+        lanInfo.getChildren().add(muted(I18n.t("The connection is not encrypted. Use it on a network you trust, not on public Wi-Fi.")));
+    }
+
+    private static Label muted(String text) { Label l = new Label(text); l.setWrapText(true); l.getStyleClass().add("text-muted"); return l; }
+
+    private static HBox copyRow(String what, String value) {
+        Label name = new Label(what), text = new Label(value);
+        name.setMinWidth(110);
+        text.setStyle("-fx-font-family: monospace; -fx-font-size: 15px; -fx-font-weight: bold;");
+        Button copy = new Button(I18n.t("Copy"));
+        copy.setOnAction(e -> {
+            javafx.scene.input.ClipboardContent c = new javafx.scene.input.ClipboardContent();
+            c.putString(value);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(c);
+            copy.setText(I18n.t("Copied"));
+        });
+        HBox row = new HBox(10, name, text, gap(), copy);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     private boolean signedIn() {
@@ -217,7 +279,7 @@ public final class ShareWindow {
         String person = who.getText().trim();
         if (person.isEmpty() || !signedIn()) return;
         String as = role.getSelectionModel().getSelectedIndex() == 0 ? "editor" : "viewer";
-        boolean alreadyUp = live.isOn();
+        boolean alreadyUp = live.isOn() && !live.isLan();
         shareText.setText(I18n.t("Inviting..."));
         work(() -> {
             Vcs vcs = vcs();

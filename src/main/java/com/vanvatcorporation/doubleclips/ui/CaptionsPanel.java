@@ -29,9 +29,7 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
-import javafx.scene.control.RadioButton;
 import javafx.scene.control.TextArea;
-import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.PixelFormat;
@@ -93,9 +91,11 @@ public final class CaptionsPanel extends VBox {
     private final ComboBox<SttClient.Language> language = new ComboBox<>();
     private final ComboBox<SttClient.Language> translateTo = new ComboBox<>();
     private final CheckBox keepOriginal = new CheckBox(I18n.t("Also show the original text (two lines)"));
-    private final ComboBox<String> range = new ComboBox<>();
-    private final RadioButton stylePresetRadio = new RadioButton();
-    private final RadioButton styleClipRadio = new RadioButton();
+    /** Whose sound is heard: nothing chosen = the whole timeline. */
+    private final ClipPickRow audioPick;
+    /** The text clip the captions copy (look, place, keyframes, animations): nothing chosen = the text style. */
+    private final ClipPickRow lookPick;
+    private javafx.scene.Node animations;
     private final Button presetButton = new Button();
     private final CheckBox deleteOld = new CheckBox(I18n.t("Delete current captions"));
     private final Label status = new Label();
@@ -123,8 +123,6 @@ public final class CaptionsPanel extends VBox {
     private boolean languageListenerAdded;
     private javafx.animation.Timeline pulse;
 
-    private static final String WHOLE = "Whole timeline", SELECTED = "Selected clips";
-
     public CaptionsPanel(Host host) {
         super(10);
         this.host = host;
@@ -145,25 +143,14 @@ public final class CaptionsPanel extends VBox {
         keepOriginal.setVisible(false);
         keepOriginal.setManaged(false);
 
-        range.getItems().addAll(WHOLE, SELECTED);
-        range.getSelectionModel().select(WHOLE);
-        range.setMaxWidth(Double.MAX_VALUE);
-        range.setCellFactory(v -> rangeCell());
-        range.setButtonCell(rangeCell());
-        range.valueProperty().addListener((o, a, b) -> refreshState());
-
-        ToggleGroup styleGroup = new ToggleGroup();
-        stylePresetRadio.setToggleGroup(styleGroup);
-        styleClipRadio.setToggleGroup(styleGroup);
-        stylePresetRadio.setText(I18n.t("Text style"));
-        stylePresetRadio.setSelected(true);
-        styleGroup.selectedToggleProperty().addListener((o, a, b) -> refreshState());
+        audioPick = new ClipPickRow("Use selected clips", "No clips chosen: the whole timeline is used.", host::timeline,
+                this::selectedAudioClips, c -> c.getClipName() + " \u00B7 " + clock(c.startTime), this::refreshState);
+        lookPick = new ClipPickRow("Use selected text", "No text clip chosen: the text style above is used.", host::timeline,
+                this::selectedTextClip, CaptionsPanel::textTitle, this::refreshState);
+        animations = animationPane();
         presetButton.setMaxWidth(Double.MAX_VALUE);
         presetButton.getStyleClass().add("tool-button");
-        presetButton.setOnAction(e -> {
-            stylePresetRadio.setSelected(true);
-            browsePresets();
-        });
+        presetButton.setOnAction(e -> browsePresets());
         updatePresetButton();
 
         transcript.setEditable(false);
@@ -215,10 +202,9 @@ public final class CaptionsPanel extends VBox {
                 labelled(I18n.t("Spoken language"), language),
                 labelled(I18n.t("Translate captions to"), translateTo),
                 keepOriginal,
-                labelled(I18n.t("Part of the timeline"), range),
-                new VBox(4, label(I18n.t("Caption style")), new HBox(6, stylePresetRadio, presetButton), animationPane(), styleClipRadio),
+                labelled(I18n.t("Clips to caption"), audioPick),
+                new VBox(6, label(I18n.t("Caption style")), presetButton, animations, label(I18n.t("Or copy a text clip with its keyframes")), lookPick),
                 deleteOld, runBox, bottom);
-        HBox.setHgrow(presetButton, Priority.ALWAYS);
 
         // Keep the state (selection, price) fresh while the tab is on screen.
         sceneProperty().addListener((o, was, now) -> {
@@ -266,15 +252,6 @@ public final class CaptionsPanel extends VBox {
         return new VBox(4, label(text), field);
     }
 
-    private javafx.scene.control.ListCell<String> rangeCell() {
-        return new javafx.scene.control.ListCell<String>() {
-            @Override protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : I18n.t(item));
-            }
-        };
-    }
-
     private void startPulse() {
         if (pulse != null) return;
         pulse = new javafx.animation.Timeline(new javafx.animation.KeyFrame(javafx.util.Duration.millis(600), e -> refreshState()));
@@ -295,15 +272,32 @@ public final class CaptionsPanel extends VBox {
 
     /** {start, end} in timeline seconds of what would be transcribed; {-1, -1} when nothing can be. */
     private double[] currentRange() {
-        if (SELECTED.equals(range.getValue())) return CaptionAudio.rangeOf(host.selectedClips());
+        List<Clip> chosen = audioPick.picks();
+        if (!chosen.isEmpty()) return CaptionAudio.rangeOf(chosen);
         float end = host.timeline().duration;
         return end > 0 ? new double[]{0, end} : new double[]{-1, -1};
     }
 
-    private Clip selectedTextClip() {
-        Clip c = host.primaryClip();
-        return c != null && c.type == ClipType.TEXT ? c : null;
+    private List<Clip> selectedAudioClips() {
+        List<Clip> list = new ArrayList<>();
+        for (Clip c : host.selectedClips()) if (c.type == ClipType.AUDIO || (c.type == ClipType.VIDEO && c.isClipHasAudio())) list.add(c);
+        return list;
     }
+
+    /** The text clip to copy: the one being edited, else the first one selected. One or none. */
+    private List<Clip> selectedTextClip() {
+        Clip c = host.primaryClip();
+        if (c != null && c.type == ClipType.TEXT) return List.of(c);
+        for (Clip other : host.selectedClips()) if (other.type == ClipType.TEXT) return List.of(other);
+        return List.of();
+    }
+
+    private static String textTitle(Clip text) {
+        String shown = text.textContent == null ? "" : text.textContent.replace('\n', ' ').trim();
+        return (shown.isEmpty() ? text.getClipName() : shown) + " \u00B7 " + clock(text.startTime);
+    }
+
+    private static String clock(float seconds) { return String.format(java.util.Locale.ROOT, "%d:%04.1f", (int) (seconds / 60), seconds % 60); }
 
     private String languageCode() {
         SttClient.Language l = language.getValue();
@@ -320,36 +314,28 @@ public final class CaptionsPanel extends VBox {
     private javafx.scene.Node animationPane() {
         TextAnimationRows[] rows = new TextAnimationRows[1];
         rows[0] = new TextAnimationRows(host.tilePreviews(), chosenAnimations::get, (d, next) -> {
-            stylePresetRadio.setSelected(true);
             if (next == null) chosenAnimations.remove(d); else chosenAnimations.put(d, next);
             rows[0].refresh();
         });
         javafx.scene.control.TitledPane pane = new javafx.scene.control.TitledPane(I18n.t("Text animations"), rows[0]);
         pane.setExpanded(false);
-        pane.disableProperty().bind(styleClipRadio.selectedProperty());
         return pane;
     }
 
     private void updatePresetButton() {
-        presetButton.setText(TextPresets.labelOf(chosenPreset) + "   \u25B8");
+        presetButton.setText(I18n.t("Text style") + ": " + TextPresets.labelOf(chosenPreset) + "   \u25B8");
     }
 
     /** Re-reads what the panel shows from the editor: the selection, the range, the price, whether Generate can be pressed. */
     private void refreshState() {
-        Clip text = selectedTextClip();
-        styleClipRadio.setDisable(text == null);
-        if (text == null) {
-            styleClipRadio.setText(I18n.t("Look of the selected text clip (select one on the timeline)"));
-            if (styleClipRadio.isSelected()) stylePresetRadio.setSelected(true);
-        } else {
-            String shown = text.textContent == null ? "" : text.textContent.replace('\n', ' ');
-            if (shown.length() > 24) shown = shown.substring(0, 24) + "\u2026";
-            styleClipRadio.setText(I18n.t("Look of the selected text clip") + ": " + shown);
-        }
+        audioPick.refresh();
+        lookPick.refresh();
+        boolean copying = !lookPick.picks().isEmpty();          // the copied clip brings its own style and animations
+        presetButton.setDisable(copying);
+        animations.setDisable(copying);
         boolean translating = translateCode() != null;
         keepOriginal.setVisible(translating);
         keepOriginal.setManaged(translating);
-        boolean selectedMode = SELECTED.equals(range.getValue());
         double[] r = currentRange();
         if (!stt.hasSession()) me = null;              // signed out (or the session ended): the old quota is no longer valid
         SttClient.Me m = me;
@@ -372,7 +358,7 @@ public final class CaptionsPanel extends VBox {
         else if (m != null && !m.ready) problem = I18n.t("The speech engine is offline right now. Try again in a little while.");
         else if (m != null && translating && !m.translateReady)
             problem = I18n.t("Translation is offline right now. Choose \"Don't translate\" or try again in a little while.");
-        else if (r[1] < 0) problem = selectedMode ? I18n.t("Select the clips to transcribe on the timeline.") : I18n.t("The timeline is empty.");
+        else if (r[1] < 0) problem = I18n.t("The timeline is empty.");
         else if (m != null && m.maxAudioSeconds > 0 && r[1] - r[0] > m.maxAudioSeconds)
             problem = String.format(I18n.t("That part is longer than the %d minutes one run can take. Select fewer clips."), m.maxAudioSeconds / 60);
         if (m != null && r[1] >= 0) {
@@ -538,11 +524,11 @@ public final class CaptionsPanel extends VBox {
         final boolean bothLines = target != null && keepOriginal.isSelected();
         final boolean replaceOld = deleteOld.isSelected();
         final Timeline source = host.timeline();
-        final Timeline mix = SELECTED.equals(range.getValue())
-                ? CaptionAudio.onlyClips(source, identitySet(host.selectedClips()))
-                : source;
+        final List<Clip> chosen = audioPick.picks();
+        final Timeline mix = chosen.isEmpty() ? source : CaptionAudio.onlyClips(source, identitySet(chosen));
         // The look is fixed NOW, so editing the clip while the job runs changes nothing.
-        final Clip lookClip = styleClipRadio.isSelected() && selectedTextClip() != null ? new Clip(selectedTextClip()) : null;
+        final List<Clip> look = lookPick.picks();
+        final Clip lookClip = look.isEmpty() ? null : new Clip(look.get(0));
         final TextStyleData lookPreset = chosenPreset;
         final VideoSettings settings = host.videoSettings();
         final ProjectData project = host.project();
@@ -571,7 +557,7 @@ public final class CaptionsPanel extends VBox {
             SttClient.Job last = null;
             String failure = null;
             try {
-                audio = CaptionAudio.extract(settings, mix, project, rangeStart, rangeEnd, null);
+                audio = CaptionAudio.extract(settings, mix, project, rangeStart, rangeEnd, null, () -> cancelRequested);
                 if (cancelRequested) throw new CancellationFlow();
 
                 ui(() -> setStatus(I18n.t("Sending the audio\u2026"), false));
@@ -790,7 +776,7 @@ public final class CaptionsPanel extends VBox {
     private Clip makeClip(CaptionPlanner.Spec spec, String text, String group, Clip lookClip, TextStyleData preset) {
         Clip c;
         if (lookClip != null) {
-            // The selected text clip is the pattern: everything of it (look, place, animations) except time, words and grouping.
+            // The chosen text clip is the pattern: everything of it (look, place, animations) except time, words and grouping.
             c = new Clip(lookClip);
             c.startTime = spec.start;
             c.duration = spec.duration;

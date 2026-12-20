@@ -5,8 +5,10 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
+import com.vanvatcorporation.doubleclips.TemplateGroupEditor;
+import com.vanvatcorporation.doubleclips.TemplateGrouping;
+import com.vanvatcorporation.doubleclips.TemplatePackager;
 import com.vanvatcorporation.doubleclips.auth.AuthRepository;
-import com.vanvatcorporation.doubleclips.helper.IOHelper;
 import com.vanvatcorporation.doubleclips.helper.android.AlertDialog;
 import com.vanvatcorporation.doubleclips.helper.android.Context;
 import javafx.animation.Interpolator;
@@ -51,29 +53,42 @@ public class PostTemplateWindow extends Stage {
     private final Label progressLabel;
     private final Label successTemplateIdText;
 
+    /** Back from the progress step: only once the upload is over, so it can't be started twice. */
+    private final Button uploadBackBtn = new Button(I18n.t("<- Back"));
+
     private MediaPlayer mediaPlayer;
     private MediaView mediaView;
     
     private boolean isProcessing = false;
 
     private final String ffmpegCommand;
-    private final int totalClip;
-    private final List<String> videoFilePaths;
+    /** Where a template is posted. */
+    private static String serverUrl = "https://app.vanvatcorp.com/doubleclips/api/post-template";
+
+    private final TemplatePackager.Draft draft;
     private final List<String> previewFilePaths;
-    private String templateTimelinePath;
+
+    // Grouping (iOS: PostTemplateView.groupSwitch). Nothing is changed in the project: it only goes into what is posted.
+    private final List<TemplateGrouping.Item> groupItems;
+    private final javafx.scene.control.CheckBox groupBox = new javafx.scene.control.CheckBox(I18n.t("Group the same clip"));
+    private final Label groupHint = new Label();
+    private final Label customGroupState = new Label();
+    private final Button customGroupBtn = new Button();
+    /** What the author made in the Custom group window; null = the automatic grouping. */
+    private String[] customGroups;
+
     private final String defaultTitle;
 
-    public static void show(Stage owner, String ffmpegCommand, int totalClip, List<String> videoFilePaths, List<String> previewFilePaths, String templateTimelinePath, String defaultTitle) {
-        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, totalClip, videoFilePaths, previewFilePaths, templateTimelinePath, defaultTitle);
+    public static void show(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle) {
+        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, draft, previewFilePaths, defaultTitle);
         win.show();
     }
 
-    private PostTemplateWindow(Stage owner, String ffmpegCommand, int totalClip, List<String> videoFilePaths, List<String> previewFilePaths, String templateTimelinePath, String defaultTitle) {
+    private PostTemplateWindow(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle) {
         this.ffmpegCommand = ffmpegCommand;
-        this.totalClip = totalClip;
-        this.videoFilePaths = videoFilePaths;
+        this.draft = draft;
+        this.groupItems = TemplateGrouping.items(draft.timelineJson);
         this.previewFilePaths = previewFilePaths;
-        this.templateTimelinePath = templateTimelinePath;
         this.defaultTitle = defaultTitle;
 
         setTitle("Upload Template — " + defaultTitle);
@@ -164,7 +179,7 @@ public class PostTemplateWindow extends Stage {
         allowEditBox.setSelected(true);
         allowEditBox.setStyle("-fx-text-fill: white;");
 
-        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, allowCommentsBox, allowEditBox, uploadBtn, backBtn2);
+        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, buildGroupSection(), allowCommentsBox, allowEditBox, uploadBtn, backBtn2);
 
         // --- STEP 3: Progress View ---
         step3 = new VBox(24);
@@ -183,7 +198,7 @@ public class PostTemplateWindow extends Stage {
         progressLabel.getStyleClass().add("text-muted");
 
 
-        Button backBtn = new Button(I18n.t("<- Back"));
+        Button backBtn = uploadBackBtn;
         backBtn.getStyleClass().addAll("button-primary", "button-large");
         backBtn.setMaxWidth(200);
         backBtn.setOnAction(e -> goToStep(step3, step2));
@@ -281,7 +296,13 @@ public class PostTemplateWindow extends Stage {
     }
 
     private void handleUpload() {
+        if (AuthRepository.getInstance().getCurrentUser() == null) {
+            new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
+            return;
+        }
         setProcessing(true);
+        progressBar.setProgress(0);
+        progressLabel.setStyle("");
         goToStep(step2, step3);
 
         uploadTemplate();
@@ -289,24 +310,68 @@ public class PostTemplateWindow extends Stage {
 
 
 
+    /** "Group the same clip", what it comes to, and the way into Custom group. */
+    private VBox buildGroupSection() {
+        groupBox.setSelected(true);
+        groupBox.setStyle("-fx-text-fill: white;");
+        groupBox.setOnAction(e -> refreshGrouping());
+        groupHint.setWrapText(true);
+        groupHint.setMinHeight(Region.USE_PREF_SIZE);
+        groupHint.getStyleClass().add("text-muted");
+
+        Label name = new Label(I18n.t("Custom group"));
+        name.setStyle("-fx-font-weight: bold;");
+        customGroupState.getStyleClass().add("text-muted");
+        FontIcon icon = new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignV.VIEW_GRID_OUTLINE);
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox row = new HBox(12, icon, new VBox(2, name, customGroupState), gap, new FontIcon(MaterialDesignC.CHEVRON_RIGHT));
+        row.setAlignment(Pos.CENTER_LEFT);
+        customGroupBtn.setGraphic(row);
+        customGroupBtn.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        customGroupBtn.setMaxWidth(Double.MAX_VALUE);
+        customGroupBtn.setAccessibleText(I18n.t("Custom group"));
+        row.prefWidthProperty().bind(customGroupBtn.widthProperty().subtract(26));
+        customGroupBtn.setOnAction(e -> TemplateCustomGroupWindow.show(this, groupItems, draft.slotMedia, customGroups, groups -> {
+            customGroups = groups;
+            refreshGrouping();
+        }));
+        refreshGrouping();
+        return new VBox(8, groupBox, groupHint, customGroupBtn);
+    }
+
+    private boolean canGroup() { return groupItems.size() > 1; }
+
+    /** What is posted: no groups with the switch off, else the author's, else the automatic ones. */
+    private TemplateGrouping.Result grouping() {
+        String[] labels = !canGroup() || !groupBox.isSelected() ? new String[groupItems.size()]
+                : customGroups != null ? customGroups : TemplateGrouping.automatic(groupItems);
+        return TemplateGrouping.apply(draft.timelineJson, labels);
+    }
+
+    private void refreshGrouping() {
+        TemplateGrouping.Result result = grouping();
+        if (!canGroup()) groupBox.setSelected(false);
+        groupBox.setDisable(!canGroup());
+        customGroupBtn.setDisable(!canGroup() || !groupBox.isSelected());
+        int total = groupItems.size();
+        groupHint.setText(!canGroup() ? I18n.t("Only one clip can be replaced, so there is nothing to group.")
+                : !groupBox.isSelected() ? I18n.f("Every clip is its own slot: %d to fill one by one.", total)
+                : result.groupCount == 0 ? I18n.t("No photo or piece of a video is used twice. Use Custom group to put clips together yourself.")
+                : I18n.f(result.slotCount == 1
+                        ? "Clips in a group share one slot. People pick that media once, then can still change single clips. That makes %d slot to fill first instead of %d."
+                        : "Clips in a group share one slot. People pick that media once, then can still change single clips. That makes %d slots to fill first instead of %d.",
+                        result.slotCount, total));
+        customGroupState.setText(customGroups == null ? I18n.t("Automatic")
+                : I18n.f(result.groupCount == 1 ? "Edited by you · %d group" : "Edited by you · %d groups", result.groupCount));
+    }
+
     private void uploadTemplate() {
-        if (AuthRepository.getInstance().getCurrentUser() == null) {
-            new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
-
-            return;
-        }
-
-        List<File> videoFiles = new ArrayList<>();
-        if (videoFilePaths != null) {
-            for (String path : videoFilePaths) {
-                videoFiles.add(new File(path));
-            }
-        }
-
-        List<File> previewFiles = new ArrayList<>();
+        List<TemplatePackager.PostFile> previewFiles = new ArrayList<>();
         if (previewFilePaths != null) {
             for (String path : previewFilePaths) {
-                previewFiles.add(new File(path));
+                File file = new File(path);
+                previewFiles.add(new TemplatePackager.PostFile(file, file.getName()));
             }
         }
 
@@ -325,15 +390,11 @@ public class PostTemplateWindow extends Stage {
         field.put("accountPassword", "********");
         field.put("templateTitle", templateTitle);
         field.put("templateDescription", templateDesc);
-        field.put("ffmpegCommand", ffmpegCommand);
         // Either can be absent (never both): the timeline is the template for apps that read it, the FFmpeg command for the
         // ones that only know that.
         if (ffmpegCommand != null && !ffmpegCommand.isEmpty()) field.put("ffmpegCommand", ffmpegCommand);
-        if (templateTimelinePath != null) {
-            String timelineJson = IOHelper.readFromFile(templateTimelinePath);
-            if (timelineJson != null && !timelineJson.isEmpty()) field.put("templateTimelineJson", timelineJson);
-        }
-        field.put("templateTotalClips", String.valueOf(totalClip));
+        field.put("templateTimelineJson", grouping().timelineJson);
+        field.put("templateTotalClips", String.valueOf(draft.replaceableCount));
         field.put("commentsEnabled", allowCommentsBox.isSelected() ? "true" : "false");
         field.put("editable", allowEditBox.isSelected() ? "true" : "false");
 
@@ -342,9 +403,9 @@ public class PostTemplateWindow extends Stage {
 
         ExportWindow.uploadTemplateNecessityItems(
                 new Context(),
-                "https://app.vanvatcorp.com/doubleclips/api/post-template",
+                serverUrl,
                 field,
-                videoFiles,
+                draft.contentFiles,
                 previewFiles,
                 new ExportWindow.UploadCallback() {
                     @Override
@@ -357,51 +418,28 @@ public class PostTemplateWindow extends Stage {
 
                     @Override
                     public void onResult(boolean success, String result) {
-                        if (success) {
-                            try {
-                                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-                                String templateId = json.get("templateId").getAsString();
-
-                                goToStep(step3, step4); // Move to Step 4
-                                Platform.runLater(() -> {
-                                    successTemplateIdText.setText("Template ID: " + templateId);
-                                });
-                                setProcessing(false);
-                            } catch (Exception e) {
-                                progressLabel.setText(I18n.t("Uploaded successfully, but couldn't parse response."));
-                            }
-                        } else {
-                            Platform.runLater(() -> {
-                                setProcessing(false);
+                        Platform.runLater(() -> {           // called on the network thread
+                            setProcessing(false);
+                            if (!success) {
                                 progressLabel.setText("Failed to upload: " + result);
                                 progressLabel.setStyle("-fx-text-fill: red;");
-                            });
-                        }
+                                return;
+                            }
+                            try {
+                                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+                                successTemplateIdText.setText("Template ID: " + json.get("templateId").getAsString());
+                                goToStep(step3, step4); // Move to Step 4
+                            } catch (RuntimeException e) {
+                                progressLabel.setText(I18n.t("Uploaded successfully, but couldn't parse response."));
+                            }
+                        });
                     }
                 });
     }
 
-    // Dummy Upload Function
-    private void uploadTemplateNecessityItems(String title, String description) {
-        new Thread(() -> {
-            try {
-                // Simulate multipart upload process
-                for (int i = 0; i <= 100; i += 10) {
-                    Thread.sleep(200);
-                    final int progress = i;
-                }
-                
-                // Simulate success payload
-                Platform.runLater(() -> {
-                });
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
-        }).start();
-    }
-
     private void setProcessing(boolean processing) {
         this.isProcessing = processing;
+        uploadBackBtn.setDisable(processing);
     }
 
     private void cleanupMedia() {
