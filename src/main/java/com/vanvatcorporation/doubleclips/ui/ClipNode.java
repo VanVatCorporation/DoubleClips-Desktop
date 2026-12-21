@@ -573,12 +573,27 @@ public class ClipNode extends Pane {
     /** What the knots were last built from (see {@link #knotSignature}). */
     private String knotsBuiltFrom;
 
+    /** A keyframe outside the clip (trimmed, or pasted from a longer clip) is kept but not drawn: it would sit on another clip. */
+    private boolean hidden(Keyframe k) {
+        return !com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip);
+    }
+
+    /** Is a transition knot on the clip's start / end? */
+    private boolean knotAtStart, knotAtEnd;
+
+    /** A diamond's middle: halfway down the clip, or below the transition knot where that would cover it. */
+    private double diamondY(double x, double h) {
+        double reach = TransitionKnot.SIZE / 2 + 7;
+        boolean covered = (knotAtStart && x < reach) || (knotAtEnd && x > clip.duration * keyframePps - reach);
+        return covered ? h / 2 + TransitionKnot.SIZE / 2 + 10 : h / 2;
+    }
+
     private String knotSignature(float pixelsPerSecond) {
         StringBuilder sb = new StringBuilder(32).append(pixelsPerSecond).append('|').append(getHeight() > 0 ? getHeight() : getPrefHeight())
-                .append('|').append(clip.type).append(clip.isClipHasAudio);
+                .append('|').append(clip.type).append(clip.isClipHasAudio).append('|').append(clip.duration).append(knotAtStart).append(knotAtEnd);
         if (clip.keyframes != null && clip.keyframes.keyframes != null) {
             for (Keyframe k : clip.keyframes.keyframes) {
-                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append(k.channels);
+                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append(k.channels).append(hidden(k));
             }
         }
         if (clip.hasMasks()) {
@@ -603,6 +618,9 @@ public class ClipNode extends Pane {
         keyframePps = pixelsPerSecond;
         curves.setSize(getWidth() > 0 ? getWidth() : getPrefWidth(), getHeight() > 0 ? getHeight() : getPrefHeight());
         curves.refresh();
+        boolean any = clip.keyframes != null && clip.keyframes.keyframes != null && !clip.keyframes.keyframes.isEmpty();
+        knotAtStart = any && context.getTransitionPreviousClip(clip) != null;
+        knotAtEnd = any && context.getTransitionNextClip(clip) != null;
         // The timeline refreshes on every click: the knots are only remade when what they show changed (else just recoloured).
         String knots = knotSignature(pixelsPerSecond);
         if (knots.equals(knotsBuiltFrom)) {
@@ -621,6 +639,7 @@ public class ClipNode extends Pane {
 
         for (Keyframe kf : clip.keyframes.keyframes) {
             if (com.vanvatcorporation.doubleclips.data.editing.ClipCurve.drawnAsCurvePoint(clip, kf)) continue;   // it is a point on a curve
+            if (hidden(kf)) continue;
             Rectangle knot = new Rectangle(knotSize, knotSize);
             styleKnot(knot, kf);
             knot.setStrokeWidth(1.5);
@@ -638,7 +657,7 @@ public class ClipNode extends Pane {
 
             // Position: X = localTime * pps centred, Y = vertical centre
             double cx = kf.getLocalTime() * pixelsPerSecond;
-            double cy = h / 2.0;
+            double cy = diamondY(cx, h);
 
             // A rotated 10×10 square has a visual diagonal of √2 * 10 ≈ 14
             // LayoutX/Y refer to the top-left of the un-rotated bounding box
@@ -733,6 +752,7 @@ public class ClipNode extends Pane {
             com.vanvatcorporation.doubleclips.data.editing.ClipMask mask = clip.masks.get(mi);
             if (mask.keys == null) continue;
             for (com.vanvatcorporation.doubleclips.data.editing.ClipMask.MaskKeyframe key : mask.keys) {
+                if (key.time < -0.01f || key.time > clip.duration + 0.01f) continue;   // like the clip's own, outside it
                 Rectangle knot = new Rectangle(size, size);
                 knot.setRotate(45);
                 knot.setStrokeWidth(1.5);
@@ -853,7 +873,9 @@ public class ClipNode extends Pane {
         double knotSize = 10.0;
         for (javafx.scene.Node n : getChildren()) {
             if (n instanceof Rectangle r && r.getUserData() instanceof Keyframe kf) {
-                r.setLayoutX(kf.getLocalTime() * pixelsPerSecond - knotSize / 2.0);
+                double x = kf.getLocalTime() * pixelsPerSecond;
+                r.setLayoutX(x - knotSize / 2.0);
+                r.setLayoutY(diamondY(x, getHeight() > 0 ? getHeight() : getPrefHeight()) - knotSize / 2.0);
             } else if (n instanceof Rectangle r && r.getUserData() instanceof MaskKnot mk) {
                 r.setLayoutX(mk.key.time * pixelsPerSecond - 8.0 / 2.0);
             }

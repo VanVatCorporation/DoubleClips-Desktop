@@ -1489,7 +1489,9 @@ public class PropertyPanel extends VBox {
         title.setStyle("-fx-font-size: 13px; -fx-font-weight: bold;");
 
         int count = clip.keyframes != null && clip.keyframes.keyframes != null ? clip.keyframes.keyframes.size() : 0;
-        Label countLbl = new Label(count + " keyframe" + (count == 1 ? "" : "s"));
+        int outside = 0;   // trimmed away: kept for when the edge moves back, but not listed
+        if (count > 0) for (Keyframe k : clip.keyframes.keyframes) if (!com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip)) outside++;
+        Label countLbl = new Label((count - outside) + " keyframe" + (count - outside == 1 ? "" : "s") + (outside == 0 ? "" : " (+" + outside + " outside the clip)"));
         countLbl.getStyleClass().add("text-muted");
         countLbl.setStyle("-fx-font-size: 11px;");
 
@@ -1510,6 +1512,7 @@ public class PropertyPanel extends VBox {
             java.util.Map<Keyframe, FontIcon> icons = new java.util.LinkedHashMap<>();
             java.util.Map<Keyframe, EasingChip> chips = new java.util.LinkedHashMap<>();
             for (Keyframe k : clip.keyframes.keyframes) {
+                if (!com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip)) continue;
                 HBox kfRow = new HBox(8);
                 kfRow.setAlignment(Pos.CENTER_LEFT);
                 kfRow.setPadding(new Insets(6, 8, 6, 8));

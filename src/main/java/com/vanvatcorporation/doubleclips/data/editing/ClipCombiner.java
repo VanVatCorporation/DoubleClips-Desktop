@@ -317,8 +317,13 @@ public final class ClipCombiner {
         m.volumeKeyed = policy == Policy.FIRST ? left.volumeKeyed : policy == Policy.SECOND ? right.volumeKeyed : left.volumeKeyed || right.volumeKeyed;
         List<Keyframe> keys = new ArrayList<>();
         List<Keyframe> fromLeft = new ArrayList<>(), fromRight2 = new ArrayList<>();
-        if (policy != Policy.SECOND) for (Keyframe k : left.keyframes.keyframes) fromLeft.add(new Keyframe(k));
-        if (policy != Policy.FIRST) {
+        // The halves of a split clip as it left them: the first one's keyframes are the whole animation. Otherwise what the first clip
+        // keeps past its end must not run into the second.
+        boolean halves = policy == Policy.SAME && KeyframeCut.untouchedHalf(left, right, tol, frameRate);
+        Clip first = new Clip(left);
+        if (!halves && policy != Policy.FIRST) KeyframeCut.foldEnd(first, dL, frameRate);
+        if (policy != Policy.SECOND) for (Keyframe k : first.keyframes.keyframes) fromLeft.add(new Keyframe(k));
+        if (policy != Policy.FIRST && !halves) {
             for (Keyframe k : right.keyframes.keyframes) {
                 Keyframe c = new Keyframe(k);
                 setTime(c, c.getLocalTime() + dL, frameRate);

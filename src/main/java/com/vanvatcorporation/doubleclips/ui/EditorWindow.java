@@ -546,6 +546,14 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
 
     /** The clip that touches the end of {@code clip} on its track (within SNAP_TOLERANCE) - the B of its transition - or null. */
+    @Override public Clip getTransitionPreviousClip(Clip clip) {
+        if (timeline == null || clip.trackIndex < 0 || clip.trackIndex >= timeline.tracks.size()) return null;
+        for (Clip c : timeline.tracks.get(clip.trackIndex).clips) {
+            if (c != clip && Math.abs(clip.startTime - (c.startTime + c.duration)) <= SNAP_TOLERANCE) return c;
+        }
+        return null;
+    }
+
     private Clip findTransitionNext(Track track, Clip clip) {
         Clip next = null;
         for (Clip c : track.clips) {
@@ -4681,6 +4689,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         node.setSelected(selectedClips.contains(clip), clip == selectedClip);
         node.setGrouped(ClipGrouping.isGrouped(clip, groupCounts, gc -> gc.groupId), clip.groupId);
         node.setOpacity(pendingCut.contains(clip) ? CUT_OPACITY : 1.0);
+        node.refreshLabels();   // a split or a trim changes the length it shows
         node.updateKeyframes(pixelsPerSecond);
         node.setupTrimInteractions(pixelsPerSecond);
     }
@@ -5404,6 +5413,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         paste.setOnAction(e -> handlePaste());
         MenuItem delete = new MenuItem(I18n.t("Delete"));
         delete.setOnAction(e -> handleDelete());
+        MenuItem copyKeys = new MenuItem(I18n.t("Copy keyframes"));
+        copyKeys.setDisable(selectedClips.size() != 1 || !KeyframeClipboard.canCopy(selectedClip));
+        copyKeys.setOnAction(e -> handleCopyKeyframes());
+        MenuItem pasteKeys = new MenuItem(I18n.t("Paste keyframes"));
+        pasteKeys.setDisable(selectedClips.isEmpty() || keyframesOnClipboard() == null);
+        pasteKeys.setOnAction(e -> handlePasteKeyframes());
         MenuItem group = new MenuItem(I18n.t("Group"));
         group.setDisable(selectedClips.size() < 2);
         group.setOnAction(e -> handleGroup());
@@ -5441,10 +5456,49 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         MenuItem rotate = new MenuItem(I18n.t("Rotate 90\u00B0"));
         rotate.setDisable(pictures.isEmpty());
         rotate.setOnAction(e -> handleRotate90());
-        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join,
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, new SeparatorMenuItem(), group, ungroup, join,
                 new SeparatorMenuItem(), crop, tracking, freeze, reverse, mirrorH, mirrorV, rotate,
                 new SeparatorMenuItem(), exportClip, importClip);
         menu.show(anchor, screenX, screenY);
+    }
+
+    /** Right-click "Copy keyframes": the one selected clip's keyframes, without going through a file. */
+    private void handleCopyKeyframes() {
+        if (selectedClips.size() != 1 || !KeyframeClipboard.canCopy(selectedClip)) return;
+        cancelPendingCut();   // the clipboard no longer holds the cut
+        ClipboardContent content = new ClipboardContent();
+        content.putString(KeyframeClipboard.toText(selectedClip));
+        Clipboard.getSystemClipboard().setContent(content);
+    }
+
+    private static List<Keyframe> keyframesOnClipboard() {
+        Clipboard clipboard = Clipboard.getSystemClipboard();
+        return clipboard.hasString() ? KeyframeClipboard.parse(clipboard.getString()) : null;
+    }
+
+    /** Right-click "Paste keyframes": every selected clip gets the copied keyframes in place of its own. One undo step. */
+    private void handlePasteKeyframes() {
+        List<Keyframe> keys = keyframesOnClipboard();
+        List<Clip> clips = orderedSelection();
+        if (keys == null || clips.isEmpty()) return;
+        final int fps = videoSettings.frameRate;
+        final java.util.Map<Clip, KeyframesSnapshot> before = new java.util.LinkedHashMap<>();
+        final java.util.Map<Clip, Float> lengths = new java.util.HashMap<>();
+        for (Clip c : clips) {
+            before.put(c, KeyframesSnapshot.of(c));
+            lengths.put(c, c.duration);
+        }
+        Runnable changed = () -> { updateCurrentClipEnd(); syncPreview(); refreshTimelineUI(); saveProject(); updatePropertiesPane(); };
+        executePropertyChange("Paste keyframes", () -> {
+            for (Clip c : clips) KeyframeClipboard.apply(c, keys, fps);
+            changed.run();
+        }, () -> {
+            for (Clip c : clips) {
+                before.get(c).restore(c);
+                c.duration = lengths.get(c);
+            }
+            changed.run();
+        });
     }
 
     /** The selected clips that have a picture of their own (video, image). */
@@ -5657,6 +5711,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         historyManager.execute(new CompositeCommand(splits.size() == 1 ? splits.get(0).getName() : "Split " + splits.size() + " clips",
                 splits, () -> {
                     refreshTimelineUI();
+                    updatePropertiesPane();   // the selected clip is shorter now
                     saveProject();
                 }));
         // Several clips of one group cut at once: their right halves form a group of their own (a lone one stays in the group).

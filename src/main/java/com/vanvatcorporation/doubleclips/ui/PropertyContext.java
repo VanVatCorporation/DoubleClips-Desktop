@@ -21,6 +21,8 @@ public interface PropertyContext {
     void selectTransition(Clip clipA);
     /** The clip B of the transition that ends {@code clipA} - the clip touching its end on the same track - or null. */
     Clip getTransitionNextClip(Clip clipA);
+    /** The clip that touches the start of this one (null: none, no transition knot there). */
+    default Clip getTransitionPreviousClip(Clip clip) { return null; }
     float getCurrentTime();
     float getTempTime();
     

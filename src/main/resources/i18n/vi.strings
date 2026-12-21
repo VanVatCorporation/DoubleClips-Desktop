@@ -87,6 +87,8 @@
 "Add Text Clip" = "Thêm clip văn bản";
 "Voiceover" = "Lồng tiếng";
 "Import Keyframes" = "Nhập khung hình chính";
+"Copy keyframes" = "Sao chép khung hình chính";
+"Paste keyframes" = "Dán khung hình chính";
 "Export Keyframes" = "Xuất khung hình chính";
 "Drag to reorder - a lower track is drawn on top" = "Kéo để sắp xếp lại - track thấp hơn được vẽ lên trên";
 "Track actions" = "Thao tác với track";

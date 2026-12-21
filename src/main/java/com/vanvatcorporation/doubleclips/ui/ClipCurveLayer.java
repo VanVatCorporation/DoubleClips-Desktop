@@ -255,6 +255,7 @@ final class ClipCurveLayer extends Pane {
             for (Polyline p : new Polyline[]{s.halo, s.line, s.hit}) p.getPoints().setAll(pts);
             for (int i = 0; i < s.dots.size() && i < s.keys.size(); i++) {
                 Keyframe k = s.keys.get(i);
+                s.dots.get(i).setVisible(com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip));   // outside the clip: not on another one
                 s.dots.get(i).setCenterX(k.getLocalTime() * pps);
                 s.dots.get(i).setCenterY(s.y(ClipCurve.pointValue(clip, s.ch, k)));
             }

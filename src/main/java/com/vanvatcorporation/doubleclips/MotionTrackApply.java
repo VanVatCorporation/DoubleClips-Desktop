@@ -250,6 +250,7 @@ public final class MotionTrackApply {
             write(clip, b.time, new double[]{b.posX, b.posY, b.scaleX, b.scaleY}, b.channels, easing(b.easing), frameRate);
         }
         clip.keyframes.sortKeyframe();
+        com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.foldStart(clip, frameRate);   // a split clip's own keyframes can start before it
     }
 
     /** One keyframe of the position / scale; the caller sorts afterwards. */

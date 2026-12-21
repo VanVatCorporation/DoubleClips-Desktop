@@ -2,6 +2,7 @@ package com.vanvatcorporation.doubleclips.history;
 
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
+import com.vanvatcorporation.doubleclips.data.editing.KeyframeCut;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
 import com.vanvatcorporation.doubleclips.data.editing.TransitionClip;
 import com.vanvatcorporation.doubleclips.data.editing.Track;
@@ -52,6 +53,7 @@ public class SplitClipCommand implements Command {
             // Keys are in clip-local seconds: the second part starts localSplitTime later, so its keys move back by as much
             // (only once - a redo reuses this part as it is).
             secondPart.shiftLocalKeys(-localSplitTime, frameRate);
+            KeyframeCut.foldStart(secondPart, frameRate);   // none is left at a negative time
         }
 
         // The transition at the END of the clip goes with the end: the second part keeps its own copy of it, and the first part
