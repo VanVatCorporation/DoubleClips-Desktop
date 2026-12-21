@@ -363,10 +363,14 @@ public class OpenGLEdit {
          * is 0 both / 1 forward / 2 backward, {@code motionPasses} how many times the blur is applied.
          */
         public boolean motionBlurOn;
+        /** The clip's optical flow only mixes the two frames (frame blending). */
+        public boolean frameBlend;
         public float motionBlur, motionBlend;
         public int motionDirection, motionPasses = 1;
         /** Internal crop at this frame (keyframes read): zoom >= 1, pans -1 ... 1; see GlCompositor. */
         public float cropZoom = 1f, cropPanX, cropPanY;
+        /** The clip's colour grading at this frame, null = none. */
+        public ColorGrade.Look grade;
 
         public DrawCommand(Clip clip, float localSourceTimeSeconds, float[] mvpMatrix, float opacity,
                             float hueDegrees, float saturation, float brightness, float temperatureKelvin, float blurSigmaPixels,
@@ -965,6 +969,15 @@ public class OpenGLEdit {
      *                  own last frames, like iOS. Without a transition (null) the rules above apply.
      */
     private ClipAnimationFrame animationFrame(Clip clip, float outputTimeSeconds, TransitionTiming.Window outWindow) {
+        ClipAnimationFrame own = inOutFrame(clip, outputTimeSeconds, outWindow);
+        if (clip.velocityEffect == null || clip.type != ClipType.VIDEO) return own;
+        com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap map = clip.timeMap();
+        if (map.isIdentity()) return own;
+        return own.merged(VelocityEffect.frame(clip.velocityEffect, map::speedAt, Math.max(0f, Math.min(clip.duration, outputTimeSeconds - clip.startTime))));
+    }
+
+    /** The clip's In / Out animation alone. */
+    private ClipAnimationFrame inOutFrame(Clip clip, float outputTimeSeconds, TransitionTiming.Window outWindow) {
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
         ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
         if (inDef == null && outDef == null) return ClipAnimationFrame.NEUTRAL;
@@ -1297,6 +1310,9 @@ public class OpenGLEdit {
         if (clip.hasChromaKeys() && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE)) {
             command.chromaKeys = com.vanvatcorporation.doubleclips.data.editing.ChromaKey.pack(clip, outputTimeSeconds);
         }
+        if (!isText) command.grade = ColorGrade.look(clip.colorGrade, outputTimeSeconds - clip.startTime);
+        if (command.grade != null && box[1] != 0) command.grade.aspect = Math.abs(box[0] / box[1]);
+        command.frameBlend = clip.hasOpticalFlow() && clip.opticalFlow.blends();
         if (clip.type == ClipType.VIDEO && clip.hasMotionBlur()) {
             float length = Math.max(0f, Math.min(1f, readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.MotionBlur) / 100f));
             command.motionBlur = length;

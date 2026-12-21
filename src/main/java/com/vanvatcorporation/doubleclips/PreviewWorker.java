@@ -511,6 +511,13 @@ public final class PreviewWorker {
                             log("Ignoring an unusable live mask edit: " + e);
                         }
                         break;
+                    case "livegrade":
+                        try {
+                            applyLiveGrade(cmd);
+                        } catch (RuntimeException e) {
+                            log("Ignoring an unusable live colour edit: " + e);
+                        }
+                        break;
                     case "livechroma":
                         try {
                             applyLiveChroma(cmd);
@@ -581,6 +588,17 @@ public final class PreviewWorker {
             list.add(m);
         }
         track.clips.get(clipIndex).masks = list.isEmpty() ? null : list;
+    }
+
+    /** Like {@link #applyLiveMasks}, for the Adjust tab: the clip's whole colour grading is replaced in the worker's copy. */
+    private static void applyLiveGrade(JsonObject cmd) {
+        Timeline tl = timeline;
+        if (tl == null) return;
+        int trackIndex = cmd.get("track").getAsInt(), clipIndex = cmd.get("clip").getAsInt();
+        if (trackIndex < 0 || trackIndex >= tl.tracks.size()) return;
+        Track track = tl.tracks.get(trackIndex);
+        if (clipIndex < 0 || clipIndex >= track.clips.size()) return;
+        track.clips.get(clipIndex).colorGrade = GSON.fromJson(cmd.get("grade"), ColorGrade.class);
     }
 
     /** Like {@link #applyLiveMasks}, for a chroma-key slider: the clip's whole key list is replaced in the worker's copy. */

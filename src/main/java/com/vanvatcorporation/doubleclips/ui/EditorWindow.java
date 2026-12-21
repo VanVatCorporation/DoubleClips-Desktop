@@ -98,6 +98,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     @Override
     public void syncPreview() { timelineRenderer.syncWorker(currentTime); }
     @Override
+    public void showLiveGrade(Clip clip, com.vanvatcorporation.doubleclips.ColorGrade grade) { timelineRenderer.showLiveGrade(clip, grade, currentTime); }
+    @Override
     public void showLiveChromaKeys(Clip clip, java.util.List<com.vanvatcorporation.doubleclips.data.editing.ChromaKey> keys) {
         timelineRenderer.showLiveChromaKeys(clip, keys, currentTime);
     }
@@ -515,6 +517,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     @Override public Clip getSelectedClip() { return selectedClip; }
     @Override public void editClipCrop(Clip clip) { new ClipCropDialog(this, clip).show(); }
+    @Override public void editMotionTracking(Clip clip) { MotionTrackWindow.open(this, clip); }
     @Override public java.util.List<Clip> getSelectedClips() { return new java.util.ArrayList<>(selectedClips); }
     @Override public Track getSelectedTrack() { return selectedTrack; }
     @Override public Clip getSelectedTransitionSourceClip() {
@@ -2623,6 +2626,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             @Override public void commit(String name, Runnable redo, Runnable undo) { executePropertyChange(name, redo, undo); }
             @Override public String fontsDirectory() { return com.vanvatcorporation.doubleclips.TextStyle.fontsDirOf(project); }
             @Override public MaskEditState maskEdit() { return maskEditState; }
+            @Override public boolean moveTracked(Clip clip, double dx, double dy, double scaleX, double scaleY) {
+                return MotionTrackWindow.moveTracked(EditorWindow.this, clip, dx, dy, scaleX, scaleY);
+            }
             @Override public void clipChanged(Clip clip) {
                 if (clip.viewRef instanceof ClipNode cn) {
                     cn.updateKeyframes(pixelsPerSecond);
@@ -4806,6 +4812,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         executePropertyChange("Clear Keyframes", () -> {
             clip.videoProperties = new VideoProperties(lookNow);
             clip.keyframes.keyframes.clear();
+            clip.motionTracking = null;   // what it followed with is gone
             if (clip.viewRef instanceof ClipNode cn) {
                 cn.clearKeyframeKnots();
             }
@@ -5416,6 +5423,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         MenuItem crop = new MenuItem(I18n.t("Crop / Zoom / Pan..."));
         crop.setDisable(selectedClip == null || !pictures.contains(selectedClip));
         crop.setOnAction(e -> editClipCrop(selectedClip));
+        MenuItem tracking = new MenuItem(I18n.t("Motion tracking..."));
+        tracking.setDisable(selectedClips.size() != 1 || !com.vanvatcorporation.doubleclips.MotionTrackApply.canFollow(selectedClip));
+        tracking.setOnAction(e -> editMotionTracking(selectedClip));
         MenuItem freeze = new MenuItem(I18n.t("Freeze frame"));
         freeze.setDisable(!FreezeFrameCommand.canFreeze(selectedClip, currentTime) || selectedClips.size() != 1);
         freeze.setOnAction(e -> handleFreezeFrame());
@@ -5432,7 +5442,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         rotate.setDisable(pictures.isEmpty());
         rotate.setOnAction(e -> handleRotate90());
         menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), group, ungroup, join,
-                new SeparatorMenuItem(), crop, freeze, reverse, mirrorH, mirrorV, rotate,
+                new SeparatorMenuItem(), crop, tracking, freeze, reverse, mirrorH, mirrorV, rotate,
                 new SeparatorMenuItem(), exportClip, importClip);
         menu.show(anchor, screenX, screenY);
     }

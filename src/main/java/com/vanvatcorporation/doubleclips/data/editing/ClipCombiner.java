@@ -203,9 +203,11 @@ public final class ClipCombiner {
             out.add(new Difference("Background", null));
         }
         if (!Objects.equals(json(left.clipEffect), json(right.clipEffect))) out.add(new Difference("Clip effect", null));
-        if (!Objects.equals(json(left.opticalFlow), json(right.opticalFlow)) || !Objects.equals(json(left.motionBlur), json(right.motionBlur))) {
+        if (!Objects.equals(json(left.opticalFlow), json(right.opticalFlow)) || !Objects.equals(json(left.motionBlur), json(right.motionBlur))
+                || !Objects.equals(left.velocityEffect, right.velocityEffect)) {
             out.add(new Difference("Motion", null));
         }
+        if (!sameGrade(left, right)) out.add(new Difference("Color grading", null));
         if (!Objects.equals(emptyToNull(left.additionalFFmpegCommand), emptyToNull(right.additionalFFmpegCommand))) {
             out.add(new Difference("Custom FFmpeg command", null));
         }
@@ -272,6 +274,7 @@ public final class ClipCombiner {
         AudioFx.migrate(left);
         AudioFx.migrate(right);
         Clip m = new Clip(left);
+        m.motionTracking = null;   // the keyframes stay; they are no longer one clip's track
         m.startTime = left.startTime;
         // the joined clip fades in like the first piece and out like the second
         m.audioFadeOut = right.audioFadeOut;
@@ -291,6 +294,9 @@ public final class ClipCombiner {
             m.removeBackgroundShift = right.removeBackgroundShift;
             m.removeBackgroundSharpness = right.removeBackgroundSharpness;
             m.clipEffect = right.clipEffect == null ? null : new EffectTemplate(right.clipEffect);
+            m.velocityEffect = right.velocityEffect;
+            m.colorGrade = com.vanvatcorporation.doubleclips.ColorGrade.copy(right.colorGrade);
+            if (m.colorGrade != null) m.colorGrade.shiftKeys(right.startTime - left.startTime);
             m.opticalFlow = right.opticalFlow == null ? null : new ClipOpticalFlow(right.opticalFlow);
             m.motionBlur = right.motionBlur == null ? null : new ClipMotionBlur(right.motionBlur);
             m.additionalFFmpegCommand = right.additionalFFmpegCommand;
@@ -492,5 +498,17 @@ public final class ClipCombiner {
             target.keys = unique;
         }
         return out;
+    }
+
+    /** The two halves of a split clip hold the same keyframes, each counted from its own start. */
+    private static boolean sameGrade(Clip left, Clip right) {
+        com.vanvatcorporation.doubleclips.ColorGrade r = com.vanvatcorporation.doubleclips.ColorGrade.copy(right.colorGrade);
+        if (r == null || left.colorGrade == null) return r == left.colorGrade;
+        if (!r.isKeyed() || !left.colorGrade.isKeyed()) return com.vanvatcorporation.doubleclips.ColorGrade.same(left.colorGrade, r);
+        r.shiftKeys(right.startTime - left.startTime);
+        for (String s : com.vanvatcorporation.doubleclips.ColorGrade.SLIDERS) {
+            for (float t = 0; t <= left.duration + right.duration; t += 0.25f) if (Math.abs(r.at(s, t) - left.colorGrade.at(s, t)) > 0.5f) return false;
+        }
+        return com.vanvatcorporation.doubleclips.ColorGrade.same(left.colorGrade.frozenAt(0), r.frozenAt(0));
     }
 }

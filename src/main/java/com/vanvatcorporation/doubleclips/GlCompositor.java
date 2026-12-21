@@ -260,6 +260,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             "uniform float uContrast;\n" +
             "uniform float uExposure;\n" + // iOS "exposure" channel: colour multiplier, 1 = none
             CHROMA_KEY_DECLS +
+            GradeGl.declarations("texture(uTex, at)").replace("texture2D(", "texture(") +
             "out vec4 fragColor;\n" +
             "vec2 unfoldSourceQuadPos(vec2 q) {\n" +
             "    float srcY = clamp((q.y + 1.0) / uUnfoldHeight - 1.0, -1.0, 1.0);\n" +
@@ -278,6 +279,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             "    if (uCrop.x > 1.0001) sampleUv = (sampleUv - 0.5) / uCrop.x + 0.5 + uCrop.yz;\n" +
             "    vec4 color = texture(uTex, sampleUv);\n" +
             "    if (uKeyCount > 0) color = applyChromaKeys(color, sampleUv);\n" + // chroma keys first: the grade and masks act on what stays
+            "    if (uGradeOn > 0.5) color.rgb = applyGrade(color.rgb, sampleUv, vQuadPos * 0.5 + 0.5);\n" +
             "    vec3 rgb = color.rgb;\n" +
             "    float y = dot(rgb, vec3(0.299, 0.587, 0.114));\n" +
             "    float u = dot(rgb, vec3(-0.14713, -0.28886, 0.43600));\n" +
@@ -638,7 +640,10 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     private final int program;
     private final int uMvpLoc, uCropLoc, uOpacityLoc, uTexLoc, uHueLoc, uSaturationLoc, uBrightnessLoc, uTemperatureLoc;
     private final int uUnfoldActiveLoc, uUnfoldTopXLoc, uUnfoldBottomXLoc, uUnfoldHeightLoc, uContrastLoc, uExposureLoc,
-            uMaskCountLoc, uBoxSizeLoc, uMaskALoc, uMaskBLoc, uMaskCLoc, uKeyCountLoc, uKeyColorLoc, uKeyParamLoc;
+            uMaskCountLoc, uBoxSizeLoc, uMaskALoc, uMaskBLoc, uMaskCLoc, uKeyCountLoc, uKeyColorLoc, uKeyParamLoc,
+            uGradeOnLoc, uGradeTableLoc, uGradeFxLoc, uGradeMaskALoc, uGradeMaskBLoc, uGradePlaceLoc;
+    /** A texture per colour table in use, the last ones only. */
+    private final java.util.LinkedHashMap<byte[], Integer> gradeTables = new java.util.LinkedHashMap<>(16, 0.75f, true);
     private final int vao, vbo;
 
     /** A canvas-sized offscreen colour target (FBO + texture). */
@@ -715,6 +720,12 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         uKeyCountLoc = glGetUniformLocation(program, "uKeyCount");
         uKeyColorLoc = glGetUniformLocation(program, "uKeyColor");
         uKeyParamLoc = glGetUniformLocation(program, "uKeyParam");
+        uGradeOnLoc = glGetUniformLocation(program, "uGradeOn");
+        uGradeTableLoc = glGetUniformLocation(program, "uGradeTable");
+        uGradeFxLoc = glGetUniformLocation(program, "uGradeFx");
+        uGradeMaskALoc = glGetUniformLocation(program, "uGradeMaskA");
+        uGradeMaskBLoc = glGetUniformLocation(program, "uGradeMaskB");
+        uGradePlaceLoc = glGetUniformLocation(program, "uGradePlace");
 
         vao = glGenVertexArrays();
         glBindVertexArray(vao);
@@ -805,7 +816,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         boolean made = false;
         try {
             if (gl.flow == null) gl.flow = opticalFlow.createState(gl.width, gl.height, gl.texture);
-            opticalFlow.render(gl.flow, pairId, prev, next, alpha, interpolate, blur);
+            opticalFlow.render(gl.flow, pairId, prev, next, alpha, interpolate, cmd.frameBlend, blur);
             made = true;
         } catch (RuntimeException e) {
             opticalFlowBroken = true; // a GPU that can't do it: every clip draws its nearer frame from now on
@@ -890,8 +901,48 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             glUniform1i(uKeyCountLoc, 0);
         }
 
+        setGrade(cmd.grade);
+
         GlTrace.pass("compositor: draw");
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    /** The clip's colour grading; like the masks, every draw says so (0 = none). */
+    private void setGrade(ColorGrade.Look look) {
+        glUniform1i(uGradeTableLoc, 1);   // never the unit of the clip's picture, even when unused
+        glUniform1f(uGradeOnLoc, look == null ? 0f : look.table == null ? 1f : 2f);
+        if (look == null) return;
+        glUniform4fv(uGradeFxLoc, look.fx);
+        float[] m = look.maskNumbers();
+        glUniform4f(uGradeMaskALoc, m[0], m[1], m[2], m[3]);
+        glUniform4f(uGradeMaskBLoc, m[4], m[5], m[6], m[7]);
+        glUniform2f(uGradePlaceLoc, look.aspect, look.seed);
+        if (look.table == null) return;
+        glActiveTexture(GL_TEXTURE1);
+        Integer known = gradeTables.get(look.table);
+        if (known != null) {
+            glBindTexture(GL_TEXTURE_2D, known);
+        } else {
+            int tex;
+            if (gradeTables.size() >= 12) {   // the one unused the longest makes room
+                java.util.Iterator<java.util.Map.Entry<byte[], Integer>> it = gradeTables.entrySet().iterator();
+                tex = it.next().getValue();
+                it.remove();
+            } else {
+                tex = glGenTextures();
+            }
+            gradeTables.put(look.table, tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            ByteBuffer data = ByteBuffer.allocateDirect(look.table.length).put(look.table);
+            data.flip();
+            int n = ColorGrade.BAKED;
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, n * n, n, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+        }
+        glActiveTexture(GL_TEXTURE0);
     }
 
     // ---- offscreen layers, transition blend, blur --------------------------------------
@@ -1848,6 +1899,8 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             surfaceWriter.close();
             surfaceWriter = null;
         }
+        for (int t : gradeTables.values()) glDeleteTextures(t);
+        gradeTables.clear();
         for (GlTarget t : scratch) {
             if (t != null) {
                 glDeleteTextures(t.texture);

@@ -30,10 +30,10 @@ import javafx.stage.Window;
 import java.util.Optional;
 
 /**
- * The "Motion" tab of a video clip (CapCut's Optical flow and Motion blur): both are switches with their own controls.
+ * The "Motion" tab of a video clip (Smooth slow-mo and Motion blur): both are switches with their own controls.
  *
  * <ul>
- * <li><b>Optical flow</b>: the frame rate the clip's in-between frames are made at, typed (any positive number, no upper limit).
+ * <li><b>Smooth slow-mo</b>: how the in-between frames are made (frame blending or optical flow) and the frame rate the clip's in-between frames are made at, typed (any positive number, no upper limit).
  *     When it is above the project's frame rate a dialog says the extra frames can't be shown, with OK (keep) and Change (the
  *     project's frame rate becomes the highest optical flow rate among the clips, through the same path as the video settings).</li>
  * <li><b>Motion blur</b>: Blur and Blend (0 ... 100, each with the keyframe diamond like every other slider: the
@@ -87,9 +87,9 @@ final class MotionSection {
     private VBox opticalFlowBlock(Clip clip) {
         VBox b = new VBox(10);
         opticalBusy = busyLabel();
-        b.getChildren().add(header(I18n.t("Optical flow"), clip.hasOpticalFlow(), opticalBusy, now -> setOpticalFlow(clip, now)));
+        b.getChildren().add(header(I18n.t("Smooth slow-mo"), clip.hasOpticalFlow(), opticalBusy, now -> setOpticalFlow(clip, now)));
         if (!clip.hasOpticalFlow()) {
-            b.getChildren().add(note(I18n.t("Makes smooth in-between frames when the clip is slowed down, by following how things move.")));
+            b.getChildren().add(note(I18n.t("Makes smooth in-between frames when the clip is slowed down.")));
             return b;
         }
         TextField fps = new TextField(ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()));
@@ -106,19 +106,34 @@ final class MotionSection {
             }
             if (Math.abs(typed - live) < 1e-4f) return;
             Window owner = windowOf(fps);
-            commitChange(clip, "Change Optical Flow Frame Rate", () -> clip.opticalFlow.fps = typed);
+            commitChange(clip, "Change Smooth Slow-mo Frame Rate", () -> clip.opticalFlow.fps = typed);
             askAboutProjectRate(clip, owner);
         });
+        b.getChildren().add(row(I18n.t("Method"), methodBox(clip.opticalFlow.blends(), blend -> {
+            if (clip.opticalFlow != null && clip.opticalFlow.blends() != blend) commitChange(clip, "Change Smooth Slow-mo Method", () -> clip.opticalFlow.setBlends(blend));
+        })));
         b.getChildren().add(row(I18n.t("Frame rate (fps)"), fps));
+        b.getChildren().add(note(I18n.t(clip.opticalFlow.blends() ? "Each new frame is a mix of the two nearest frames: quick to make, a little soft. Slow the clip down to see it."
+                : "Frames are made by following how things move between two source frames. Slow the clip down to see it.")));
         b.getChildren().add(note("The project plays at " + context.getVideoSettings().frameRate + " fps. The FFmpeg export makes these frames "
                 + "with minterpolate; the preview and the OpenGL export follow."));
         return b;
     }
 
+    /** The two ways to make the in-between frames. */
+    private static ComboBox<String> methodBox(boolean blends, java.util.function.Consumer<Boolean> onPick) {
+        ComboBox<String> how = new ComboBox<>();
+        how.getItems().addAll(I18n.t("Frame blending (faster)"), I18n.t("Optical flow (better quality)"));
+        how.getSelectionModel().select(blends ? 0 : 1);
+        how.setMaxWidth(Double.MAX_VALUE);
+        how.setOnAction(e -> onPick.accept(how.getSelectionModel().getSelectedIndex() == 0));
+        return how;
+    }
+
     private void setOpticalFlow(Clip clip, boolean on) {
         if (on == clip.hasOpticalFlow()) return;
         Window owner = windowOfPane();
-        commitChange(clip, on ? "Switch On Optical Flow" : "Switch Off Optical Flow", () -> {
+        commitChange(clip, on ? "Switch On Smooth Slow-mo" : "Switch Off Smooth Slow-mo", () -> {
             if (clip.opticalFlow == null) clip.opticalFlow = new ClipOpticalFlow();
             clip.opticalFlow.enabled = on;
         });
@@ -141,12 +156,12 @@ final class MotionSection {
                 ButtonType cancel = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
                 ButtonType change = new ButtonType("Change to " + target + " fps", ButtonBar.ButtonData.OK_DONE);
                 Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
-                        "This clip's optical flow makes " + ClipOpticalFlow.format(clip.opticalFlow.effectiveFps())
+                        "This clip's smooth slow-mo makes " + ClipOpticalFlow.format(clip.opticalFlow.effectiveFps())
                                 + " frames per second, but the project plays at " + project + " fps, so the extra frames will not be shown.\n\n"
-                                + "Change the project to " + target + " fps, the highest optical flow rate among your clips? "
+                                + "Change the project to " + target + " fps, the highest smooth slow-mo rate among your clips? "
                                 + "Cancel keeps it at " + project + " fps.",
                         change, cancel);
-                alert.setTitle(I18n.t("Optical flow"));
+                alert.setTitle(I18n.t("Smooth slow-mo"));
                 alert.setHeaderText(I18n.t("The project frame rate is lower"));
                 if (owner != null) alert.initOwner(owner);
                 Optional<ButtonType> answer = alert.showAndWait();

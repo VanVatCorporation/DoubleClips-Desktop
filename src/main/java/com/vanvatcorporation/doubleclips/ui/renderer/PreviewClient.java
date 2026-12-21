@@ -305,6 +305,15 @@ public final class PreviewClient {
                 + ",\"playing\":false}");
     }
 
+    /** The Adjust tab in flight: streams one clip's whole colour grading (null = none) and asks for a frame. */
+    public void requestLiveGrade(int trackIndex, int clipIndex, com.vanvatcorporation.doubleclips.ColorGrade grade, float timeSeconds) {
+        if (failed || closing) return;
+        lastTimelineJson = null; // the worker's copy is about to differ from the editor's
+        send("{\"cmd\":\"livegrade\",\"track\":" + trackIndex + ",\"clip\":" + clipIndex + ",\"grade\":" + GSON.toJson(grade) + "}");
+        lastRenderNanos = System.nanoTime();
+        send("{\"cmd\":\"render\",\"seq\":" + seq.incrementAndGet() + ",\"t\":" + timeSeconds + ",\"playing\":false}");
+    }
+
     // ── picker tiles (made by the worker's real renderer, see TileRenderer) ──────────────────
 
     private static final class PendingTile {

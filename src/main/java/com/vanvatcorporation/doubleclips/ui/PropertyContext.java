@@ -33,6 +33,8 @@ public interface PropertyContext {
     default void applyReverse(Clip clip) {}
     /** Opens the internal crop / zoom / pan dialog for one clip (clip-level, not the media file). */
     default void editClipCrop(Clip clip) {}
+    /** Opens the motion tracking window: the clip follows an object in a video clip it overlaps. */
+    default void editMotionTracking(Clip clip) {}
     /** A slider drag: shows {@code props} for the clip in the preview without committing ({@code keyIndex} -1 = no keyframe). */
     default void showLiveProperties(Clip clip, com.vanvatcorporation.doubleclips.data.editing.VideoProperties props, int keyIndex) {}
     void executePropertyChange(String name, Runnable redo, Runnable undo);
@@ -59,6 +61,8 @@ public interface PropertyContext {
     /** A chroma-key slider is being dragged: shows {@code keys} (the clip's whole list as the drag would commit it) in the preview without committing. */
     void showLiveChromaKeys(com.vanvatcorporation.doubleclips.data.editing.Clip clip,
                             java.util.List<com.vanvatcorporation.doubleclips.data.editing.ChromaKey> keys);
+    /** An Adjust slider, wheel or point is being dragged: shows the clip with {@code grade} in the preview without committing. */
+    default void showLiveGrade(Clip clip, com.vanvatcorporation.doubleclips.ColorGrade grade) {}
     /**
      * The eyedropper: the next click on the preview hands {@code onPicked} the colour of the pixel clicked (the frame as shown,
      * every layer composited). Returns false when there is no preview picture to pick from. One shot: it ends with the click

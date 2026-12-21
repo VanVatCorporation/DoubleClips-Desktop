@@ -27,6 +27,8 @@ public class PropertyPanel extends VBox {
     private final ClipEffectSection clipEffectSection;
     private final BackgroundSection backgroundSection;
     private final MotionSection motionSection;
+    private final SpeedSection speedSection;
+    private final ColorSection colorSection;
     private final EffectStrengthRow effectStrengthRow;
     private final AudioVolumeRow audioVolumeRow;
     private final AudioSection audioSection;
@@ -35,10 +37,12 @@ public class PropertyPanel extends VBox {
     private enum Tab {
         PROPERTIES("Properties", org.kordamp.ikonli.materialdesign2.MaterialDesignT.TUNE_VARIANT),
         AUDIO("Audio", org.kordamp.ikonli.materialdesign2.MaterialDesignW.WAVEFORM),
+        ADJUST("Adjust", org.kordamp.ikonli.materialdesign2.MaterialDesignP.PALETTE_OUTLINE),
         MASK("Mask", org.kordamp.ikonli.materialdesign2.MaterialDesignS.SELECTION_ELLIPSE),
         BLEND("Blend", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CIRCLE_HALF_FULL),
         EFFECT("Effect", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CREATION),
         BACKGROUND("Background", org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAYERS_OUTLINE),
+        SPEED("Speed", org.kordamp.ikonli.materialdesign2.MaterialDesignS.SPEEDOMETER),
         MOTION("Motion", org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOTION_PLAY_OUTLINE),
         ANIMATION("Animation", org.kordamp.ikonli.materialdesign2.MaterialDesignA.ANIMATION_PLAY_OUTLINE);
         final String title;
@@ -58,6 +62,8 @@ public class PropertyPanel extends VBox {
         this.clipEffectSection = new ClipEffectSection(context);
         this.backgroundSection = new BackgroundSection(context);
         this.motionSection = new MotionSection(context);
+        this.speedSection = new SpeedSection(context);
+        this.colorSection = new ColorSection(context);
         this.effectStrengthRow = new EffectStrengthRow(context);
         this.audioVolumeRow = new AudioVolumeRow(context);
         this.audioSection = new AudioSection(context);
@@ -93,13 +99,16 @@ public class PropertyPanel extends VBox {
             available.addAll(java.util.Arrays.asList(Tab.values()));
             // Chroma keys and the cut-out work on a picture: not on text
             if (clip.type == ClipType.TEXT) available.remove(Tab.BACKGROUND);
+            if (!ColorSection.supports(clip)) available.remove(Tab.ADJUST);
             // Optical flow and motion blur follow a video's own motion: video clips only
             if (clip.type != ClipType.VIDEO) available.remove(Tab.MOTION);
+            if (!SpeedSection.supports(clip)) available.remove(Tab.SPEED);
             // The audio tab is for clips that carry sound
             if (clip.type != ClipType.VIDEO || !clip.isClipHasAudio()) available.remove(Tab.AUDIO);
         } else {
             available.add(Tab.PROPERTIES);
             if (clip.type == ClipType.AUDIO) available.add(Tab.AUDIO);
+            if (SpeedSection.supports(clip)) available.add(Tab.SPEED);
             available.add(Tab.ANIMATION);
         }
         if (!available.contains(activeTab)) activeTab = Tab.PROPERTIES;
@@ -183,10 +192,12 @@ public class PropertyPanel extends VBox {
         switch (activeTab) {
             case AUDIO: buildAudioTab(selectedClip); return;
             case MASK: buildMaskTab(selectedClip); return;
+            case ADJUST: getChildren().addAll(tabTitle(I18n.t("Adjust")), colorSection.build(selectedClip)); return;
             case BLEND: buildBlendTab(selectedClip); return;
             case EFFECT: buildClipEffectTab(selectedClip); return;
             case BACKGROUND: buildBackgroundTab(selectedClip); return;
             case MOTION: buildMotionTab(selectedClip); return;
+            case SPEED: getChildren().addAll(tabTitle(I18n.t("Speed curve")), speedSection.build(selectedClip)); return;
             case ANIMATION: buildAnimationTab(selectedClip); return;
             default: break;
         }

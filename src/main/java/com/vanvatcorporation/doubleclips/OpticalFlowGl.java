@@ -99,6 +99,8 @@ final class OpticalFlowGl {
         int finalTex;
         /** The pair whose frames are in texA / texB (mipmapped), and whether they are. */
         long uploadedPair = Long.MIN_VALUE;
+        /** The pair the pyramid was built for (frame blending uploads without building it). */
+        long pyramidPair = Long.MIN_VALUE;
         /** The pair seen last and whether it is a scene cut. */
         long cutPair = Long.MIN_VALUE;
         boolean cut;
@@ -140,7 +142,7 @@ final class OpticalFlowGl {
     private int uDSrc, uDHorizontal;
     private int uLA, uLB, uLFlow, uLAlpha, uLWin, uLLambda, uLMaxStep;
     private int uNFlow;
-    private int uCA, uCB, uCFlow, uCAlpha, uCCostLo, uCCostHi, uCIncLo, uCIncHi, uCRatioLo, uCRatioHi, uCTapGap;
+    private int uCA, uCB, uCFlow, uCAlpha, uCCostLo, uCCostHi, uCIncLo, uCIncHi, uCRatioLo, uCRatioHi, uCTapGap, uCPlain;
     private int uMSrc, uMSharp, uMFlow, uMLength, uMDirection, uMBlend, uMCostLo, uMCostHi, uMMaxTaps;
 
     /** @param flowSide the long side, in pixels, of the finest level of the motion pyramid (see {@link OpticalFlowMath}) */
@@ -192,6 +194,7 @@ final class OpticalFlowGl {
             uCRatioLo = glGetUniformLocation(composeProgram, "uRatioLo");
             uCRatioHi = glGetUniformLocation(composeProgram, "uRatioHi");
             uCTapGap = glGetUniformLocation(composeProgram, "uTapGap");
+            uCPlain = glGetUniformLocation(composeProgram, "uPlain");
             uMSrc = glGetUniformLocation(streakProgram, "uSrc");
             uMSharp = glGetUniformLocation(streakProgram, "uSharp");
             uMFlow = glGetUniformLocation(streakProgram, "uFlow");
@@ -274,7 +277,7 @@ final class OpticalFlowGl {
      * two frames is used (for a clip that has motion blur but no optical flow). {@code blur} (or null) then smears the picture
      * along that motion. Changes the framebuffer, viewport, blend state and bound textures: the caller puts them back.
      */
-    void render(State s, long pairId, ByteBuffer prev, ByteBuffer next, double alpha, boolean interpolate, Blur blur) {
+    void render(State s, long pairId, ByteBuffer prev, ByteBuffer next, double alpha, boolean interpolate, boolean blendOnly, Blur blur) {
         OpticalFlowMath.Mode mode = interpolate ? OpticalFlowMath.modeFor(alpha) : OpticalFlowMath.Mode.SECOND;
         if (s.cutPair != pairId) {
             s.cutPair = pairId;
@@ -287,7 +290,7 @@ final class OpticalFlowGl {
             if (mode == OpticalFlowMath.Mode.MIX) mode = alpha < 0.5 ? OpticalFlowMath.Mode.FIRST : OpticalFlowMath.Mode.SECOND;
         }
         long kind = mode == OpticalFlowMath.Mode.FIRST ? 0 : mode == OpticalFlowMath.Mode.SECOND ? 1 : 2 + (long) (alpha * 10000.0);
-        long blurSignature = blur == null ? 0 : blur.signature();
+        long blurSignature = (blur == null ? 0 : blur.signature()) * 2 + (blendOnly ? 1 : 0);
         if (s.contentPair == pairId && s.contentKind == kind && s.contentBlur == blurSignature) return; // paused redraw: it is there
 
         if (blur == null && mode != OpticalFlowMath.Mode.MIX) {
@@ -301,23 +304,28 @@ final class OpticalFlowGl {
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, view);
             }
         } else {
+            boolean needsFlow = !blendOnly || blur != null;   // blending alone needs no motion
             if (s.uploadedPair != pairId) {
                 upload(s.texA, s, prev);
                 upload(s.texB, s, next);
-                buildPyramid(s);
                 s.uploadedPair = pairId;
+                s.pyramidPair = Long.MIN_VALUE;
+            }
+            if (needsFlow && s.pyramidPair != pairId) {
+                buildPyramid(s);
+                s.pyramidPair = pairId;
             }
             glDisable(GL_BLEND);
             glBindVertexArray(vao);
             // the motion is looked for at the moment of the picture: A for the first frame, B for the second, between for a mix
-            runPyramid(s, mode == OpticalFlowMath.Mode.FIRST ? 0f : mode == OpticalFlowMath.Mode.SECOND ? 1f : (float) alpha);
+            if (needsFlow) runPyramid(s, mode == OpticalFlowMath.Mode.FIRST ? 0f : mode == OpticalFlowMath.Mode.SECOND ? 1f : (float) alpha);
             if (blur == null) {
-                compose(s, (float) alpha, s.outFbo);
+                compose(s, blendOnly, (float) alpha, s.outFbo);
             } else {
                 int base;
                 if (mode == OpticalFlowMath.Mode.MIX) {
                     ensureBase(s);
-                    compose(s, (float) alpha, s.baseFbo);
+                    compose(s, blendOnly, (float) alpha, s.baseFbo);
                     base = s.baseTex;
                 } else {
                     base = mode == OpticalFlowMath.Mode.FIRST ? s.texA : s.texB;
@@ -449,7 +457,7 @@ final class OpticalFlowGl {
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
-    private void compose(State s, float alpha, int targetFbo) {
+    private void compose(State s, boolean plain, float alpha, int targetFbo) {
         glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
         glViewport(0, 0, s.width, s.height);
         glUseProgram(composeProgram);
@@ -464,6 +472,7 @@ final class OpticalFlowGl {
         glUniform1f(uCRatioLo, RATIO_LO);
         glUniform1f(uCRatioHi, RATIO_HI);
         glUniform1f(uCTapGap, TAP_GAP);
+        glUniform1f(uCPlain, plain ? 1f : 0f);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, s.texA);
         glActiveTexture(GL_TEXTURE1);

@@ -18,7 +18,8 @@ uniform float uIncLo;
 uniform float uIncHi;
 uniform float uRatioLo;    // disagreement of the pulled pictures relative to that of the frames themselves
 uniform float uRatioHi;
-uniform float uTapGap;     // spacing of the taps for that, in output pixels
+uniform float uTapGap;
+uniform float uPlain;   // 1 = frame blending: always the plain mix     // spacing of the taps for that, in output pixels
 
 in vec2 vUV;
 out vec4 outColor;
@@ -48,5 +49,5 @@ void main() {
         }
     }
     bad = max(bad, smoothstep(uRatioLo, uRatioHi, resWarped / (resPlain + 0.04)));
-    outColor = mix(warped, plain, bad);
+    outColor = mix(warped, plain, max(bad, uPlain));
 }

@@ -467,6 +467,8 @@ public class FFmpegEdit {
                     }
 
 
+                    if (!templateSettings.isTemplateCommand) filterComplex.append(gradeFilters(clip));
+
                     // Let simulating 4 keyframe type in opacity for example:
                     // K #1: 1 at 1s
                     // K #2: 0 at 2s
@@ -1031,7 +1033,8 @@ public class FFmpegEdit {
         StringBuilder sb = new StringBuilder(curved != null ? "setpts='" + curved + "'" : "setpts='(PTS-STARTPTS)/" + speedExpr + "'");
         if (flow) {
             sb.append(",minterpolate=fps=")
-                    .append(com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()));
+                    .append(com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()))
+                    .append(clip.opticalFlow.blends() ? ":mi_mode=blend" : "");
         }
         sb.append(blur).append(",setpts='PTS+").append(shift).append("'");
         return sb.toString();
@@ -1081,6 +1084,39 @@ public class FFmpegEdit {
     }
 
     /**
+     * The clip's colour grading as filters, each followed by a comma ("" = none): the colours as a .cube table, the rest with ffmpeg's
+     * nearest filters. A picture gets the colours only, because those other filters would lose its transparent parts.
+     */
+    private static String gradeFilters(Clip clip) {
+        if (clip.type != ClipType.VIDEO && clip.type != ClipType.IMAGE) return "";
+        ColorGrade.Look look = ColorGrade.look(clip.colorGrade, 0);
+        if (look == null) return "";
+        StringBuilder out = new StringBuilder();
+        boolean video = clip.type == ClipType.VIDEO;
+        if (video && look.fx[0] > 0) out.append(String.format(java.util.Locale.US, "unsharp=5:5:%.3f,", look.fx[0] * 1.5f));
+        if (video && look.fx[1] > 0) out.append(String.format(java.util.Locale.US, "unsharp=23:23:%.3f,", look.fx[1] * 0.7f));
+        if (look.table != null) {
+            try {
+                java.io.File dir = new java.io.File(System.getProperty("java.io.tmpdir"), "doubleclips-colour");
+                dir.mkdirs();
+                java.io.File file = new java.io.File(dir, Integer.toHexString(java.util.Arrays.hashCode(look.table)) + ".cube");
+                if (!file.isFile()) {
+                    java.io.File part = java.io.File.createTempFile("table", ".part", dir);
+                    java.nio.file.Files.write(part.toPath(), ColorGrade.cube(look.table).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    if (!part.renameTo(file)) part.delete();
+                }
+                // inside a filter graph a Windows drive's colon needs escaping, and \ reads as an escape
+                out.append("lut3d=file='").append(file.getAbsolutePath().replace('\\', '/').replace(":", "\\:")).append("':interp=trilinear,");
+            } catch (java.io.IOException e) {
+                e.printStackTrace();   // the clip then keeps its own colours
+            }
+        }
+        if (video && look.fx[3] > 0) out.append(String.format(java.util.Locale.US, "vignette=angle=%.3f,", look.fx[3] * 0.9f));
+        if (video && look.fx[2] > 0) out.append("noise=alls=").append(Math.round(look.fx[2] * 35)).append(":allf=t,");
+        return out.toString();
+    }
+
+    /**
      * Human-readable list of clip animations (or parts of them) the FFmpeg export will NOT reproduce:
      * an animation id that isn't installed, or channels FFmpeg can't express (see
      * ClipAnimationFFmpeg.SUPPORTED), plus clip masks (OpenGL only). Empty = the FFmpeg export plays every animation in full.
@@ -1117,6 +1153,13 @@ public class FFmpegEdit {
                 }
                 if (clip.blendMode != null && clip.blendMode != com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.NORMAL) {
                     found.add("Clip blend modes are skipped (only the OpenGL export draws them; FFmpeg draws those clips normally)");
+                }
+                if (clip.colorGrade != null && clip.colorGrade.enabled && clip.type != ClipType.AUDIO) {
+                    if (clip.colorGrade.mask != null) found.add("Color grading masks are skipped (only the OpenGL export draws them; FFmpeg grades the whole picture)");
+                    if (clip.colorGrade.isKeyed()) found.add("Color grading keyframes are skipped (only the OpenGL export plays them; FFmpeg uses the clip's first values)");
+                }
+                if (VelocityEffect.known(clip.velocityEffect) && clip.type == ClipType.VIDEO) {
+                    found.add("Velocity effects are skipped (only the OpenGL export draws them)");
                 }
                 if (clip.hasMotionBlur() && clip.type == ClipType.VIDEO) {
                     // The OpenGL engine streaks along the optical flow; FFmpeg can only blend interpolated sub-frames.
@@ -1215,7 +1258,9 @@ public class FFmpegEdit {
         // No keyframe holds it: it is just the clip's static value.
         if (holders.isEmpty()) return String.valueOf(clip.videoProperties.getValue(valueType));
 
-        String expr = keyframeExprFrom(holders, clip, startIndex, valueType);
+        String expr = startIndex == 0 && holders.size() > MAX_CHAINED_KEYS
+                ? searchedKeyframeExpr(holders, clip, valueType, 0, holders.size() - 1)
+                : keyframeExprFrom(holders, clip, startIndex, valueType);
 
         // The segments below only cover first..last keyframe; before the first one the property holds
         // that keyframe's value (the preview does the same). Keyframes at 0 need no extra branch.
@@ -1226,6 +1271,26 @@ public class FFmpegEdit {
                     + first.value.getValue(valueType) + "," + expr + ")";
         }
         return expr;
+    }
+
+    /** FFmpeg refuses an expression nested about 100 deep, and one if() per keyframe inside the last nests that deep (motion tracking). */
+    private static final int MAX_CHAINED_KEYS = 40;
+
+    /** Many keyframes: the segment is searched by halves, so the nesting only grows with the logarithm of their number. */
+    private static String searchedKeyframeExpr(List<Keyframe> keys, Clip clip, VideoProperties.ValueType valueType, int lo, int hi)
+    {
+        String timeUnit = keyframeTimeUnit(valueType), evalUnit = timeUnit.equals("n") ? "t" : timeUnit;
+        Keyframe prev = keys.get(lo), next = keys.get(hi);
+        if (hi - lo == 1) {
+            String segment = prev.value.getValue(valueType) == next.value.getValue(valueType) ? String.valueOf(prev.value.getValue(valueType))
+                    : generateEasing(prev, next, clip, valueType, evalUnit);
+            if (prev.easing != EasingType.NONE || hi != keys.size() - 1) return segment;
+            // "hold" never reaches the next value by itself: from the last keyframe on it is that one's
+            return getIfExpr(getConditionTwo(timeUnit, "<", String.valueOf(getTimeInTimebase(timeUnit, valueType, next, clip))), segment, String.valueOf(next.value.getValue(valueType)));
+        }
+        int mid = (lo + hi) >>> 1;
+        return getIfExpr(getConditionTwo(timeUnit, "<", String.valueOf(getTimeInTimebase(timeUnit, valueType, keys.get(mid), clip))),
+                searchedKeyframeExpr(keys, clip, valueType, lo, mid), searchedKeyframeExpr(keys, clip, valueType, mid, hi));
     }
 
     /** The time variable a property's expression is written in (see {@link #keyframeExprFrom}). */

@@ -240,8 +240,17 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public java.util.List<ChromaKey> chromaKeys;
     /** Frame interpolation of this clip (the Motion tab), see {@link ClipOpticalFlow}; null = off. Desktop only. */
     @Expose public ClipOpticalFlow opticalFlow;
+    /** The look that comes and goes with the clip's speed curve (see {@link com.vanvatcorporation.doubleclips.VelocityEffect}): its id, null = none. */
+    @Expose public String velocityEffect;
+    /** The Adjust tab: colour grading of a video or picture clip. null = none. */
+    @Expose public com.vanvatcorporation.doubleclips.ColorGrade colorGrade;
     /** Streaks along the clip's motion (the Motion tab), see {@link ClipMotionBlur}; null = off. Desktop only. */
     @Expose public ClipMotionBlur motionBlur;
+    /**
+     * The object in a video clip this clip follows (the Motion tracking window), see {@link com.vanvatcorporation.doubleclips.MotionTracking};
+     * null = none. Its position / scale keyframes are made from it, so nothing that draws the clip reads this. Same JSON on Android / iOS.
+     */
+    @Expose public com.vanvatcorporation.doubleclips.MotionTracking motionTracking;
     
     @Expose public AnimationClip inAnimation = null;
     @Expose public AnimationClip outAnimation = null;
@@ -359,8 +368,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.removeBackgroundWhole = other.removeBackgroundWhole;
         this.removeBackgroundStrokes = other.removeBackgroundStrokes;
         this.chromaKeys = ChromaKey.copyAll(other.chromaKeys);
+        this.velocityEffect = other.velocityEffect;
+        this.colorGrade = com.vanvatcorporation.doubleclips.ColorGrade.copy(other.colorGrade);
         this.opticalFlow = other.opticalFlow == null ? null : new ClipOpticalFlow(other.opticalFlow);
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
+        this.motionTracking = com.vanvatcorporation.doubleclips.MotionTracking.copy(other.motionTracking);
         this.isLockedForTemplate = other.isLockedForTemplate;
         this.templateGroup = other.templateGroup;
         this.groupId = other.groupId;
@@ -469,6 +481,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
             }
             keyframes.sortKeyframe();
         }
+        if (motionTracking != null && motionTracking.baseKeys != null) {
+            for (com.vanvatcorporation.doubleclips.MotionTracking.BaseKey k : motionTracking.baseKeys) k.time += delta;
+        }
+        if (colorGrade != null) colorGrade.shiftKeys(delta);
         if (masks != null) {
             for (ClipMask m : masks) {
                 if (m == null || m.keys == null) continue;

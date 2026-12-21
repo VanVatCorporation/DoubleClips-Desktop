@@ -14,6 +14,7 @@ public final class KeyframesSnapshot {
     private final VideoProperties statics;
     private final List<Keyframe> keys;
     private final List<Keyframe> states;
+    private com.vanvatcorporation.doubleclips.MotionTracking tracking;   // it made the position / scale keyframes: they go together
 
     private KeyframesSnapshot(VideoProperties statics, List<Keyframe> keys, List<Keyframe> states) {
         this.statics = statics;
@@ -25,11 +26,14 @@ public final class KeyframesSnapshot {
         List<Keyframe> keys = new ArrayList<>(clip.keyframes.keyframes);
         List<Keyframe> states = new ArrayList<>();
         for (Keyframe k : keys) states.add(new Keyframe(k));
-        return new KeyframesSnapshot(new VideoProperties(clip.videoProperties), keys, states);
+        KeyframesSnapshot s = new KeyframesSnapshot(new VideoProperties(clip.videoProperties), keys, states);
+        s.tracking = com.vanvatcorporation.doubleclips.MotionTracking.copy(clip.motionTracking);
+        return s;
     }
 
     public void restore(Clip clip) {
         clip.videoProperties = new VideoProperties(statics);
+        clip.motionTracking = com.vanvatcorporation.doubleclips.MotionTracking.copy(tracking);
         clip.keyframes.keyframes.clear();
         for (int i = 0; i < keys.size(); i++) {
             Keyframe k = keys.get(i);

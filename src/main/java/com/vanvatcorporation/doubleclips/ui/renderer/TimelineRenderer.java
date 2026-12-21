@@ -345,6 +345,14 @@ public class TimelineRenderer {
         client.requestLiveChroma(clip.trackIndex, clipIndex, keys, time);
     }
 
+    /** Shows an Adjust slider or point that is being dragged, without committing it; {@code grade} as the drag would leave it. */
+    public void showLiveGrade(Clip clip, com.vanvatcorporation.doubleclips.ColorGrade grade, float time) {
+        if (!streamsLiveToWorker(clip)) return;
+        lastTime = time;
+        int clipIndex = timeline.tracks.get(clip.trackIndex).clips.indexOf(clip);
+        if (clipIndex >= 0) client.requestLiveGrade(clip.trackIndex, clipIndex, grade, time);
+    }
+
     /** Puts values straight into the clip (the gizmo's commit, undo/redo and cancel use this). */
     public static void writeProperties(Clip clip, VideoProperties props, int keyIndex) {
         // Each property goes where it lives: into that keyframe when it holds it, into the static

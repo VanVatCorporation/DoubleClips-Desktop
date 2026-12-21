@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui.renderer;
 
+import com.vanvatcorporation.doubleclips.MotionTrackApply;
 import com.vanvatcorporation.doubleclips.constants.Constants;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
@@ -66,6 +67,11 @@ public final class PreviewGizmo {
         void clipChanged(Clip clip);
         /** The project's Fonts folder (imported fonts), so a text clip's box is measured with the font the preview draws. */
         String fontsDirectory();
+        /**
+         * A clip that follows an object (motion tracking) was moved by (dx, dy) canvas pixels and scaled: moves its whole track with it.
+         * The clip is as it was before the gesture. False = it follows nothing, nothing was done.
+         */
+        default boolean moveTracked(Clip clip, double dx, double dy, double scaleX, double scaleY) { return false; }
         /** Which clip mask the canvas is editing (set by the Mask panel); while one is, {@link MaskGizmo} owns the canvas. */
         com.vanvatcorporation.doubleclips.ui.MaskEditState maskEdit();
     }
@@ -101,6 +107,8 @@ public final class PreviewGizmo {
     };
 
     private final Polygon outline = new Polygon();
+    /** The boxes of followed objects (motion tracking) whose clip asks for it, also while playing. */
+    private final javafx.scene.shape.Path trackers = new javafx.scene.shape.Path();
     private final Circle[] corners = new Circle[4];
     private final Rectangle[] edges = new Rectangle[4];
     private final Line guideV = new Line();
@@ -180,7 +188,12 @@ public final class PreviewGizmo {
                 + "-fx-background-radius: 6; -fx-font-family: monospace; -fx-font-size: 11px; -fx-text-alignment: center;");
         info.setMouseTransparent(true);
 
-        overlay.getChildren().addAll(guideV, guideH, outline, rotateStem, rotateHandle);
+        trackers.setFill(null);
+        trackers.setStroke(Color.web("#ffcc00"));
+        trackers.setStrokeWidth(2);
+        trackers.setMouseTransparent(true);
+        trackers.setManaged(false);
+        overlay.getChildren().addAll(trackers, guideV, guideH, outline, rotateStem, rotateHandle);
         overlay.getChildren().addAll(edges);
         overlay.getChildren().addAll(corners);
         overlay.getChildren().add(info);
@@ -219,6 +232,24 @@ public final class PreviewGizmo {
 
     /** Redraws the box for the selected clip at the playhead. Cheap; call whenever time, selection or layout changes. */
     public void refresh() {
+        refreshTrackers();
+        refreshBox();
+    }
+
+    private void refreshTrackers() {
+        MotionTrackApply.Stage stage = new MotionTrackApply.Stage(settings.videoWidth, settings.videoHeight, settings.isStretchToFull(), settings.frameRate);
+        List<javafx.scene.shape.PathElement> lines = new ArrayList<>();
+        for (double[] q : MotionTrackApply.shownBoxes(host.timeline(), host.currentTime(), stage)) {
+            for (int i = 0; i < 4; i++) {
+                Point2D o = toOverlay(q[i * 2], q[i * 2 + 1]);
+                lines.add(i == 0 ? new javafx.scene.shape.MoveTo(o.getX(), o.getY()) : new javafx.scene.shape.LineTo(o.getX(), o.getY()));
+            }
+            lines.add(new javafx.scene.shape.ClosePath());
+        }
+        if (!lines.isEmpty() || !trackers.getElements().isEmpty()) trackers.getElements().setAll(lines);
+    }
+
+    private void refreshBox() {
         Clip clip = mode != Mode.NONE ? target : host.primarySelectedClip();
         if (clip == null || !isVisual(clip) || !isActive(clip, host.currentTime())) {
             setShapesVisible(false);
@@ -558,7 +589,7 @@ public final class PreviewGizmo {
         }
         Clip clip = target;
         KeyframesSnapshot start = before;
-        VideoProperties finalValues = live;
+        VideoProperties finalValues = live, from = basis;
         boolean wasChanged = changed;
         int finalKey = keyIndex;
         mode = Mode.NONE;
@@ -574,8 +605,14 @@ public final class PreviewGizmo {
 
         // Make the clip hold the final values, then capture them as the "after" state.
         TimelineRenderer.writeProperties(clip, finalValues, finalKey);
-        KeyframesSnapshot end = KeyframesSnapshot.of(clip);
+        KeyframesSnapshot moved = KeyframesSnapshot.of(clip);
         start.restore(clip);                       // commit() runs redo, which puts "end" back
+        if (finalValues.valueRot == from.valueRot && host.moveTracked(clip, finalValues.valuePosX - from.valuePosX, finalValues.valuePosY - from.valuePosY,
+                from.valueScaleX == 0f ? 1 : finalValues.valueScaleX / from.valueScaleX, from.valueScaleY == 0f ? 1 : finalValues.valueScaleY / from.valueScaleY)) {
+            moved = KeyframesSnapshot.of(clip);
+            start.restore(clip);
+        }
+        final KeyframesSnapshot end = moved;
         host.commit("Move/Transform: " + clip.getClipName(), () -> {
             end.restore(clip);
             host.clipChanged(clip);
