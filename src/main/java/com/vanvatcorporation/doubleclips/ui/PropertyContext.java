@@ -40,6 +40,8 @@ public interface PropertyContext {
     /** A slider drag: shows {@code props} for the clip in the preview without committing ({@code keyIndex} -1 = no keyframe). */
     default void showLiveProperties(Clip clip, com.vanvatcorporation.doubleclips.data.editing.VideoProperties props, int keyIndex) {}
     void executePropertyChange(String name, Runnable redo, Runnable undo);
+    /** Runs {@code edits}, each of which calls {@link #executePropertyChange}; together they become ONE undo step. */
+    default void asOneStep(Runnable edits) { edits.run(); }
     void addPropertyUpdater(Runnable updater);
     Timeline getTimeline();
     void refreshTrackHeaders();
@@ -49,6 +51,8 @@ public interface PropertyContext {
     void handleImportKeyframes();
     void handleExportKeyframes();
     void updatePropertiesPane();
+    /** Rebuilds the panel after the current event; asked for several times, it is still done once. */
+    default void updatePropertiesPaneSoon() { javafx.application.Platform.runLater(this::updatePropertiesPane); }
     com.vanvatcorporation.doubleclips.data.editing.VideoSettings getVideoSettings();
     /** Makes {@code fps} the project's frame rate, taking effect at once like a change in the video settings (ruler, keyframe grid, saved). */
     void changeProjectFrameRate(int fps);

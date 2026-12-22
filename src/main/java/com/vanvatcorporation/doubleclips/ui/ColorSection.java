@@ -65,10 +65,14 @@ final class ColorSection {
     private static final Gson GSON = new GsonBuilder().excludeFieldsWithoutExposeAnnotation().create();
 
     private final PropertyContext context;
+    private final ClipPeers peers;
     private int page, hue, channel, pickedPoint = -1;
     private boolean logWheels;
 
-    ColorSection(PropertyContext context) { this.context = context; }
+    ColorSection(PropertyContext context) {
+        this.context = context;
+        this.peers = new ClipPeers(context, ColorSection::supports);
+    }
 
     static boolean supports(Clip clip) { return clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE; }
 
@@ -81,8 +85,8 @@ final class ColorSection {
         }
         ColorGrade g = now(clip);
         CheckBox on = new CheckBox(I18n.t("Show the adjustments"));
-        on.setSelected(g.enabled);
-        on.setDisable(clip.colorGrade == null);
+        ClipPeers.show(on, mixed(clip, x -> x.isNeutral() ? null : x.enabled), g.enabled);
+        on.setDisable(peers.of(clip).stream().allMatch(c -> c.colorGrade == null));
         on.setOnAction(e -> edit(clip, on.isSelected() ? "Show Adjustments" : "Hide Adjustments", x -> x.enabled = on.isSelected()));
         box.getChildren().addAll(pages, on);
         switch (page) {
@@ -104,11 +108,18 @@ final class ColorSection {
     private double local(Clip clip) { return Math.max(0, Math.min(clip.duration, shown() - clip.startTime)); }
     private double near() { return 0.5 / Math.max(1, context.getVideoSettings().frameRate); }
 
-    private void edit(Clip clip, String name, Consumer<ColorGrade> change) {
-        ColorGrade made = now(clip);
-        change.accept(made);
-        put(List.of(clip), name, made.isNeutral() ? null : made);
+    /** The same change to the adjustments of every selected clip it applies to. */
+    private void edit(Clip clip, String name, Consumer<ColorGrade> change) { edit(clip, name, (c, x) -> change.accept(x)); }
+
+    private void edit(Clip clip, String name, BiConsumer<Clip, ColorGrade> change) {
+        peers.each(clip, c -> {
+            ColorGrade made = now(c);
+            change.accept(c, made);
+            put(List.of(c), name, made.isNeutral() ? null : made);
+        });
     }
+
+    private boolean mixed(Clip clip, Function<ColorGrade, ?> value) { return peers.mixed(clip, c -> value.apply(now(c))); }
 
     /** One undo step that gives these clips this grade. */
     private void put(List<Clip> clips, String name, ColorGrade grade) {
@@ -125,25 +136,25 @@ final class ColorSection {
         });
     }
 
-    private void live(Clip clip, Consumer<ColorGrade> change) {
+    private void live(Clip clip, BiConsumer<Clip, ColorGrade> change) {
         ColorGrade g = now(clip);
-        change.accept(g);
+        change.accept(clip, g);
         context.showLiveGrade(clip, g);
     }
 
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     // ---- basic -----------------------------------------------------------------------------------
 
     private void basic(VBox box, Clip clip, ColorGrade g) {
         box.getChildren().addAll(
-                automatic(clip, "Auto adjust", g.auto, (x, v) -> x.auto = v, px -> ColorGrade.autoFor(px, 80), "auto"),
+                automatic(clip, "Auto adjust", x -> x.auto, (x, v) -> x.auto = v, px -> ColorGrade.autoFor(px, 80), "auto"),
                 match(clip, g),
-                automatic(clip, "Color correction", g.balance, (x, v) -> x.balance = v, px -> ColorGrade.balanceFor(px, 80), "balance"),
+                automatic(clip, "Color correction", x -> x.balance, (x, v) -> x.balance = v, px -> ColorGrade.balanceFor(px, 80), "balance"),
                 hdr(clip, g), lut(clip, g), new Separator());
         for (String s : ColorGrade.SLIDERS) {
             if (s.equals(ColorGrade.EXPOSURE) || s.equals(ColorGrade.SHARPEN)) box.getChildren().add(new Separator());
@@ -151,21 +162,23 @@ final class ColorSection {
         }
     }
 
-    private Node automatic(Clip clip, String title, float[] has, BiConsumer<ColorGrade, float[]> set, Function<int[], float[]> make, String stage) {
+    private Node automatic(Clip clip, String title, Function<ColorGrade, float[]> get, BiConsumer<ColorGrade, float[]> set, Function<int[], float[]> make, String stage) {
         CheckBox on = new CheckBox(I18n.t(title));
-        on.setSelected(has != null);
+        float[] has = get.apply(now(clip));
+        ClipPeers.show(on, mixed(clip, x -> get.apply(x) != null), has != null);
         on.setOnAction(e -> {
             if (!on.isSelected()) { edit(clip, "Remove " + title, x -> set.accept(x, null)); return; }
             on.setDisable(true);
-            picture(clip, px -> {
+            pictures(clip, c -> get.apply(now(c)) == null, found -> {
                 on.setDisable(false);
-                if (px == null) { on.setSelected(false); return; }
-                float[] made = make.apply(now(clip).before(stage, px));
-                edit(clip, title, x -> set.accept(x, made));
+                if (found.isEmpty()) { on.setSelected(false); return; }
+                Map<Clip, float[]> made = new LinkedHashMap<>();   // worked out from each clip's own picture
+                found.forEach((c, px) -> made.put(c, make.apply(now(c).before(stage, px))));
+                edit(clip, title, (c, x) -> { if (made.containsKey(c)) set.accept(x, made.get(c)); });
             });
         });
         if (has == null) return on;
-        return new VBox(4, on, amount(clip, title + " Amount", has[0], (x, v) -> {
+        return new VBox(4, on, amount(clip, title + " Amount", x -> get.apply(x) == null ? null : get.apply(x)[0], (x, v) -> {
             float[] a = "auto".equals(stage) ? x.auto : x.balance;
             if (a != null) a[0] = v;
         }));
@@ -175,7 +188,7 @@ final class ColorSection {
         MenuButton pick = new MenuButton(I18n.t("Pick a picture…"));
         Consumer<int[]> take = ref -> {
             if (ref == null) return;
-            picture(clip, own -> { if (own != null) edit(clip, "Color Match", x -> x.match = ColorGrade.matchFor(x.before("match", own), ref, 80)); });
+            pictures(clip, c -> true, own -> edit(clip, "Color Match", (c, x) -> { if (own.containsKey(c)) x.match = ColorGrade.matchFor(x.before("match", own.get(c)), ref, 80); }));
         };
         MenuItem file = new MenuItem(I18n.t("Import a picture…"));
         file.setOnAction(e -> {
@@ -200,7 +213,7 @@ final class ColorSection {
             Button off = small("Remove");
             off.setOnAction(e -> edit(clip, "Remove Color Match", x -> x.match = null));
             ((HBox) v.getChildren().get(0)).getChildren().add(off);
-            v.getChildren().add(amount(clip, "Color Match Amount", g.match[0], (x, a) -> { if (x.match != null) x.match[0] = a; }));
+            v.getChildren().add(amount(clip, "Color Match Amount", x -> x.match == null ? null : x.match[0], (x, a) -> { if (x.match != null) x.match[0] = a; }));
         }
         return v;
     }
@@ -209,17 +222,18 @@ final class ColorSection {
 
     private Node hdr(Clip clip, ColorGrade g) {
         CheckBox on = new CheckBox(I18n.t("HDR footage to normal colors"));
-        on.setSelected(g.hdr != null);
-        on.setOnAction(e -> edit(clip, on.isSelected() ? "Convert HDR" : "Remove HDR Conversion", x -> x.hdr = on.isSelected() ? new ColorGrade.Hdr() : null));
+        ClipPeers.show(on, mixed(clip, x -> x.hdr != null), g.hdr != null);
+        on.setOnAction(e -> edit(clip, on.isSelected() ? "Convert HDR" : "Remove HDR Conversion", x -> { if (on.isSelected() != (x.hdr != null)) x.hdr = on.isSelected() ? new ColorGrade.Hdr() : null; }));
         if (g.hdr == null) return on;
         ComboBox<String> from = new ComboBox<>();
         from.getItems().addAll("Rec. 2100 HLG → Rec. 709", "Rec. 2100 PQ → Rec. 709");
-        from.getSelectionModel().select("pq".equals(g.hdr.from) ? 1 : 0);
+        from.setPromptText(ClipPeers.MIXED);
+        if (!mixed(clip, x -> x.hdr == null ? null : "pq".equals(x.hdr.from))) from.getSelectionModel().select("pq".equals(g.hdr.from) ? 1 : 0);
         from.setMaxWidth(Double.MAX_VALUE);
-        from.setOnAction(e -> edit(clip, "HDR Color Space", x -> x.hdr.from = from.getSelectionModel().getSelectedIndex() == 1 ? "pq" : "hlg"));
+        from.setOnAction(e -> edit(clip, "HDR Color Space", x -> { if (x.hdr != null) x.hdr.from = from.getSelectionModel().getSelectedIndex() == 1 ? "pq" : "hlg"; }));
         return new VBox(6, on, from,
-                slider(clip, "Opacity", 0, 100, g.hdr.opacity, "HDR Opacity", (x, v) -> { if (x.hdr != null) x.hdr.opacity = v; }),
-                slider(clip, "Peak brightness (nits)", 200, 4000, g.hdr.nits, "HDR Peak Brightness", (x, v) -> { if (x.hdr != null) x.hdr.nits = v; }));
+                slider(clip, "Opacity", 0, 100, x -> x.hdr == null ? null : (float) x.hdr.opacity, "HDR Opacity", (x, v) -> { if (x.hdr != null) x.hdr.opacity = v; }),
+                slider(clip, "Peak brightness (nits)", 200, 4000, x -> x.hdr == null ? null : (float) x.hdr.nits, "HDR Peak Brightness", (x, v) -> { if (x.hdr != null) x.hdr.nits = v; }));
     }
 
     private Node lut(Clip clip, ColorGrade g) {
@@ -234,18 +248,23 @@ final class ColorSection {
                 edit(clip, "Import LUT", x -> x.lut = made);
             });
         });
-        Label title = new Label(g.lut == null ? "LUT" : "LUT: " + g.lut.name);
+        Label title = new Label(g.lut == null ? "LUT" : "LUT: " + (mixed(clip, x -> x.lut == null ? "" : x.lut.name) ? ClipPeers.MIXED : g.lut.name));
         VBox v = new VBox(4, row(title, open));
         if (g.lut != null) {
             Button off = small("Remove");
             off.setOnAction(e -> edit(clip, "Remove LUT", x -> x.lut = null));
             ((HBox) v.getChildren().get(0)).getChildren().add(off);
             CheckBox skin = new CheckBox(I18n.t("Protect skin tone"));
-            skin.setSelected(g.lut.protectSkin);
-            skin.setOnAction(e -> edit(clip, "Protect Skin Tone", x -> x.lut.protectSkin = skin.isSelected()));
-            v.getChildren().addAll(amount(clip, "LUT Intensity", g.lut.amount, (x, a) -> { if (x.lut != null) x.lut.amount = a; }), skin);
+            ClipPeers.show(skin, mixed(clip, x -> x.lut == null ? null : x.lut.protectSkin), g.lut.protectSkin);
+            skin.setOnAction(e -> edit(clip, "Protect Skin Tone", x -> { if (x.lut != null) x.lut.protectSkin = skin.isSelected(); }));
+            v.getChildren().addAll(amount(clip, "LUT Intensity", x -> x.lut == null ? null : (float) x.lut.amount, (x, a) -> { if (x.lut != null) x.lut.amount = a; }), skin);
         }
         return v;
+    }
+
+    private KeyState stateOf(Clip clip, String name) {
+        ColorGrade g = now(clip);
+        return !g.isKeyed(name) ? KeyState.NONE : g.keyAt(name, local(clip), near()) >= 0 ? KeyState.AT_PLAYHEAD : KeyState.ANIMATED;
     }
 
     /** A slider that can be keyframed: its number, a reset and the keyframe diamond. */
@@ -253,39 +272,44 @@ final class ColorSection {
         ColorGrade g = now(clip);
         String title = ColorGrade.title(name);
         Slider slider = new Slider(ColorGrade.min(name), 100, g.at(name, local(clip)));
-        TextField number = new TextField(text(slider.getValue()));
+        TextField number = new TextField(peers.text(clip, c -> text(now(c).at(name, local(c)))));
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), slider.getValue()));
         KeyDiamond diamond = new KeyDiamond();
         Button key = new Button();
         key.getStyleClass().add("tool-button");
         key.setPadding(new Insets(4));
         key.setGraphic(diamond);
         key.setOnAction(e -> {
-            double at = local(clip);
-            edit(clip, title + " Keyframe", x -> {
+            boolean remove = peers.state(clip, shown(), c -> stateOf(c, name)) == KeyState.AT_PLAYHEAD;
+            edit(clip, title + " Keyframe", (c, x) -> {
+                if (!inside(c)) return;
+                double at = local(c);
                 int i = x.keyAt(name, at, near());
-                if (i >= 0) x.removeKey(name, i); else x.putKey(name, at, x.at(name, at), near());
+                if (i >= 0 && remove) x.removeKey(name, i);
+                else if (i < 0 && !remove) x.putKey(name, at, x.at(name, at), near());
             });
         });
         Runnable state = () -> {
-            ColorGrade c = now(clip);
-            diamond.setState(!c.isKeyed(name) ? KeyState.NONE : c.keyAt(name, local(clip), near()) >= 0 ? KeyState.AT_PLAYHEAD : KeyState.ANIMATED);
-            key.setDisable(!inside(clip));
+            diamond.setState(peers.state(clip, shown(), c -> stateOf(c, name)));
+            key.setDisable(!peers.anyInside(clip, shown()));
         };
         state.run();
         Button reset = new Button("↺");
         reset.getStyleClass().add("tool-button");
         reset.setPadding(new Insets(4));
         reset.setAccessibleText(I18n.t("Reset"));
-        reset.setVisible(g.get(name) != 0 || g.isKeyed(name));
+        reset.setVisible(peers.of(clip).stream().map(ColorSection::now).anyMatch(x -> x.get(name) != 0 || x.isKeyed(name)));
         reset.setOnAction(e -> edit(clip, "Reset " + title, x -> x.reset(name)));
-        boolean[] byCode = wire(clip, slider, number, "Change " + title, (x, v) -> x.change(name, local(clip), v, near()));
+        boolean[] byCode = wire(clip, slider, number, "Change " + title, () -> peers.text(clip, c -> text(now(c).at(name, local(c)))),
+                (c, x, v) -> { if (c == clip || !x.isKeyed(name) || inside(c)) x.change(name, local(c), v, near()); });
         context.addPropertyUpdater(() -> {
             state.run();
-            if (slider.isValueChanging() || !now(clip).isKeyed(name)) return;
+            if (slider.isValueChanging() || peers.of(clip).stream().noneMatch(c -> now(c).isKeyed(name))) return;
+            String now = peers.text(clip, c -> text(now(c).at(name, local(c))));
             byCode[0] = true;
-            slider.setValue(now(clip).at(name, local(clip)));
+            slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), now(clip).at(name, local(clip))));
             byCode[0] = false;
-            if (!number.isFocused()) number.setText(text(slider.getValue()));
+            if (!number.isFocused()) number.setText(now);
         });
         Label l = muted(title);
         HBox.setHgrow(l, Priority.ALWAYS);
@@ -298,19 +322,23 @@ final class ColorSection {
         return new VBox(0, head, line);
     }
 
-    private Node amount(Clip clip, String undo, float value, BiConsumer<ColorGrade, Float> set) { return slider(clip, "Intensity", 0, 100, value, undo, set); }
+    private Node amount(Clip clip, String undo, Function<ColorGrade, Float> get, BiConsumer<ColorGrade, Float> set) { return slider(clip, "Intensity", 0, 100, get, undo, set); }
 
-    private Node slider(Clip clip, String title, float min, float max, float value, String undo, BiConsumer<ColorGrade, Float> set) {
-        Slider slider = new Slider(min, max, value);
-        TextField number = new TextField(text(value));
-        wire(clip, slider, number, undo, set);
+    private Node slider(Clip clip, String title, float min, float max, Function<ColorGrade, Float> get, String undo, BiConsumer<ColorGrade, Float> set) {
+        java.util.function.Supplier<String> shown = () -> peers.text(clip, c -> get.apply(now(c)) == null ? null : text(get.apply(now(c))));
+        Slider slider = new Slider(min, max, get.apply(now(clip)));
+        TextField number = new TextField(shown.get());
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), slider.getValue()));
+        wire(clip, slider, number, undo, shown, (c, x, v) -> set.accept(x, v));
         HBox line = new HBox(8, slider, number);
         line.setAlignment(Pos.CENTER_LEFT);
         return new VBox(2, muted(title), line);
     }
 
+    private interface Change { void make(Clip clip, ColorGrade grade, float value); }
+
     /** Dragging shows, letting go commits; typing commits. Returns a flag to raise around changes made by code. */
-    private boolean[] wire(Clip clip, Slider slider, TextField number, String undo, BiConsumer<ColorGrade, Float> set) {
+    private boolean[] wire(Clip clip, Slider slider, TextField number, String undo, java.util.function.Supplier<String> shown, Change set) {
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
         number.setPrefWidth(52);
@@ -320,15 +348,22 @@ final class ColorSection {
             if (byCode[0]) return;
             number.setText(text(value.doubleValue()));
             float v = Math.round(value.floatValue());
-            if (slider.isValueChanging()) live(clip, x -> set.accept(x, v)); else edit(clip, undo, x -> set.accept(x, v));
+            if (slider.isValueChanging()) live(clip, (c, x) -> set.make(c, x, v)); else edit(clip, undo, (c, x) -> set.make(c, x, v));
         });
-        slider.valueChangingProperty().addListener((o, was, moving) -> { if (!moving) edit(clip, undo, x -> set.accept(x, (float) Math.round(slider.getValue()))); });
+        slider.valueChangingProperty().addListener((o, was, moving) -> { if (!moving) edit(clip, undo, (c, x) -> set.make(c, x, (float) Math.round(slider.getValue()))); });
         Runnable typed = () -> {
             try {
                 float v = Float.parseFloat(number.getText().trim().replace(',', '.'));
-                if (Math.round(v) != Math.round(slider.getValue()) && !Float.isNaN(v)) slider.setValue(v);   // the slider keeps it in range and commits
+                boolean typedOver = !number.getText().equals(shown.get());
+                if (typedOver && !Float.isNaN(v)) {
+                    byCode[0] = true;
+                    slider.setValue(v);   // the slider keeps it in range
+                    byCode[0] = false;
+                    float kept = Math.round(slider.getValue());
+                    edit(clip, undo, (c, x) -> set.make(c, x, kept));
+                }
             } catch (NumberFormatException ignored) { /* not a number: the value stays */ }
-            number.setText(text(slider.getValue()));
+            number.setText(shown.get());
         };
         number.setOnAction(e -> typed.run());
         number.focusedProperty().addListener((o, was, focused) -> { if (!focused) typed.run(); });
@@ -365,7 +400,7 @@ final class ColorSection {
         String[] names = {"Hue", "Saturation", "Brightness"};
         for (int i = 0; i < 3; i++) {
             final int at = hue * 3 + i;
-            box.getChildren().add(slider(clip, names[i], -100, 100, g.hsl == null ? 0 : g.hsl[at], "HSL " + names[i], (x, v) -> {
+            box.getChildren().add(slider(clip, names[i], -100, 100, x -> x.hsl == null ? 0f : x.hsl[at], "HSL " + names[i], (x, v) -> {
                 if (x.hsl == null) x.hsl = new float[24];
                 x.hsl[at] = v;
             }));
@@ -380,6 +415,8 @@ final class ColorSection {
         if (context.pickColorFromPreview(c -> { hint.setText(""); if (c != null) take.accept(c); })) hint.setText(I18n.t("Click a color in the preview"));
         else hint.setText(I18n.t("The preview has no picture to pick from"));
     }
+
+    private static Label differ() { return muted("The selected clips differ here, so this shows one of them. What you change is set on all of them."); }
 
     // ---- curves ----------------------------------------------------------------------------------
 
@@ -435,13 +472,14 @@ final class ColorSection {
             drag[1] = true;
             move(pts[0], pickedPoint, clamp(e.getX() / GRAPH), clamp(1 - e.getY() / GRAPH));
             draw.run();
-            live(clip, x -> setPoints(x, channel, pts[0].clone()));
+            live(clip, (c, x) -> setPoints(x, channel, pts[0].clone()));
         });
         canvas.setOnMouseReleased(e -> {
             if (!drag[0]) return;
             drag[0] = false;
             if (drag[1]) edit(clip, "Change " + names[channel] + " Curve", x -> setPoints(x, channel, pts[0].clone()));
         });
+        if (mixed(clip, x -> Arrays.toString(points(x, channel)))) box.getChildren().add(differ());
         Label hint = muted("Click to add a point, double-click one to delete it.");
         Button pick = small("Pick"), delete = small("Delete point"), reset = small("Reset"), all = small("Reset all");
         pick.setOnAction(e -> pick(hint, c -> {
@@ -528,12 +566,13 @@ final class ColorSection {
         tiles.setPrefColumns(2);
         float[] v = logWheels ? g.log : g.primary;
         final boolean log = logWheels;
+        if (mixed(clip, x -> Arrays.toString((log ? x.log : x.primary) == null ? new float[16] : log ? x.log : x.primary))) box.getChildren().add(differ());
         for (int i = 0; i < 4; i++) tiles.getChildren().add(wheel(clip, names[i], i, log, v == null ? new float[16] : v));
         Button reset = small("Reset all");
         reset.setOnAction(e -> edit(clip, "Reset Color Wheels", x -> { if (log) x.log = null; else x.primary = null; }));
         box.getChildren().addAll(new HBox(4, choice(I18n.t("Primary"), !log, () -> { logWheels = false; context.updatePropertiesPane(); }),
                         choice("Log", log, () -> { logWheels = true; context.updatePropertiesPane(); })),
-                tiles, slider(clip, "Intensity", 0, 100, g.wheels, "Color Wheel Intensity", (x, a) -> x.wheels = a), reset);
+                tiles, slider(clip, "Intensity", 0, 100, x -> (float) x.wheels, "Color Wheel Intensity", (x, a) -> x.wheels = a), reset);
     }
 
     /** Where a colour push sits on the wheel (red to the right, green and blue a third of a turn on), and back. */
@@ -583,7 +622,7 @@ final class ColorSection {
             float[] rgb = fromWheel((e.getX() - mid) / (radius - 8), (mid - e.getY()) / (radius - 8));
             System.arraycopy(rgb, 0, now, 0, 3);
             draw.run();
-            live(clip, set);
+            live(clip, (c, x) -> set.accept(x));
         };
         canvas.setOnMousePressed(e -> { if (e.getClickCount() < 2) to.accept(e); });
         canvas.setOnMouseDragged(to::accept);
@@ -596,7 +635,7 @@ final class ColorSection {
         light.setAccessibleText(I18n.t("Brightness"));
         light.valueProperty().addListener((o, was, value) -> {
             now[3] = Math.round(value.floatValue()) / 100f;
-            if (light.isValueChanging()) live(clip, set); else edit(clip, title + " Wheel Brightness", set);
+            if (light.isValueChanging()) live(clip, (c, x) -> set.accept(x)); else edit(clip, title + " Wheel Brightness", set);
         });
         light.valueChangingProperty().addListener((o, was, moving) -> { if (!moving) edit(clip, title + " Wheel Brightness", set); });
         Button reset = new Button("↺");
@@ -613,14 +652,16 @@ final class ColorSection {
 
     // ---- mask ------------------------------------------------------------------------------------
 
+    private boolean kinds(Clip clip) { return mixed(clip, x -> x.mask == null ? 0 : x.mask.kind()); }
+
     private void mask(VBox box, Clip clip, ColorGrade g) {
         box.getChildren().add(muted("The adjustments show only inside the mask."));
         FlowPane kinds = new FlowPane(4, 4);
-        kinds.getChildren().add(choice(I18n.t("None"), g.mask == null, () -> edit(clip, "Remove Adjust Mask", x -> x.mask = null)));
+        kinds.getChildren().add(choice(I18n.t("None"), !kinds(clip) && g.mask == null, () -> edit(clip, "Remove Adjust Mask", x -> x.mask = null)));
         String[] names = {"Linear", "Mirror", "Circle", "Rectangle"};
         for (int i = 0; i < 4; i++) {
             String type = ColorGrade.Mask.TYPES[i];
-            kinds.getChildren().add(choice(I18n.t(names[i]), g.mask != null && g.mask.kind() == i + 1, () -> edit(clip, "Adjust Mask", x -> {
+            kinds.getChildren().add(choice(I18n.t(names[i]), !kinds(clip) && g.mask != null && g.mask.kind() == i + 1, () -> edit(clip, "Adjust Mask", x -> {
                 if (x.mask == null) x.mask = new ColorGrade.Mask();
                 x.mask.type = type;
             })));
@@ -629,16 +670,16 @@ final class ColorSection {
         if (g.mask == null) return;
         ColorGrade.Mask m = g.mask;
         box.getChildren().addAll(
-                slider(clip, "Position X", 0, 100, m.x * 100, "Adjust Mask Position", (x, v) -> { if (x.mask != null) x.mask.x = v / 100; }),
-                slider(clip, "Position Y", 0, 100, m.y * 100, "Adjust Mask Position", (x, v) -> { if (x.mask != null) x.mask.y = v / 100; }));
-        if (m.kind() >= 3) box.getChildren().add(slider(clip, "Width", 1, 200, m.w * 100, "Adjust Mask Size", (x, v) -> { if (x.mask != null) x.mask.w = v / 100; }));
-        if (m.kind() >= 2) box.getChildren().add(slider(clip, "Height", 1, 200, m.h * 100, "Adjust Mask Size", (x, v) -> { if (x.mask != null) x.mask.h = v / 100; }));
+                slider(clip, "Position X", 0, 100, x -> x.mask == null ? null : x.mask.x * 100, "Adjust Mask Position", (x, v) -> { if (x.mask != null) x.mask.x = v / 100; }),
+                slider(clip, "Position Y", 0, 100, x -> x.mask == null ? null : x.mask.y * 100, "Adjust Mask Position", (x, v) -> { if (x.mask != null) x.mask.y = v / 100; }));
+        if (m.kind() >= 3) box.getChildren().add(slider(clip, "Width", 1, 200, x -> x.mask == null ? null : x.mask.w * 100, "Adjust Mask Size", (x, v) -> { if (x.mask != null) x.mask.w = v / 100; }));
+        if (m.kind() >= 2) box.getChildren().add(slider(clip, "Height", 1, 200, x -> x.mask == null ? null : x.mask.h * 100, "Adjust Mask Size", (x, v) -> { if (x.mask != null) x.mask.h = v / 100; }));
         CheckBox invert = new CheckBox(I18n.t("Invert"));
-        invert.setSelected(m.invert);
-        invert.setOnAction(e -> edit(clip, "Invert Adjust Mask", x -> x.mask.invert = invert.isSelected()));
+        ClipPeers.show(invert, mixed(clip, x -> x.mask == null ? null : x.mask.invert), m.invert);
+        invert.setOnAction(e -> edit(clip, "Invert Adjust Mask", x -> { if (x.mask != null) x.mask.invert = invert.isSelected(); }));
         box.getChildren().addAll(
-                slider(clip, "Rotation", -180, 180, m.rotation, "Adjust Mask Rotation", (x, v) -> { if (x.mask != null) x.mask.rotation = v; }),
-                slider(clip, "Feather", 0, 100, m.feather, "Adjust Mask Feather", (x, v) -> { if (x.mask != null) x.mask.feather = v; }), invert);
+                slider(clip, "Rotation", -180, 180, x -> x.mask == null ? null : (float) x.mask.rotation, "Adjust Mask Rotation", (x, v) -> { if (x.mask != null) x.mask.rotation = v; }),
+                slider(clip, "Feather", 0, 100, x -> x.mask == null ? null : (float) x.mask.feather, "Adjust Mask Feather", (x, v) -> { if (x.mask != null) x.mask.feather = v; }), invert);
     }
 
     // ---- apply to all, presets -------------------------------------------------------------------
@@ -647,13 +688,14 @@ final class ColorSection {
         Button all = small("Apply to all"), save = small("Save as preset"), reset = small("Reset all adjustments");
         all.setDisable(clip.colorGrade == null);
         save.setDisable(clip.colorGrade == null);
-        reset.setDisable(clip.colorGrade == null);
+        reset.setDisable(peers.of(clip).stream().allMatch(c -> c.colorGrade == null));
+        if (peers.of(clip).size() > 1) { all.setVisible(false); all.setManaged(false); } // whose adjustments would it be?
         all.setOnAction(e -> {
             List<Clip> clips = new ArrayList<>();
             if (context.getTimeline() != null) for (Track t : context.getTimeline().tracks) for (Clip c : t.clips) if (supports(c)) clips.add(c);
             put(clips, "Apply Adjustments To All", clip.colorGrade);
         });
-        reset.setOnAction(e -> put(List.of(clip), "Reset Adjustments", null));
+        reset.setOnAction(e -> put(peers.of(clip), "Reset Adjustments", null));
         save.setOnAction(e -> {
             TextInputDialog ask = new TextInputDialog();
             ask.initOwner(save.getScene().getWindow());
@@ -676,7 +718,7 @@ final class ColorSection {
             use.setMnemonicParsing(false);
             use.setOnAction(e -> {
                 ColorGrade g = readPreset(f);
-                if (g != null) put(List.of(clip), "Preset " + name, g); else tell("This preset could not be read.");
+                if (g != null) put(peers.of(clip), "Preset " + name, g); else tell("This preset could not be read.");
             });
             presets.getItems().add(use);
         }
@@ -736,7 +778,21 @@ final class ColorSection {
         t.start();
     }
 
-    private void picture(Clip clip, Consumer<int[]> then) { pictureAt(clip, local(clip), then); }
+    /** The picture of every selected clip that {@code wanted} says; those that can't be read are left out. */
+    private void pictures(Clip clip, java.util.function.Predicate<Clip> wanted, Consumer<Map<Clip, int[]>> then) {
+        List<Clip> all = new ArrayList<>(peers.of(clip));
+        all.removeIf(c -> !wanted.test(c));
+        nextPicture(all, 0, new LinkedHashMap<>(), then);
+    }
+
+    private void nextPicture(List<Clip> clips, int at, Map<Clip, int[]> found, Consumer<Map<Clip, int[]>> then) {
+        if (at >= clips.size()) { then.accept(found); return; }
+        Clip c = clips.get(at);
+        pictureAt(c, inside(c) || clips.size() == 1 ? local(c) : c.duration / 2, px -> {
+            if (px != null) found.put(c, px);
+            nextPicture(clips, at + 1, found, then);
+        });
+    }
 
     /** A small copy of what the clip's own footage shows at a clip-local time; null (after saying so) when it can't be read. */
     private void pictureAt(Clip clip, double at, Consumer<int[]> then) {

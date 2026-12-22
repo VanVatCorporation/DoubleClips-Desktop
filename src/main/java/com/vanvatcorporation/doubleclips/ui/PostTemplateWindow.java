@@ -8,6 +8,7 @@ import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.TemplateGroupEditor;
 import com.vanvatcorporation.doubleclips.TemplateGrouping;
 import com.vanvatcorporation.doubleclips.TemplatePackager;
+import com.vanvatcorporation.doubleclips.TemplateProjectZip;
 import com.vanvatcorporation.doubleclips.auth.AuthRepository;
 import com.vanvatcorporation.doubleclips.helper.android.AlertDialog;
 import com.vanvatcorporation.doubleclips.helper.android.Context;
@@ -49,6 +50,9 @@ public class PostTemplateWindow extends Stage {
     private final TextArea descriptionInput;
     private javafx.scene.control.CheckBox allowCommentsBox;
     private javafx.scene.control.CheckBox allowEditBox;
+    /** "Edit with my resources": the project itself goes up too, so viewers can open it from the preview. Needs allowEditBox. */
+    private final javafx.scene.control.CheckBox shareProjectBox = new javafx.scene.control.CheckBox(I18n.t("Edit with my resources"));
+    private final Label shareProjectHint = new Label();
     private final ProgressBar progressBar;
     private final Label progressLabel;
     private final Label successTemplateIdText;
@@ -78,18 +82,25 @@ public class PostTemplateWindow extends Stage {
     private String[] customGroups;
 
     private final String defaultTitle;
+    /** The project the template comes from, and its timeline as it was exported. */
+    private final String projectPath;
+    private final String projectTimelineJson;
 
-    public static void show(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle) {
-        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, draft, previewFilePaths, defaultTitle);
+    public static void show(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle,
+                            String projectPath, String projectTimelineJson) {
+        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, draft, previewFilePaths, defaultTitle, projectPath, projectTimelineJson);
         win.show();
     }
 
-    private PostTemplateWindow(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle) {
+    private PostTemplateWindow(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle,
+                            String projectPath, String projectTimelineJson) {
         this.ffmpegCommand = ffmpegCommand;
         this.draft = draft;
         this.groupItems = TemplateGrouping.items(draft.timelineJson);
         this.previewFilePaths = previewFilePaths;
         this.defaultTitle = defaultTitle;
+        this.projectPath = projectPath;
+        this.projectTimelineJson = projectTimelineJson;
 
         setTitle("Upload Template — " + defaultTitle);
         if (owner != null) {
@@ -179,7 +190,8 @@ public class PostTemplateWindow extends Stage {
         allowEditBox.setSelected(true);
         allowEditBox.setStyle("-fx-text-fill: white;");
 
-        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, buildGroupSection(), allowCommentsBox, allowEditBox, uploadBtn, backBtn2);
+        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, buildGroupSection(), allowCommentsBox, allowEditBox,
+                buildShareProjectSection(), uploadBtn, backBtn2);
 
         // --- STEP 3: Progress View ---
         step3 = new VBox(24);
@@ -310,6 +322,39 @@ public class PostTemplateWindow extends Stage {
 
 
 
+    /** The child of "Let viewers edit this template": greyed out and off without it. Off by default, because it shares the author's media. */
+    private VBox buildShareProjectSection() {
+        shareProjectBox.setStyle("-fx-text-fill: white;");
+        shareProjectHint.setText(I18n.t("People can open a copy of this project from the preview, with its photos, videos and sounds."));
+        shareProjectHint.setWrapText(true);
+        shareProjectHint.setMinHeight(Region.USE_PREF_SIZE);
+        shareProjectHint.getStyleClass().add("text-muted");
+        VBox section = new VBox(4, shareProjectBox, shareProjectHint);
+        section.setPadding(new Insets(0, 0, 0, 28));
+        section.disableProperty().bind(allowEditBox.selectedProperty().not());
+        allowEditBox.selectedProperty().addListener((o, was, on) -> { if (!on) shareProjectBox.setSelected(false); });
+
+        Thread sizing = new Thread(() -> {
+            try {
+                TemplateProjectZip.Contents contents = TemplateProjectZip.collect(projectPath, projectTimelineJson);
+                String text = I18n.f("People can open a copy of this project from the preview, with its photos, videos and sounds. Adds about %s to the upload.",
+                        megabytes(contents.bytes));
+                String lost = contents.missing.isEmpty() ? "" : " " + I18n.f("Missing files that will be left out: %s", String.join(", ", contents.missing));
+                Platform.runLater(() -> shareProjectHint.setText(text + lost));
+            } catch (java.io.IOException | RuntimeException e) {
+                // the hint stays without a size; the upload reports the real problem
+            }
+        }, "template-project-size");
+        sizing.setDaemon(true);
+        sizing.start();
+        return section;
+    }
+
+    private static String megabytes(long bytes) {
+        double mb = bytes / 1_000_000.0;
+        return mb < 10 ? String.format(java.util.Locale.US, "%.1f MB", Math.max(0.1, mb)) : Math.round(mb) + " MB";
+    }
+
     /** "Group the same clip", what it comes to, and the way into Custom group. */
     private VBox buildGroupSection() {
         groupBox.setSelected(true);
@@ -397,8 +442,51 @@ public class PostTemplateWindow extends Stage {
         field.put("templateTotalClips", String.valueOf(draft.replaceableCount));
         field.put("commentsEnabled", allowCommentsBox.isSelected() ? "true" : "false");
         field.put("editable", allowEditBox.isSelected() ? "true" : "false");
+        boolean shareProject = allowEditBox.isSelected() && shareProjectBox.isSelected();
+        field.put("editWithResources", shareProject ? "true" : "false");
 
+        if (!shareProject) {
+            sendTemplate(field, previewFiles, null);
+            return;
+        }
+        // The project is packed first (off the UI thread: it can be big), then it goes up with the rest.
+        final String projectTitle = templateTitle;
+        progressLabel.setText(I18n.t("Packing your project..."));
+        Thread packing = new Thread(() -> {
+            File zip = null;
+            try {
+                zip = File.createTempFile("template-project", ".zip");
+                zip.deleteOnExit();
+                TemplateProjectZip.Contents contents = TemplateProjectZip.collect(projectPath, projectTimelineJson);
+                int[] shown = {-1};
+                TemplateProjectZip.write(contents, projectTitle, zip, fraction -> {
+                    int percent = (int) (fraction * 100);
+                    if (percent != shown[0]) {
+                        shown[0] = percent;
+                        Platform.runLater(() -> progressBar.setProgress(percent / 100.0));
+                    }
+                    return true;
+                });
+                File ready = zip;
+                Platform.runLater(() -> {
+                    progressBar.setProgress(0);
+                    sendTemplate(field, previewFiles, ready);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                if (zip != null) zip.delete();
+                Platform.runLater(() -> {
+                    setProcessing(false);
+                    progressLabel.setText(I18n.f("Your project couldn't be packed: %s", String.valueOf(e.getMessage())));
+                    progressLabel.setStyle("-fx-text-fill: red;");
+                });
+            }
+        }, "template-project-zip");
+        packing.setDaemon(true);
+        packing.start();
+    }
 
+    /** @param projectZip the packed project (deleted when the upload is over), or null */
+    private void sendTemplate(Map<String, String> field, List<TemplatePackager.PostFile> previewFiles, File projectZip) {
         progressLabel.setText(I18n.t("Uploading template..."));
 
         ExportWindow.uploadTemplateNecessityItems(
@@ -407,6 +495,7 @@ public class PostTemplateWindow extends Stage {
                 field,
                 draft.contentFiles,
                 previewFiles,
+                projectZip,
                 new ExportWindow.UploadCallback() {
                     @Override
                     public void onProgress(int progress) {
@@ -418,6 +507,7 @@ public class PostTemplateWindow extends Stage {
 
                     @Override
                     public void onResult(boolean success, String result) {
+                        if (projectZip != null) projectZip.delete();
                         Platform.runLater(() -> {           // called on the network thread
                             setProcessing(false);
                             if (!success) {

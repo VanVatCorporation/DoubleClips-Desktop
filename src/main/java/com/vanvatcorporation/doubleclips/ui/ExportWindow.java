@@ -579,7 +579,9 @@ public class ExportWindow extends Stage {
                 ffmpegCommand,
                 draft,
                 strPreviewFiles,
-                project.getProjectTitle()
+                project.getProjectTitle(),
+                project.getProjectPath(),
+                com.vanvatcorporation.doubleclips.ProjectGson.forSave().toJson(timeline)
         );
     }
 
@@ -1125,6 +1127,7 @@ public class ExportWindow extends Stage {
                                                     Map<String, String> fields,
                                                     List<com.vanvatcorporation.doubleclips.TemplatePackager.PostFile> videoFiles,
                                                     List<com.vanvatcorporation.doubleclips.TemplatePackager.PostFile> previewFiles,
+                                                    File projectZip,
                                                     UploadCallback callback) {
         OkHttpClient client = new OkHttpClient();
         try {
@@ -1151,6 +1154,13 @@ public class ExportWindow extends Stage {
                     RequestBody fileBody = RequestBody.create(post.file, MediaType.parse(post.mimeType()));
                     multipartBuilder.addFormDataPart("previewFiles", post.name, fileBody);
                 }
+            }
+
+            // The author's project, when viewers may edit it with its resources
+            if (projectZip != null) {
+                multipartBuilder.addFormDataPart(com.vanvatcorporation.doubleclips.TemplateProjectZip.PART_NAME,
+                        com.vanvatcorporation.doubleclips.TemplateProjectZip.POSTED_NAME,
+                        RequestBody.create(projectZip, MediaType.parse("application/zip")));
             }
 
             RequestBody requestBody = multipartBuilder.build();

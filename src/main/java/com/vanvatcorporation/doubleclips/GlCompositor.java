@@ -248,7 +248,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             MASK_DECLS +
             "uniform sampler2D uTex;\n" +
             "uniform float uOpacity;\n" +
-            "uniform vec3 uCrop;\n" +
+            "uniform vec4 uCrop;\n" +
             "uniform float uHueDegrees;\n" +
             "uniform float uSaturation;\n" +
             "uniform float uBrightness;\n" +
@@ -276,7 +276,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             // quad y=-1 (top) samples v=0, y=+1 (bottom) samples v=1 - see QUAD_VERTICES
             "        sampleUv = vec2(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5);\n" +
             "    }\n" +
-            "    if (uCrop.x > 1.0001) sampleUv = (sampleUv - 0.5) / uCrop.x + 0.5 + uCrop.yz;\n" +
+            "    if (uCrop.x > 1.0001 || uCrop.y > 1.0001) sampleUv = (sampleUv - 0.5) / uCrop.xy + 0.5 + uCrop.zw;\n" +
             "    vec4 color = texture(uTex, sampleUv);\n" +
             "    if (uKeyCount > 0) color = applyChromaKeys(color, sampleUv);\n" + // chroma keys first: the grade and masks act on what stays
             "    if (uGradeOn > 0.5) color.rgb = applyGrade(color.rgb, sampleUv, vQuadPos * 0.5 + 0.5);\n" +
@@ -860,15 +860,9 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
 
         glUniformMatrix4fv(uMvpLoc, false, cmd.mvpMatrix);
         glUniform1f(uOpacityLoc, cmd.opacity);
-        {   // Internal crop: zoom + the pan as a uv shift (pan 1 = the window reaches the content's edge).
-            float z = 1f, pu = 0f, pv = 0f;
-            if (cmd.cropZoom > 1.0001f) {
-                z = Math.min(cmd.cropZoom, 20f);
-                float room = 0.5f * (1f - 1f / z);
-                pu = Math.max(-1f, Math.min(1f, cmd.cropPanX)) * room;
-                pv = Math.max(-1f, Math.min(1f, cmd.cropPanY)) * room;
-            }
-            glUniform3f(uCropLoc, z, pu, pv);
+        {   // Internal crop: zoom + the pan as a uv shift (pan 1 = the window reaches the content's edge), and the cut to the frame.
+            float[] w = FrameFill.window(cmd.frameFill, cmd.cropZoom, cmd.cropPanX, cmd.cropPanY);
+            glUniform4f(uCropLoc, w[0], w[1], w[2], w[3]);
         }
         glUniform1f(uHueLoc, cmd.hueDegrees);
         glUniform1f(uSaturationLoc, cmd.saturation);

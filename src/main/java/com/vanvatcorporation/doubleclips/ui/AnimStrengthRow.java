@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.AnimationChoices;
 import com.vanvatcorporation.doubleclips.ClipAnimation;
 import com.vanvatcorporation.doubleclips.data.editing.AnimStrength;
 import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
@@ -31,8 +32,15 @@ final class AnimStrengthRow {
 
     AnimStrengthRow(PropertyContext context) { this.context = context; }
 
+    /** Does this clip have an animation there (so a strength)? */
+    static boolean moves(Clip clip, boolean in) {
+        AnimationClip slot = AnimStrength.slot(clip, in);
+        return slot != null && !AnimationChoices.NONE.equals(AnimationChoices.normalize(slot.type));
+    }
+
     VBox build(Clip clip, ClipAnimation.Direction dir) {
         final boolean in = dir == ClipAnimation.Direction.IN;
+        final ClipPeers peers = new ClipPeers(context, c -> moves(c, in));
         final ValueType type = AnimStrength.typeOf(in);
         float shownTime = shownTime();
         float value = AnimStrength.at(clip, in, shownTime);
@@ -40,9 +48,11 @@ final class AnimStrengthRow {
         Label label = new Label(I18n.t(in ? "In Animation Strength" : "Out Animation Strength"));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Label number = new Label(text(value));
+        final java.util.function.Function<Float, String> shown = t -> peers.text(clip, c -> text(AnimStrength.at(c, in, t)));
+        Label number = new Label(shown.apply(shownTime));
         number.setStyle("-fx-font-size: 11px;");
         Slider slider = new Slider(AnimStrength.MIN, AnimStrength.MAX, value);
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
 
@@ -50,10 +60,10 @@ final class AnimStrengthRow {
         slider.valueProperty().addListener((o, was, now) -> {
             number.setText(text(now.floatValue()));
             if (fromCode[0]) return;
-            if (!slider.isValueChanging()) commitStrength(clip, in, now.floatValue());
+            if (!slider.isValueChanging()) peers.each(clip, c -> commitStrength(c, in, now.floatValue()));
         });
         slider.valueChangingProperty().addListener((o, was, changing) -> {
-            if (!changing) commitStrength(clip, in, (float) slider.getValue());
+            if (!changing) peers.each(clip, c -> commitStrength(c, in, (float) slider.getValue()));
         });
 
         Button keyButton = new Button();
@@ -61,22 +71,23 @@ final class AnimStrengthRow {
         keyButton.setPadding(new Insets(4));
         keyButton.setMaxHeight(Double.MAX_VALUE);
         KeyDiamond diamond = new KeyDiamond();
-        diamond.setState(stateAt(clip, type, shownTime));
+        diamond.setState(peers.state(clip, shownTime, c -> stateAt(c, type, shownTime)));
         keyButton.setGraphic(diamond);
-        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-        keyButton.setOnAction(e -> toggleKey(clip, in));
+        keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+        keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> stateAt(c, type, context.getCurrentTime()), c -> toggleKey(c, in)));
 
         context.addPropertyUpdater(() -> {
             float time = shownTime();
             float v = AnimStrength.at(clip, in, time);
             if (!slider.isValueChanging()) {
+                String now = shown.apply(time);
                 fromCode[0] = true;
-                slider.setValue(v);
+                slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
                 fromCode[0] = false;
+                number.setText(now);
             }
-            number.setText(text(v));
-            diamond.setState(stateAt(clip, type, time));
-            keyButton.setDisable(!playheadInside(clip, time));
+            diamond.setState(peers.state(clip, time, c -> stateAt(c, type, time)));
+            keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
         HBox row = new HBox(8, slider, number, keyButton);
@@ -121,7 +132,7 @@ final class AnimStrengthRow {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     private void commitStrength(Clip clip, boolean in, float value) {

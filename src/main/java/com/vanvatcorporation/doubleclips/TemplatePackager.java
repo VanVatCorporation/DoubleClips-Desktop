@@ -227,6 +227,7 @@ public final class TemplatePackager {
             case "gif": return "image/gif";
             case "webp": return "image/webp";
             case "ttf": return "font/ttf";
+            case "zip": return "application/zip";
             case "otf": return "font/otf";
             case "ttc": case "otc": return "font/collection";
             default: return "application/octet-stream";

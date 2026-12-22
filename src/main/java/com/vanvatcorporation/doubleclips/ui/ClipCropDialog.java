@@ -83,7 +83,8 @@ public final class ClipCropDialog {
     private void write(double zoom, double panX, double panY) {
         float z = (float) Math.max(1, Math.min(MAX_ZOOM, zoom));
         float px = (float) Math.max(-1, Math.min(1, panX)), py = (float) Math.max(-1, Math.min(1, panY));
-        if (z <= 1.0001f) { px = 0; py = 0; }
+        if (roomX(z) <= 0) px = 0;
+        if (roomY(z) <= 0) py = 0;
         if (animated()) {
             int fps = context.getVideoSettings().frameRate;
             clip.keyframes.setKey(clip, globalTime(), ValueType.CropZoom, z, fps);
@@ -259,7 +260,12 @@ public final class ClipCropDialog {
 
     // ---- reading / writing the controls ---------------------------------------------------------------------------------
 
-    private double room(double z) { return 0.5 * (1 - 1 / z); }
+    /** The picture is cut to a template's frame: it can be moved inside the frame even without a zoom. */
+    private float[] fill() { return com.vanvatcorporation.doubleclips.FrameFill.of(clip); }
+
+    private double roomX(double z) { return com.vanvatcorporation.doubleclips.FrameFill.room((float) z * fill()[0]); }
+
+    private double roomY(double z) { return com.vanvatcorporation.doubleclips.FrameFill.room((float) z * fill()[1]); }
 
     private double xPan() { return value(ValueType.CropPanX); }
 
@@ -290,9 +296,8 @@ public final class ClipCropDialog {
             zoomField.setText(String.format(Locale.ROOT, "%.2f", z));
             xField.setText(String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanX) * 100));
             yField.setText(String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanY) * 100));
-            boolean can = z > 1.0001f;
-            xField.setDisable(!can);
-            yField.setDisable(!can);
+            xField.setDisable(roomX(Math.max(1, z)) <= 0);
+            yField.setDisable(roomY(Math.max(1, z)) <= 0);
             if (Math.abs(timeSlider.getValue() - localTime) > 1e-4) timeSlider.setValue(localTime);
             timeLabel.setText(String.format(Locale.ROOT, "%.2fs / %.2fs", localTime, clip.duration));
             removeKey.setDisable(!keyHere());
@@ -350,10 +355,10 @@ public final class ClipCropDialog {
     /** The crop box in canvas coordinates: x, y, w, h. */
     private double[] boxRect() {
         double[] r = imageRect();
-        double z = Math.max(1, value(ValueType.CropZoom)), room = room(z);
-        double w = r[2] / z, h = r[3] / z;
-        double cx = r[0] + r[2] * (0.5 + value(ValueType.CropPanX) * room);
-        double cy = r[1] + r[3] * (0.5 + value(ValueType.CropPanY) * room);
+        double z = Math.max(1, value(ValueType.CropZoom));
+        double w = r[2] / (z * fill()[0]), h = r[3] / (z * fill()[1]);
+        double cx = r[0] + r[2] * (0.5 + value(ValueType.CropPanX) * roomX(z));
+        double cy = r[1] + r[3] * (0.5 + value(ValueType.CropPanY) * roomY(z));
         return new double[]{cx - w / 2, cy - h / 2, w, h};
     }
 
@@ -393,6 +398,11 @@ public final class ClipCropDialog {
     private double anchorX, anchorY; // resize: the fixed (opposite) corner
     private double sx, sy;          // resize: +1 / -1, the corner's side
 
+    /** The pan (-1 ... 1) that puts the box's middle there. */
+    private static double pan(double middle, double start, double length, double room) {
+        return room <= 0 ? 0 : ((middle - start) / length - 0.5) / room;
+    }
+
     private void installMouse() {
         canvas.setOnMousePressed(e -> {
             double[] b = boxRect();
@@ -420,21 +430,20 @@ public final class ClipCropDialog {
             double[] r = imageRect();
             double z = Math.max(1, value(ValueType.CropZoom));
             if (dragMode == 1) {
-                if (z <= 1.0001) return;
-                double w = r[2] / z, h = r[3] / z;
+                if (roomX(z) <= 0 && roomY(z) <= 0) return;
+                double w = r[2] / (z * fill()[0]), h = r[3] / (z * fill()[1]);
                 double cx = Math.max(r[0] + w / 2, Math.min(r[0] + r[2] - w / 2, e.getX() - grabDx));
                 double cy = Math.max(r[1] + h / 2, Math.min(r[1] + r[3] - h / 2, e.getY() - grabDy));
-                double rm = room(z);
-                write(z, rm <= 0 ? 0 : ((cx - r[0]) / r[2] - 0.5) / rm, rm <= 0 ? 0 : ((cy - r[1]) / r[3] - 0.5) / rm);
+                write(z, pan(cx, r[0], r[2], roomX(z)), pan(cy, r[1], r[3], roomY(z)));
             } else {
-                double w = Math.max(r[2] / MAX_ZOOM, Math.min(r[2], Math.abs(e.getX() - anchorX)));
-                double nz = Math.max(1, Math.min(MAX_ZOOM, r[2] / w));
-                double nw = r[2] / nz, nh = r[3] / nz;
+                double full = r[2] / fill()[0];                                  // the box's width without a zoom
+                double w = Math.max(full / MAX_ZOOM, Math.min(full, Math.abs(e.getX() - anchorX)));
+                double nz = Math.max(1, Math.min(MAX_ZOOM, full / w));
+                double nw = full / nz, nh = r[3] / (nz * fill()[1]);
                 double cx = anchorX + sx * nw / 2, cy = anchorY + sy * nh / 2;   // the box grows away from the fixed corner
                 cx = Math.max(r[0] + nw / 2, Math.min(r[0] + r[2] - nw / 2, cx));
                 cy = Math.max(r[1] + nh / 2, Math.min(r[1] + r[3] - nh / 2, cy));
-                double rm = room(nz);
-                write(nz, rm <= 0 ? 0 : ((cx - r[0]) / r[2] - 0.5) / rm, rm <= 0 ? 0 : ((cy - r[1]) / r[3] - 0.5) / rm);
+                write(nz, pan(cx, r[0], r[2], roomX(nz)), pan(cy, r[1], r[3], roomY(nz)));
             }
             refresh(false);
         });

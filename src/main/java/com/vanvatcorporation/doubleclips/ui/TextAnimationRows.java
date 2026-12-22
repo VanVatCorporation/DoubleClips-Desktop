@@ -28,10 +28,22 @@ final class TextAnimationRows extends VBox {
     private final GpuTilePreviews tiles;
     private final Function<ClipAnimation.Direction, AnimationClip> slots;
     private final BiConsumer<ClipAnimation.Direction, AnimationClip> change;
+    /** Several clips are edited: what differs between them, and a length or strength on its own. Null: one text. */
+    private final Several several;
+
+    interface Several {
+        /** 0 = which animation, 1 = the length, 2 = the strength: not the same on every clip? */
+        boolean mixed(ClipAnimation.Direction d, int what);
+        void tune(ClipAnimation.Direction d, Float duration, Float strength);
+    }
 
     TextAnimationRows(GpuTilePreviews tiles, Function<ClipAnimation.Direction, AnimationClip> slots,
-                      BiConsumer<ClipAnimation.Direction, AnimationClip> change) {
+                      BiConsumer<ClipAnimation.Direction, AnimationClip> change) { this(tiles, slots, change, null); }
+
+    TextAnimationRows(GpuTilePreviews tiles, Function<ClipAnimation.Direction, AnimationClip> slots,
+                      BiConsumer<ClipAnimation.Direction, AnimationClip> change, Several several) {
         super(10);
+        this.several = several;
         this.tiles = tiles;
         this.slots = slots;
         this.change = change;
@@ -55,19 +67,25 @@ final class TextAnimationRows extends VBox {
         Label label = new Label(I18n.t(titleOf(d)));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Button open = new Button((slot == null ? I18n.t("None") : current == null ? slot.type + " (not installed)" : current.name) + "  \u25BE");
+        Button open = new Button((mixed(d, 0) ? ClipPeers.MIXED : slot == null ? I18n.t("None") : current == null ? slot.type + " (not installed)" : current.name) + "  \u25BE");
         open.setMaxWidth(Double.MAX_VALUE);
         open.setAlignment(Pos.CENTER_LEFT);
         open.setOnAction(e -> openTiles(d));
         getChildren().add(new VBox(4, label, open));
         if (slot == null) return;
         boolean loop = d == ClipAnimation.Direction.LOOP;
-        getChildren().add(new PropertySlider(I18n.t(loop ? "One round (s)" : "Duration (s)"), slot.duration, 0.1f, loop ? 8f : 4f, 2, null,
-                v -> edit(d, v, null)));
-        getChildren().add(new PropertySlider(I18n.t("Strength"), slot.strength, 0f, 2f, 2, null, v -> edit(d, null, v)));
+        PropertySlider length = new PropertySlider(I18n.t(loop ? "One round (s)" : "Duration (s)"), slot.duration, 0.1f, loop ? 8f : 4f, 2, null,
+                v -> edit(d, v, null));
+        PropertySlider strength = new PropertySlider(I18n.t("Strength"), slot.strength, 0f, 2f, 2, null, v -> edit(d, null, v));
+        if (mixed(d, 1)) length.showMixed();
+        if (mixed(d, 2)) strength.showMixed();
+        getChildren().addAll(length, strength);
     }
 
+    private boolean mixed(ClipAnimation.Direction d, int what) { return several != null && several.mixed(d, what); }
+
     private void edit(ClipAnimation.Direction d, Float duration, Float strength) {
+        if (several != null) { several.tune(d, duration, strength); return; }
         AnimationClip now = slots.apply(d);
         if (now == null) return;
         AnimationClip next = new AnimationClip(now);
@@ -82,10 +100,10 @@ final class TextAnimationRows extends VBox {
         for (SharedPackage.TextAnimation t : SharedPackage.textAnimations(d)) all.add(tile(d, t.id, t.name, t.author));
         AnimationClip slot = slots.apply(d);
         TileGridDialog.show(getScene() == null ? null : getScene().getWindow(), I18n.t(titleOf(d)),
-                List.of(new TileGridDialog.Section(titleOf(d), all)), slot == null ? AnimationChoices.NONE : slot.type, new TileGridDialog.Listener() {
+                List.of(new TileGridDialog.Section(titleOf(d), all)), mixed(d, 0) ? ClipPeers.MIXED : slot == null ? AnimationChoices.NONE : slot.type, new TileGridDialog.Listener() {
                     @Override public void onPick(TileGridDialog.Tile tile) {
                         AnimationClip now = slots.apply(d);
-                        if (tile.id.equals(now == null ? AnimationChoices.NONE : now.type)) return;
+                        if (!mixed(d, 0) && tile.id.equals(now == null ? AnimationChoices.NONE : now.type)) return;
                         SharedPackage.TextAnimation t = SharedPackage.textAnimation(tile.id);
                         change.accept(d, t == null ? null : new AnimationClip(t.id, t.defaultSeconds(d)));
                     }

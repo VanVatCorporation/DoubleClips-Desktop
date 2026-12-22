@@ -474,8 +474,8 @@ final class PreviewFramePool {
     }
 
     private int[] decodeSize(Clip clip) {
-        int cw = Math.max(1, clip.width);
-        int ch = Math.max(1, clip.height);
+        int[] full = FrameFill.decodeSize(clip);
+        int cw = full[0], ch = full[1];
         double k = Math.min(1.0, DECODE_MAX_EDGE / (double) Math.max(cw, ch));
         return new int[]{Math.max(1, (int) Math.round(cw * k)), Math.max(1, (int) Math.round(ch * k))};
     }

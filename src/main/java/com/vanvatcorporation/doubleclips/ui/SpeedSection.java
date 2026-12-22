@@ -37,11 +37,21 @@ final class SpeedSection {
     private static final Color ACCENT = Color.web("#8b5cf6"), LINE = Color.web("#8b5cf6"), GRID = Color.gray(0.5, 0.35), DARK = Color.web("#17171c");
 
     private final PropertyContext context;
+    private final ClipPeers peers, videos;
     /** The point picked in the graph, kept while the panel is rebuilt after a change. */
     private int picked = -1;
     private Clip pickedIn;
 
-    SpeedSection(PropertyContext context) { this.context = context; }
+    SpeedSection(PropertyContext context) {
+        this.context = context;
+        this.peers = new ClipPeers(context, SpeedSection::supports);
+        this.videos = new ClipPeers(context, c -> supports(c) && c.type == ClipType.VIDEO);
+    }
+
+    private static String presetOf(Clip clip) {
+        SpeedCurve c = SpeedCurveKeys.read(clip);
+        return c == null ? "none" : c.presetId();
+    }
 
     static boolean supports(Clip clip) { return (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO) && clip.originalDuration > 0; }
 
@@ -51,8 +61,17 @@ final class SpeedSection {
         box.getChildren().add(presets(clip));
         SpeedCurve curve = SpeedCurveKeys.read(clip);
         if (curve != null) box.getChildren().add(new Graph(clip, curve));
-        if (clip.type == ClipType.VIDEO) {
-            box.getChildren().addAll(new Separator(), velocity(clip));
+        if (curve != null && peers.of(clip).size() > 1) {
+            Label all = new Label(I18n.t("This is the curve of one of the clips. Changing it gives every selected clip the same curve."));
+            all.setWrapText(true);
+            all.getStyleClass().add("text-muted");
+            all.setStyle("-fx-font-size: 11px;");
+            box.getChildren().add(all);
+        }
+        Clip video = null;
+        for (Clip c : peers.of(clip)) if (video == null && c.type == ClipType.VIDEO) video = c;
+        if (video != null) {
+            box.getChildren().addAll(new Separator(), velocity(video));
         }
         return box;
     }
@@ -60,16 +79,16 @@ final class SpeedSection {
     // ---- presets ---------------------------------------------------------------------------------
 
     private Node presets(Clip clip) {
-        SpeedCurve now = SpeedCurveKeys.read(clip);
-        String active = now == null ? "none" : now.presetId();
+        String active = peers.text(clip, SpeedSection::presetOf);
         TilePane tiles = tiles();
         tiles.getChildren().add(tile(I18n.t("None"), curvePicture(null), "none".equals(active), () -> {
-            if (now != null) { picked = -1; commit(clip, "Remove Speed Curve", null); }
+            picked = -1;
+            peers.each(clip, c -> { if (SpeedCurveKeys.read(c) != null) commitOne(c, "Remove Speed Curve", null); });
         }));
         for (String id : SpeedCurve.presetIds()) {
             tiles.getChildren().add(tile(I18n.t(SpeedCurve.title(id)), curvePicture(SpeedCurve.preset(id)), id.equals(active), () -> {
                 picked = -1;
-                if (!"custom".equals(id) || now == null) commit(clip, "Speed Curve " + SpeedCurve.title(id), SpeedCurve.preset(id));
+                if (!"custom".equals(id) || peers.of(clip).size() > 1 || SpeedCurveKeys.read(clip) == null) commit(clip, "Speed Curve " + SpeedCurve.title(id), SpeedCurve.preset(id));
             }));
         }
         return tiles;
@@ -266,7 +285,9 @@ final class SpeedSection {
         return b;
     }
 
-    private void commit(Clip clip, String name, SpeedCurve curve) {
+    private void commit(Clip clip, String name, SpeedCurve curve) { peers.each(clip, c -> commitOne(c, name, curve)); }
+
+    private void commitOne(Clip clip, String name, SpeedCurve curve) {
         KeyframesSnapshot before = KeyframesSnapshot.of(clip);
         float oldDuration = clip.duration;
         int fps = context.getVideoSettings().frameRate;
@@ -284,7 +305,7 @@ final class SpeedSection {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     // ---- velocity effects ------------------------------------------------------------------------
@@ -292,10 +313,11 @@ final class SpeedSection {
     private Node velocity(Clip clip) {
         Label title = new Label(I18n.t("Velocity effects"));
         title.setStyle("-fx-font-size: 13px; -fx-font-weight: bold;");
+        String active = videos.text(clip, c -> VelocityEffect.known(c.velocityEffect) ? c.velocityEffect : "none");
         TilePane tiles = tiles();
-        tiles.getChildren().add(tile(I18n.t("None"), curvePicture(null), !VelocityEffect.known(clip.velocityEffect), () -> setVelocity(clip, null)));
+        tiles.getChildren().add(tile(I18n.t("None"), curvePicture(null), "none".equals(active), () -> videos.each(clip, c -> setVelocity(c, null))));
         for (String id : VelocityEffect.IDS) {
-            tiles.getChildren().add(tile(I18n.t(VelocityEffect.title(id)), new Sample(id), id.equals(clip.velocityEffect), () -> setVelocity(clip, id)));
+            tiles.getChildren().add(tile(I18n.t(VelocityEffect.title(id)), new Sample(id), id.equals(active), () -> videos.each(clip, c -> setVelocity(c, id))));
         }
         VBox box = new VBox(10, title, tiles);
         if (clip.timeMap().isIdentity()) {

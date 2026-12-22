@@ -369,6 +369,8 @@ public class OpenGLEdit {
         public int motionDirection, motionPasses = 1;
         /** Internal crop at this frame (keyframes read): zoom >= 1, pans -1 ... 1; see GlCompositor. */
         public float cropZoom = 1f, cropPanX, cropPanY;
+        /** The picture is cut to the frame of a template's clip ({@link FrameFill}); 1, 1 = it has the frame's shape. */
+        public float[] frameFill = {1f, 1f};
         /** The clip's colour grading at this frame, null = none. */
         public ColorGrade.Look grade;
 
@@ -1301,6 +1303,7 @@ public class OpenGLEdit {
             command.cropZoom = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropZoom);
             command.cropPanX = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanX);
             command.cropPanY = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanY);
+            if (!stretchToFull) command.frameFill = FrameFill.of(clip);
         }
         if (clip.hasMasks()) {
             // The masks work in the clip's own scaled, still unrotated box (box = scaledW x scaledH from the MVP maths).

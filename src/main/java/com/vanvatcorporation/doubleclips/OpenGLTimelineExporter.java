@@ -783,8 +783,9 @@ public final class OpenGLTimelineExporter {
                     if (copyLength > 0) timeOffset = ReverseMap.copyTime(copyLength, clip.originalDuration, clip.endClipTrim, 0.0);
                 }
                 String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
+                int[] size = FrameFill.decodeSize(clip);
                 OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
-                        ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, localTime + timeOffset), frameRate, false, false);
+                        ffmpegPath, path, mask, size[0], size[1], Math.max(0.0, localTime + timeOffset), frameRate, false, false);
                 if (keepPrevious) source.keepPrevious();
                 source.setReadsAhead(keepPrevious && clip.hasOpticalFlow());
                 if (plan != null) plan.attach(source, timeOffset);
@@ -855,7 +856,8 @@ public final class OpenGLTimelineExporter {
             String path = clip.getCutoutAwarePath(projectData);
             if (!AnimatedImage.isAnimated(path)) { notAnimated.add(clip); return null; }
             try {
-                AnimatedImage image = AnimatedImage.load(ffmpegPath, path, clip.width, clip.height);
+                int[] size = FrameFill.decodeSize(clip);
+                AnimatedImage image = AnimatedImage.load(ffmpegPath, path, size[0], size[1]);
                 state = new AnimatedState();
                 state.image = image;
                 state.layer = compositor.createLayer(image.width, image.height);
@@ -888,8 +890,9 @@ public final class OpenGLTimelineExporter {
                 if (image == null) {
                     try {
                         String path = clip.getCutoutAwarePath(projectData);
-                        ByteBuffer pixels = OpenGLFrameIO.decodeImageRgba(ffmpegPath, path, clip.width, clip.height);
-                        image = new ImageLayer(compositor.createLayer(Math.max(1, clip.width), Math.max(1, clip.height)), pixels);
+                        int[] size = FrameFill.decodeSize(clip);
+                        ByteBuffer pixels = OpenGLFrameIO.decodeImageRgba(ffmpegPath, path, size[0], size[1]);
+                        image = new ImageLayer(compositor.createLayer(size[0], size[1]), pixels);
                         imageLayers.put(clip, image);
                     } catch (IOException | RuntimeException e) {
                         if (reported.add(clip)) {
@@ -976,8 +979,9 @@ public final class OpenGLTimelineExporter {
                 try {
                     // Remove Background: the mask video is joined to the picture while decoding (not for a reversed copy)
                     String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
+                    int[] size = FrameFill.decodeSize(clip);
                     OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
-                            ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate, false, false);
+                            ffmpegPath, path, mask, size[0], size[1], Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate, false, false);
                     if ((clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow()) {
                         source.keepPrevious(); // optical flow draws between this frame and the one before, motion blur smears along the motion since it
                     }

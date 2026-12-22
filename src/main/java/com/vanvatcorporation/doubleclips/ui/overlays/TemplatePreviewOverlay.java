@@ -186,6 +186,15 @@ public class TemplatePreviewOverlay extends StackPane {
         closeBtn.setOnAction(e -> close());
 
         HBox header = new HBox(12, titles, likeBtn, bookmarkBtn, use, more, closeBtn);
+        // "Edit template": the author shared the project itself. It opens as it is, nothing to fill in first.
+        if (!data.getTemplateProjectLink().isEmpty()) {
+            Button edit = new Button(I18n.t("Edit template"));
+            edit.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PENCIL_OUTLINE));
+            edit.getStyleClass().add("template-chip");
+            edit.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Opens a copy of the author's project, with its photos and videos")));
+            edit.setOnAction(e -> editTemplate());
+            header.getChildren().add(header.getChildren().indexOf(use), edit);
+        }
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(16, 20, 14, 24));
         return header;
@@ -616,6 +625,38 @@ public class TemplatePreviewOverlay extends StackPane {
             useButton.setText(I18n.t("Use template"));
             if (!closed) showEnginePicker(result);
         }));
+    }
+
+    /** "Edit template": downloads the author's project, puts it with the user's own ones and opens it in the editor. */
+    private void editTemplate() {
+        if (mediaPlayer != null) mediaPlayer.pause();
+        com.vanvatcorporation.doubleclips.ui.components.TransferProgressWindow w =
+                new com.vanvatcorporation.doubleclips.ui.components.TransferProgressWindow(getScene() == null ? null : getScene().getWindow(), I18n.t("Edit template"));
+        w.show();
+        Thread worker = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.data.ProjectData project = com.vanvatcorporation.doubleclips.TemplateProjectOpener.open(
+                        data.getTemplateProjectLink(), com.vanvatcorporation.doubleclips.constants.Constants.getProjectsDirectory(), w::post, w.cancelFlag());
+                Platform.runLater(() -> {
+                    w.close();
+                    TemplateRepository.getInstance().postUse(data);     // editing it counts as using it
+                    close();
+                    DoubleClipsDesktop.getInstance().openEditor(project);
+                });
+            } catch (java.util.concurrent.CancellationException e) {
+                Platform.runLater(w::close);
+            } catch (java.io.IOException | RuntimeException e) {
+                Platform.runLater(() -> {
+                    w.close();
+                    Alert a = new Alert(Alert.AlertType.INFORMATION, I18n.t(String.valueOf(e.getMessage())));
+                    a.setTitle(I18n.t("Edit template"));
+                    a.setHeaderText(I18n.t("The project couldn't be opened"));
+                    a.show();
+                });
+            }
+        }, "template-project");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void showEnginePicker(TemplateAvailability.Result avail) {

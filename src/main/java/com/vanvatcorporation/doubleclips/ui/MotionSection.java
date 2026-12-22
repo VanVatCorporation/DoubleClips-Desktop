@@ -7,6 +7,7 @@ import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipMotionBlur;
 import com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow;
+import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot;
 import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 import javafx.geometry.Insets;
@@ -47,6 +48,7 @@ import java.util.Optional;
 final class MotionSection {
 
     private final PropertyContext context;
+    private final ClipPeers peers;
     /** The "Processing xx%" labels of the section on screen, and the clip it was built for. */
     private Label opticalBusy, blurBusy;
     private Clip shown;
@@ -55,6 +57,7 @@ final class MotionSection {
 
     MotionSection(PropertyContext context) {
         this.context = context;
+        this.peers = new ClipPeers(context, c -> c.type == ClipType.VIDEO);
     }
 
     VBox build(Clip clip) {
@@ -87,12 +90,12 @@ final class MotionSection {
     private VBox opticalFlowBlock(Clip clip) {
         VBox b = new VBox(10);
         opticalBusy = busyLabel();
-        b.getChildren().add(header(I18n.t("Smooth slow-mo"), clip.hasOpticalFlow(), opticalBusy, now -> setOpticalFlow(clip, now)));
+        b.getChildren().add(header(I18n.t("Smooth slow-mo"), clip.hasOpticalFlow(), peers.mixed(clip, Clip::hasOpticalFlow), opticalBusy, now -> setOpticalFlow(clip, now)));
         if (!clip.hasOpticalFlow()) {
             b.getChildren().add(note(I18n.t("Makes smooth in-between frames when the clip is slowed down.")));
             return b;
         }
-        TextField fps = new TextField(ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()));
+        TextField fps = new TextField(peers.text(clip, MotionSection::rateText));
         fps.setPrefWidth(90);
         // Enter and losing focus both apply the box, and the panel is rebuilt after the first: the second call must see the value
         // the first one stored (read live from the clip, not remembered when the box was made), or it would apply it twice.
@@ -101,17 +104,19 @@ final class MotionSection {
             float live = clip.opticalFlow.effectiveFps();
             float typed = parseFloat(fps, Float.NaN);
             if (Float.isNaN(typed) || Float.isInfinite(typed) || typed <= 0f) {
-                fps.setText(ClipOpticalFlow.format(live)); // not a usable frame rate: show what is kept
+                fps.setText(peers.text(clip, MotionSection::rateText)); // not a usable frame rate: show what is kept
                 return;
             }
-            if (Math.abs(typed - live) < 1e-4f) return;
+            if (Math.abs(typed - live) < 1e-4f && !peers.mixed(clip, MotionSection::rateText)) return;
             Window owner = windowOf(fps);
-            commitChange(clip, "Change Smooth Slow-mo Frame Rate", () -> clip.opticalFlow.fps = typed);
+            peers.each(clip, c -> {
+                if (c.hasOpticalFlow() && Math.abs(typed - c.opticalFlow.effectiveFps()) >= 1e-4f) commitChange(c, "Change Smooth Slow-mo Frame Rate", () -> c.opticalFlow.fps = typed);
+            });
             askAboutProjectRate(clip, owner);
         });
-        b.getChildren().add(row(I18n.t("Method"), methodBox(clip.opticalFlow.blends(), blend -> {
-            if (clip.opticalFlow != null && clip.opticalFlow.blends() != blend) commitChange(clip, "Change Smooth Slow-mo Method", () -> clip.opticalFlow.setBlends(blend));
-        })));
+        b.getChildren().add(row(I18n.t("Method"), methodBox(peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.blends() : null) ? null : clip.opticalFlow.blends(), blend -> peers.each(clip, c -> {
+            if (c.hasOpticalFlow() && c.opticalFlow.blends() != blend) commitChange(c, "Change Smooth Slow-mo Method", () -> c.opticalFlow.setBlends(blend));
+        }))));
         b.getChildren().add(row(I18n.t("Frame rate (fps)"), fps));
         b.getChildren().add(note(I18n.t(clip.opticalFlow.blends() ? "Each new frame is a mix of the two nearest frames: quick to make, a little soft. Slow the clip down to see it."
                 : "Frames are made by following how things move between two source frames. Slow the clip down to see it.")));
@@ -121,21 +126,29 @@ final class MotionSection {
     }
 
     /** The two ways to make the in-between frames. */
-    private static ComboBox<String> methodBox(boolean blends, java.util.function.Consumer<Boolean> onPick) {
+    private static ComboBox<String> methodBox(Boolean blends, java.util.function.Consumer<Boolean> onPick) {
         ComboBox<String> how = new ComboBox<>();
         how.getItems().addAll(I18n.t("Frame blending (faster)"), I18n.t("Optical flow (better quality)"));
-        how.getSelectionModel().select(blends ? 0 : 1);
+        how.setPromptText(ClipPeers.MIXED);
+        if (blends != null) how.getSelectionModel().select(blends ? 0 : 1);
         how.setMaxWidth(Double.MAX_VALUE);
         how.setOnAction(e -> onPick.accept(how.getSelectionModel().getSelectedIndex() == 0));
         return how;
     }
 
+    /** The frame rate box's text; null for a clip whose smooth slow-mo is off. */
+    private static String rateText(Clip c) { return c.hasOpticalFlow() ? ClipOpticalFlow.format(c.opticalFlow.effectiveFps()) : null; }
+
+    private static String passesText(Clip c) { return c.hasMotionBlur() ? String.valueOf(c.motionBlur.effectivePasses()) : null; }
+
     private void setOpticalFlow(Clip clip, boolean on) {
-        if (on == clip.hasOpticalFlow()) return;
+        if (on == clip.hasOpticalFlow() && !peers.mixed(clip, Clip::hasOpticalFlow)) return;
         Window owner = windowOfPane();
-        commitChange(clip, on ? "Switch On Smooth Slow-mo" : "Switch Off Smooth Slow-mo", () -> {
-            if (clip.opticalFlow == null) clip.opticalFlow = new ClipOpticalFlow();
-            clip.opticalFlow.enabled = on;
+        peers.each(clip, c -> {
+            if (on != c.hasOpticalFlow()) commitChange(c, on ? "Switch On Smooth Slow-mo" : "Switch Off Smooth Slow-mo", () -> {
+                if (c.opticalFlow == null) c.opticalFlow = new ClipOpticalFlow();
+                c.opticalFlow.enabled = on;
+            });
         });
         if (on) askAboutProjectRate(clip, owner);
     }
@@ -177,7 +190,7 @@ final class MotionSection {
     private VBox motionBlurBlock(Clip clip) {
         VBox b = new VBox(12);
         blurBusy = busyLabel();
-        b.getChildren().add(header(I18n.t("Motion blur"), clip.hasMotionBlur(), blurBusy, now -> setMotionBlur(clip, now)));
+        b.getChildren().add(header(I18n.t("Motion blur"), clip.hasMotionBlur(), peers.mixed(clip, Clip::hasMotionBlur), blurBusy, now -> peers.each(clip, c -> setMotionBlur(c, now))));
         if (!clip.hasMotionBlur()) {
             b.getChildren().add(note("Streaks moving things along their path, using the same flow between frames. "
                     + "It works on this clip only."));
@@ -188,29 +201,32 @@ final class MotionSection {
 
         ComboBox<ClipMotionBlur.Direction> direction = new ComboBox<>();
         direction.getItems().addAll(ClipMotionBlur.Direction.values());
-        direction.setValue(clip.motionBlur.direction());
+        direction.setPromptText(ClipPeers.MIXED);
+        if (!peers.mixed(clip, c -> c.hasMotionBlur() ? c.motionBlur.direction() : null)) direction.setValue(clip.motionBlur.direction());
         direction.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(direction, Priority.ALWAYS);
         direction.setOnAction(e -> {
             ClipMotionBlur.Direction now = direction.getValue();
-            if (now == null || now == clip.motionBlur.direction()) return;
-            commitChange(clip, "Change Motion Blur Direction", () -> clip.motionBlur.setDirection(now));
+            if (now == null) return;
+            peers.each(clip, c -> {
+                if (c.hasMotionBlur() && now != c.motionBlur.direction()) commitChange(c, "Change Motion Blur Direction", () -> c.motionBlur.setDirection(now));
+            });
         });
         b.getChildren().add(row(I18n.t("Direction"), direction));
 
-        TextField passes = new TextField(String.valueOf(clip.motionBlur.effectivePasses()));
+        TextField passes = new TextField(peers.text(clip, MotionSection::passesText));
         passes.setPrefWidth(70);
         wire(passes, () -> {
             if (clip.motionBlur == null) return;
-            int live = clip.motionBlur.effectivePasses(); // live, for the same reason as the frame rate box
             float typed = parseFloat(passes, Float.NaN);
             int times = Float.isNaN(typed) || Float.isInfinite(typed) ? -1 : Math.round(typed);
             if (times < 1) {
-                passes.setText(String.valueOf(live)); // not a whole number of 1 or more: show what is kept
+                passes.setText(peers.text(clip, MotionSection::passesText)); // not a whole number of 1 or more: show what is kept
                 return;
             }
-            if (times == live) return;
-            commitChange(clip, "Change Motion Blur Speed", () -> clip.motionBlur.passes = times);
+            peers.each(clip, c -> { // compared with what the clip has now, for the same reason as the frame rate box
+                if (c.hasMotionBlur() && times != c.motionBlur.effectivePasses()) commitChange(c, "Change Motion Blur Speed", () -> c.motionBlur.passes = times);
+            });
         });
         b.getChildren().add(row(I18n.t("Speed (times)"), passes));
         b.getChildren().add(note("Speed is how many times the blur is applied: more times, more obvious streaks. "
@@ -230,6 +246,7 @@ final class MotionSection {
     private void addKeyedSlider(VBox box, Clip clip, String title, ValueType type) {
         final float shownTime = shownTime();
         final float value = clampScale(valueAt(clip, shownTime, type));
+        final java.util.function.Function<Float, String> shown = t -> peers.text(clip, c -> c.hasMotionBlur() ? numberText(clampScale(valueAt(c, t, type))) : null);
         Label label = new Label(title);
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
@@ -237,7 +254,8 @@ final class MotionSection {
         Slider slider = new Slider(0, ClipMotionBlur.SCALE_MAX, value);
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
-        TextField number = new TextField(numberText(value));
+        TextField number = new TextField(shown.apply(shownTime));
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         number.setPrefWidth(58);
 
         final boolean[] fromCode = {false};
@@ -245,19 +263,19 @@ final class MotionSection {
         slider.valueProperty().addListener((o, was, now) -> {
             number.setText(numberText(now.floatValue()));
             if (fromCode[0]) return;
-            if (!slider.isValueChanging()) commitValue(clip, type, now.floatValue());
+            if (!slider.isValueChanging()) peers.each(clip, c -> commitValue(c, type, now.floatValue()));
         });
         slider.valueChangingProperty().addListener((o, was, changing) -> {
-            if (!changing) commitValue(clip, type, (float) slider.getValue());
+            if (!changing) peers.each(clip, c -> commitValue(c, type, (float) slider.getValue()));
         });
         wire(number, () -> {
             float typed = parseFloat(number, Float.NaN);
             if (Float.isNaN(typed)) {
-                number.setText(numberText(clampScale(valueAt(clip, shownTime(), type))));
+                number.setText(shown.apply(shownTime()));
                 return;
             }
-            commitValue(clip, type, typed);
-            number.setText(numberText(clampScale(valueAt(clip, shownTime(), type))));
+            peers.each(clip, c -> commitValue(c, type, typed));
+            number.setText(shown.apply(shownTime()));
         });
 
         Button keyButton = new Button();
@@ -265,24 +283,25 @@ final class MotionSection {
         keyButton.setPadding(new Insets(4));
         keyButton.setMaxHeight(Double.MAX_VALUE);
         KeyDiamond diamond = new KeyDiamond();
-        diamond.setState(stateAt(clip, shownTime, type));
+        diamond.setState(peers.state(clip, shownTime, c -> stateAt(c, shownTime, type)));
         keyButton.setGraphic(diamond);
-        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-        keyButton.setOnAction(e -> toggleKey(clip, type, title));
+        keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+        keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> stateAt(c, context.getCurrentTime(), type), c -> toggleKey(c, type)));
 
         // Follows the playhead (scrubbing, playing): the value there and the diamond's state.
         context.addPropertyUpdater(() -> {
             if (!clip.hasMotionBlur()) return;
             float time = shownTime();
             float v = clampScale(valueAt(clip, time, type));
+            String now = shown.apply(time);
             if (!slider.isValueChanging()) {
                 fromCode[0] = true;
-                slider.setValue(v);
+                slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
                 fromCode[0] = false;
             }
-            if (!number.isFocused()) number.setText(numberText(v));
-            diamond.setState(stateAt(clip, time, type));
-            keyButton.setDisable(!playheadInside(clip, time));
+            if (!number.isFocused()) number.setText(now);
+            diamond.setState(peers.state(clip, time, c -> stateAt(c, time, type)));
+            keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
         HBox sliderRow = new HBox(8, slider, number, keyButton);
@@ -318,8 +337,8 @@ final class MotionSection {
     }
 
     /** The diamond: animate the slider from here on (a key at the playhead), or take the key there off. */
-    private void toggleKey(Clip clip, ValueType type, String title) {
-        if (clip.keyframes == null) return;
+    private void toggleKey(Clip clip, ValueType type) {
+        if (clip.keyframes == null || !clip.hasMotionBlur()) return;
         final float time = context.getCurrentTime();
         if (!playheadInside(clip, time)) return;
         final int fps = context.getVideoSettings().frameRate;
@@ -372,7 +391,7 @@ final class MotionSection {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     // ---- small pieces ----------------------------------------------------------------------------
@@ -403,14 +422,14 @@ final class MotionSection {
     }
 
     /** The section's title row: the name, "Processing xx%" while a job runs, and the switch. */
-    private static HBox header(String title, boolean on, Label busy, java.util.function.Consumer<Boolean> onToggle) {
+    private static HBox header(String title, boolean on, boolean mixed, Label busy, java.util.function.Consumer<Boolean> onToggle) {
         Label name = new Label(title);
         name.setStyle("-fx-font-size: 13px; -fx-font-weight: bold;");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         ToggleButton toggle = new ToggleButton();
         toggle.getStyleClass().add("pill-toggle");
-        toggle.setSelected(on);
+        ClipPeers.show(toggle, name, mixed, on);
         toggle.setOnAction(e -> onToggle.accept(toggle.isSelected()));
         HBox row = new HBox(8, name, spacer, busy, toggle);
         row.setAlignment(Pos.CENTER_LEFT);

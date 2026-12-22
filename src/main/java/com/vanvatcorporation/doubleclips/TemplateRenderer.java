@@ -28,8 +28,8 @@ import java.util.stream.Stream;
  *   <li>A FRESH copy of the template's timeline (each parse makes new clip objects: this one gets edited).</li>
  *   <li>The template's resources (locked media, audio, fonts) from its content link, cached per template + timestamp, copied
  *       into the folder's Clips/ and Fonts/ ({@link TemplateResources}).</li>
- *   <li>Slot i gets the i-th pick ({@link TemplateRetarget}): the clip keeps everything about it; the new media covers the old
- *       box, centred on it; a video keeps the trim the user chose, capped at the slot's length; a still lasts the slot.</li>
+ *   <li>Slot i gets the i-th pick ({@link TemplateRetarget}): the clip keeps everything about it, its frame too; the new media
+ *       is cut to fill that frame; a video keeps the trim the user chose, capped at the slot's length; a still lasts the slot.</li>
  *   <li>The export settings (which start as the template's own canvas) are saved as the folder's project.settings.</li>
  * </ol>
  * Blocking: call it off the FX thread. The working folder is deleted with {@link #cleanup}.
@@ -189,7 +189,6 @@ public final class TemplateRenderer {
             fetcher.fetch(TemplateResources.neededNames(template, timeline), clipsDir, fontsDir, log);
 
             // 3. the user's media into the replaceable clips
-            final int canvasW = settings.videoWidth, canvasH = settings.videoHeight;
             java.util.Map<String, File> placed = new java.util.HashMap<>();
             java.util.Map<String, MediaFacts> facts = new java.util.HashMap<>();
             for (int i = 0; i < info.slots.size(); i++) {
@@ -222,7 +221,7 @@ public final class TemplateRenderer {
                 Clip clip = slot.clip;
                 clip.setType(pick.isVideo ? ClipType.VIDEO : ClipType.IMAGE);
                 clip.setClipName(name);
-                TemplateRetarget.retarget(clip, media.width, media.height, canvasW, canvasH, settings.isStretchToFull());
+                TemplateRetarget.retarget(clip, media.width, media.height, settings.isStretchToFull());
 
                 if (pick.isVideo) {
                     TemplateRetarget.fitVideo(clip, media.duration, media.hasAudio, slot.duration, pick.startTrim, pick.endTrim);

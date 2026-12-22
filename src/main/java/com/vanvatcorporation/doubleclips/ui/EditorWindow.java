@@ -3359,6 +3359,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     @Override
     public void updatePropertiesPane() {
+        if (holdRefresh) { heldPane = true; return; }
         if (propertyPanel != null) {
             propertyUpdaters.clear();
             propertyPanel.update();
@@ -4450,6 +4451,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     @Override
     public void refreshTimelineUI() {
+        if (holdRefresh) { heldTimeline = true; return; }
         timeline.reassignClips(videoSettings.frameRate);
         timeline.recalculateDuration();
         project.setProjectDuration((long) (timeline.duration * 1000));
@@ -5725,9 +5727,58 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     @Override
     public void executePropertyChange(String name, Runnable redo, Runnable undo) {
+        if (stepParts != null) {
+            stepParts.add(new StepPart(name, redo, undo));
+            return;
+        }
         // the knots show whether a cut has a transition: they follow every change, its undo and its redo
         historyManager.execute(new PropertyChangeCommand(name, () -> { redo.run(); refreshTransitionCubeVisuals(); },
                 () -> { undo.run(); refreshTransitionCubeVisuals(); }));
+    }
+
+    private boolean panePending;
+
+    @Override
+    public void updatePropertiesPaneSoon() {
+        if (panePending) return;
+        panePending = true;
+        Platform.runLater(() -> {
+            panePending = false;
+            updatePropertiesPane();
+        });
+    }
+
+    private record StepPart(String name, Runnable redo, Runnable undo) {}
+    /** The edits being gathered into one undo step, or null. */
+    private java.util.List<StepPart> stepParts;
+    /** While the parts of one step run, the timeline and the panel wait: they are redrawn once, after the last part. */
+    private boolean holdRefresh, heldTimeline, heldPane;
+
+    @Override
+    public void asOneStep(Runnable edits) {
+        if (stepParts != null) { edits.run(); return; }
+        final java.util.List<StepPart> parts = stepParts = new java.util.ArrayList<>();
+        try {
+            edits.run();
+        } finally {
+            stepParts = null;
+        }
+        if (parts.isEmpty()) return;
+        executePropertyChange(parts.get(0).name(), () -> refreshOnce(() -> parts.forEach(p -> p.redo().run())), () -> refreshOnce(() -> {
+            for (int i = parts.size() - 1; i >= 0; i--) parts.get(i).undo().run();
+        }));
+    }
+
+    private void refreshOnce(Runnable work) {
+        holdRefresh = true;
+        heldTimeline = heldPane = false;
+        try {
+            work.run();
+        } finally {
+            holdRefresh = false;
+            if (heldTimeline) refreshTimelineUI();
+            if (heldPane) updatePropertiesPane();
+        }
     }
 
     /** Length of anything without a length of its own (text, effect, image...), from the preferences. */

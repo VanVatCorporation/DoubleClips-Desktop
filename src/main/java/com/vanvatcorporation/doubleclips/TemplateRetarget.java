@@ -2,16 +2,14 @@ package com.vanvatcorporation.doubleclips;
 
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
-import com.vanvatcorporation.doubleclips.data.editing.Keyframe;
 import com.vanvatcorporation.doubleclips.data.editing.VideoProperties;
 
 /**
  * Putting the user's media into a template clip (iOS: TemplateRenderer.retarget and the trim rules). Pure maths on
  * {@link Clip}: no files, no UI.
  * <ul>
- *   <li>{@link #retarget}: the new media is scaled to COVER the template clip's old box and centred on it; everything
- *       else (scale, rotation, pivot, keyframes, animations, effects) is kept. PosX / PosY, in the clip and in each of its
- *       keyframes, move by however much the box's centre moved, so the new picture sits where the old one did.</li>
+ *   <li>{@link #retarget}: the template clip's frame stays as it is and the new media is cut to fill it, centred, so a tall
+ *       photo in a wide quarter of the canvas stays in its quarter.</li>
  *   <li>{@link #fitVideo} / {@link #fitImage}: which part of the media plays, capped at the slot's length.</li>
  * </ul>
  */
@@ -62,53 +60,19 @@ public final class TemplateRetarget {
     // ---- retarget -----------------------------------------------------------------------------------------
 
     /**
-     * Gives the clip the new media's shape. Nothing happens for a media of unknown size. With stretch-to-fit (or an
-     * old size that is unknown) only the size changes.
+     * Puts media of this size in the clip's frame. The frame, and with it the place, the keyframes, the masks and the animations,
+     * stays exactly the template's; the picture is cut to fill it, centred ({@link FrameFill}). Nothing happens for a media of
+     * unknown size. With stretch-to-fit (or a frame of unknown size) the clip simply takes the media's size.
      */
-    public static void retarget(Clip clip, int mediaW, int mediaH, int canvasW, int canvasH, boolean stretchToFull) {
+    public static void retarget(Clip clip, int mediaW, int mediaH, boolean stretchToFull) {
         if (mediaW <= 0 || mediaH <= 0) return;
-        final int oldW = clip.width, oldH = clip.height;
-        if (stretchToFull || oldW <= 0 || oldH <= 0) {
+        boolean framed = !stretchToFull && clip.width > 0 && clip.height > 0;
+        if (!framed) {
             clip.width = mediaW;
             clip.height = mediaH;
-            return;
         }
-        double cover = Math.max((double) oldW / mediaW, (double) oldH / mediaH);
-        final int newW = Math.max(1, (int) Math.round(mediaW * cover));
-        final int newH = Math.max(1, (int) Math.round(mediaH * cover));
-
-        // How far the box's centre moves when only its size changes, for one look. It depends on the pivot, the scale and
-        // the rotation of THAT look (not on the position).
-        // The looks to correct: the static one, and each keyframe's own moment (resolved per property, so a keyframe
-        // that holds only some properties still gets the scale / rotation really in force at its time).
-        double[] staticShift = centreShift(clip.videoProperties, oldW, oldH, newW, newH);
-        java.util.List<Keyframe> keys = clip.keyframes == null || clip.keyframes.keyframes == null
-                ? java.util.Collections.<Keyframe>emptyList() : clip.keyframes.keyframes;
-        double[][] keyShifts = new double[keys.size()][];
-        for (int i = 0; i < keys.size(); i++) {
-            VideoProperties look = clip.keyframes.resolve(clip, keys.get(i).getGlobalTime(clip));
-            keyShifts[i] = centreShift(look, oldW, oldH, newW, newH);
-        }
-
-        clip.width = newW;
-        clip.height = newH;
-
-        clip.videoProperties.valuePosX += (float) staticShift[0];
-        clip.videoProperties.valuePosY += (float) staticShift[1];
-        for (int i = 0; i < keys.size(); i++) {
-            Keyframe k = keys.get(i);
-            if (k.value == null) continue;
-            // a keyframe only matters for the properties it holds; the others read the static value (shifted above)
-            if (k.holds(VideoProperties.ValueType.PosX)) k.value.valuePosX += (float) keyShifts[i][0];
-            if (k.holds(VideoProperties.ValueType.PosY)) k.value.valuePosY += (float) keyShifts[i][1];
-        }
-    }
-
-    /** centre(old box) - centre(new box) for the same look: what PosX / PosY must gain to keep the centre where it was. */
-    private static double[] centreShift(VideoProperties look, int oldW, int oldH, int newW, int newH) {
-        double[] before = centre(quad(oldW, oldH, look));
-        double[] after = centre(quad(newW, newH, look));
-        return new double[]{before[0] - after[0], before[1] - after[1]};
+        clip.mediaWidth = framed ? mediaW : 0;
+        clip.mediaHeight = framed ? mediaH : 0;
     }
 
     // ---- what plays ---------------------------------------------------------------------------------------

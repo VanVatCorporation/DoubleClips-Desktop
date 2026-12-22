@@ -666,8 +666,13 @@ public final class ProjectLibrary {
             clip.endClipTrim = Math.max(0f, source - clip.startClipTrim - clip.duration);
         }
         if (info.kind != Kind.AUDIO) {
-            clip.width = info.width;
-            clip.height = info.height;
+            if (clip.mediaWidth > 0 && clip.mediaHeight > 0) {   // a template's frame: it stays, the new picture is cut to it
+                clip.mediaWidth = info.width;
+                clip.mediaHeight = info.height;
+            } else {
+                clip.width = info.width;
+                clip.height = info.height;
+            }
         }
         if (info.kind == Kind.VIDEO) clip.isClipHasAudio = info.hasAudio;
         return shortened;

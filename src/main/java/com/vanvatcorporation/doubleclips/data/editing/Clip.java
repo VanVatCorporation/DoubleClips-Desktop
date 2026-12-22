@@ -39,6 +39,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public int trackIndex;
     @Expose public int width;
     @Expose public int height;
+    /** The size of the picture when the clip's frame (width x height) has another shape and the picture is cut to fill it; 0 = the
+     *  frame is the picture's own. See {@link com.vanvatcorporation.doubleclips.FrameFill}. */
+    @Expose public int mediaWidth;
+    @Expose public int mediaHeight;
     @Expose public String additionalFFmpegCommand;
     @Expose public VideoProperties videoProperties;
     @Expose public AnimatedProperty keyframes = new AnimatedProperty();
@@ -327,6 +331,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioAdjustPitch = other.audioAdjustPitch;
         this.width = other.width;
         this.height = other.height;
+        this.mediaWidth = other.mediaWidth;
+        this.mediaHeight = other.mediaHeight;
         this.videoProperties = new VideoProperties(other.videoProperties);
         this.keyframes = new AnimatedProperty(other.keyframes);
         this.inAnimation = new AnimationClip(other.inAnimation);

@@ -7,6 +7,10 @@ import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot;
 import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
+import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
@@ -35,7 +39,8 @@ final class MultiClipSection extends VBox {
     private final List<Clip> clips;
     private final List<Runnable> refreshers = new ArrayList<>();
 
-    MultiClipSection(PropertyContext context, List<Clip> clips) {
+    /** {@code shared} adds the fields only texts or effect clips have, built for one of them and editing all of them. */
+    MultiClipSection(PropertyContext context, List<Clip> clips, java.util.function.BiConsumer<VBox, Clip> shared) {
         super(10);
         this.context = context;
         this.clips = new ArrayList<>(clips);
@@ -52,7 +57,7 @@ final class MultiClipSection extends VBox {
         Predicate<Clip> hasAudio = c -> c.type == ClipType.AUDIO || (c.type == ClipType.VIDEO && c.isClipHasAudio());
 
         if (any(visual)) {
-            section(I18n.t("Transform"));
+            section("Transform", visual, ValueType.PosX, ValueType.PosY, ValueType.Rot, ValueType.ScaleX, ValueType.ScaleY, ValueType.PivotX, ValueType.PivotY);
             number("Position X", ValueType.PosX, visual);
             number("Position Y", ValueType.PosY, visual);
             number("Rotation", ValueType.Rot, visual);
@@ -64,7 +69,7 @@ final class MultiClipSection extends VBox {
             number("Scale Y", ValueType.ScaleY, visual);
             number("Pivot X", ValueType.PivotX, visual);
             number("Pivot Y", ValueType.PivotY, visual);
-            section(I18n.t("Color & Effects"));
+            section("Color & Effects", visual, ValueType.Opacity, ValueType.Speed, ValueType.Hue, ValueType.Saturation, ValueType.Brightness, ValueType.Temperature);
             number("Opacity", ValueType.Opacity, visual);
             number("Speed", ValueType.Speed, visual);
             number("Hue", ValueType.Hue, visual);
@@ -74,17 +79,25 @@ final class MultiClipSection extends VBox {
         }
         if (any(hasAudio)) {
             section(I18n.t("Audio"));
-            number("Volume", ValueType.Volume, hasAudio);
+            getChildren().add(new AudioVolumeRow(context).build(where(hasAudio).get(0)));
         }
         if (any(c -> c.type == ClipType.TEXT)) {
             section(I18n.t("Text"));
             fontSize();
+            share(shared, ClipType.TEXT);
         }
+        share(shared, ClipType.EFFECT);
         section(I18n.t("Toggles"));
         toggle("Lock for Template", c -> true, c -> c.isLockedForTemplate, (c, v) -> c.isLockedForTemplate = v, null);
         toggle("Mute Audio", c -> c.type == ClipType.VIDEO || c.type == ClipType.AUDIO, c -> c.isMute, (c, v) -> c.isMute = v, null);
         toggle("Reverse", c -> c.type == ClipType.VIDEO || c.type == ClipType.AUDIO, c -> c.isReverse, (c, v) -> c.isReverse = v,
                 c -> context.applyReverse(c));
+
+        Label single = new Label(I18n.t("Name, start time, duration, trim, text content and the keyframe list belong to one clip: select a single clip to change them."));
+        single.setWrapText(true);
+        single.getStyleClass().add("text-muted");
+        single.setStyle("-fx-font-size: 11px;");
+        getChildren().add(single);
 
         context.addPropertyUpdater(this::refresh);
     }
@@ -104,7 +117,7 @@ final class MultiClipSection extends VBox {
                 b.setSelected(true);
                 if (PropertyRanges.isAdvanced() == advanced) return;
                 PropertyRanges.setAdvanced(advanced);
-                javafx.application.Platform.runLater(context::updatePropertiesPane);
+                context.updatePropertiesPaneSoon();
             });
             row.getChildren().add(b);
         }
@@ -122,8 +135,73 @@ final class MultiClipSection extends VBox {
         return out;
     }
 
+    private void share(java.util.function.BiConsumer<VBox, Clip> shared, ClipType type) {
+        List<Clip> some = where(c -> c.type == type && (type != ClipType.EFFECT || c.effect != null));
+        if (some.isEmpty()) return;
+        VBox fields = new VBox(10);
+        shared.accept(fields, some.get(0));
+        getChildren().add(fields);
+    }
+
+    // ---- keyframes: one diamond for all the clips under the playhead --------------------------------------------
+
+    /** Several properties of one clip count as keyed only when all of them are. */
+    private static KeyState stateOf(Clip clip, float time, List<ValueType> types) {
+        return types.size() == 1 ? clip.keyframes.stateAt(clip, time, types.get(0)) : clip.keyframes.stateOfAll(clip, time, types);
+    }
+
+    private Button keyButton(String label, List<Clip> targets, List<ValueType> types) {
+        final Clip first = targets.get(0);
+        final ClipPeers peers = new ClipPeers(context, targets::contains);
+        KeyDiamond diamond = new KeyDiamond();
+        Button b = new Button();
+        b.getStyleClass().add("tool-button");
+        b.setPadding(new Insets(4));
+        b.setGraphic(diamond);
+        Runnable show = () -> {
+            float t = time();
+            diamond.setState(peers.state(first, t, c -> stateOf(c, t, types)));
+            b.setDisable(!peers.anyInside(first, t));
+        };
+        show.run();
+        refreshers.add(show);
+        b.setOnAction(e -> {
+            final float at = context.getCurrentTime();
+            final int fps = context.getVideoSettings().frameRate;
+            peers.toggleKeys(first, at, c -> stateOf(c, at, types), c -> {
+                KeyframesSnapshot before = KeyframesSnapshot.of(c);
+                context.executePropertyChange("Keyframe " + label, () -> {
+                    if (types.size() == 1) c.keyframes.toggleKeyLinked(c, at, types.get(0), fps);
+                    else c.keyframes.toggleKeys(c, at, types, fps);
+                    changed();
+                }, () -> {
+                    before.restore(c);
+                    changed();
+                });
+            });
+        });
+        return b;
+    }
+
+    private void changed() {
+        context.refreshTimelineUI();
+        context.saveProject();
+        context.updatePropertiesPane();
+    }
+
     private void refresh() {
         for (Runnable r : refreshers) r.run();
+    }
+
+    private void section(String label, Predicate<Clip> applies, ValueType... types) {
+        Label l = new Label(I18n.t(label));
+        l.getStyleClass().add("inspector-section");
+        l.setStyle("-fx-font-weight: bold;");
+        l.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(l, Priority.ALWAYS);
+        HBox row = new HBox(8, l, keyButton(label, where(applies), List.of(types)));
+        row.setAlignment(Pos.CENTER_LEFT);
+        getChildren().add(row);
     }
 
     private void section(String label) {
@@ -165,7 +243,6 @@ final class MultiClipSection extends VBox {
             case Saturation -> Range.SATURATION;
             case Brightness -> Range.BRIGHTNESS;
             case Temperature -> Range.TEMPERATURE;
-            case Volume -> Range.VOLUME;
             default -> Range.OPACITY;
         };
     }
@@ -208,7 +285,7 @@ final class MultiClipSection extends VBox {
             show.run();
             refreshers.add(show);
             box.getChildren().addAll(l, tf);
-            getChildren().add(box);
+            withKey(box, label, targets, type);
             return;
         }
         float shown = common(targets, type);
@@ -219,7 +296,14 @@ final class MultiClipSection extends VBox {
             float v = common(targets, type);
             if (Float.isNaN(v)) slider.showMixed(); else slider.show(v);
         });
-        getChildren().add(slider);
+        withKey(slider, label, targets, type);
+    }
+
+    private void withKey(VBox control, String label, List<Clip> targets, ValueType type) {
+        HBox.setHgrow(control, Priority.ALWAYS);
+        HBox row = new HBox(8, control, keyButton(label, targets, List.of(type)));
+        row.setAlignment(Pos.CENTER_LEFT);
+        getChildren().add(row);
     }
 
     private void fontSize() {

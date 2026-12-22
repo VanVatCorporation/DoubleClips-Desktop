@@ -203,6 +203,20 @@ public class ProjectRepository {
         refreshProjects();
     }
 
+    /**
+     * A project folder that came from somewhere else (a template's project): named after its folder, first in the list. Null when it
+     * holds no readable project.
+     */
+    public ProjectData adopt(File projectFolder) {
+        ProjectData data = loadProjectProperties(projectFolder);
+        if (data == null) return null;
+        data.setProjectTitle(projectFolder.getName());
+        data.setProjectTimestamp(new Date().getTime());
+        saveProjectProperties(data);
+        refreshProjects();
+        return data;
+    }
+
     private ProjectData loadProjectProperties(File projectFolder) {
         File propsFile = new File(projectFolder, Constants.DEFAULT_PROJECT_PROPERTIES_FILENAME);
         if (!propsFile.exists()) return null;

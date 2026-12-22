@@ -35,6 +35,8 @@ public class TemplateData implements Serializable {
     private boolean commentsEnabled = true;
     /** The author lets viewers open the filled template in the editor. Older servers send nothing = yes. */
     private boolean editable = true;
+    /** Address of the author's project as a ZIP ("Edit with my resources"). Null/empty = the author didn't share it. */
+    private String templateProjectLink;
     public boolean isLiked;
     public boolean isBookmarked;
     private ArrayList<TemplateComment> comments = new ArrayList<>();
@@ -61,6 +63,8 @@ public class TemplateData implements Serializable {
     public boolean isCommentsEnabled() { return commentsEnabled; }
     public boolean isEditable() { return editable; }
     public void setEditable(boolean on) { this.editable = on; }
+    /** The author's whole project to open in the editor, or "" when there is none (or editing is off). */
+    public String getTemplateProjectLink() { return editable ? cleanLink(templateProjectLink) : ""; }
     public void setCommentsEnabled(boolean on) { this.commentsEnabled = on; }
     /** The timeline's address, or "" when the server has none: a null, "null", or anything that is not an http(s) address counts as none. */
     public String getTemplateTimelineLink() { return cleanLink(templateTimelineLink); }
