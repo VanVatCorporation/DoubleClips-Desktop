@@ -147,6 +147,8 @@ runtime {
         appVersion = projectVersion
 
         if (org.gradle.internal.os.OperatingSystem.current().macOsX) {
+            // jpackage's own Info.plist template (JDK 25) + the openeditz:// scheme (AppLinks)
+            resourceDir = project.file('packaging/macos')
             imageOptions = [
                 '--icon', project.file('src/main/resources/icons/app.icns').absolutePath,
                 '--mac-package-identifier', 'com.vanvatcorporation.doubleclips',

@@ -22,6 +22,7 @@ import com.vanvatcorporation.doubleclips.history.Command;
 import com.vanvatcorporation.doubleclips.history.CompositeCommand;
 import com.vanvatcorporation.doubleclips.history.DeleteClipsCommand;
 import com.vanvatcorporation.doubleclips.history.HistoryManager;
+import com.vanvatcorporation.doubleclips.history.RenameMediaCommand;
 import com.vanvatcorporation.doubleclips.history.MoveClipsCommand;
 import com.vanvatcorporation.doubleclips.history.SplitClipCommand;
 import com.vanvatcorporation.doubleclips.history.TrimClipCommand;
@@ -93,7 +94,7 @@ final class McpWriteTools {
         list.add(write("remove_keyframe", "Remove a keyframe", "Stops animating a property at a time (seconds from the clip's start).",
                 obj(p("id", "string", "The clip id."), p("property", "string", "The property name."), p("at", "number", "Seconds from the clip's start."), "id", "property", "at")));
         list.add(write("set_clip", "Change a clip's basics", "Name, mute, text content and look (text clips), audio fades in seconds.",
-                obj(p("id", "string", "The clip id."), p("name", "string", "New name."), p("muted", "boolean", "Mute the clip's sound."),
+                obj(p("id", "string", "The clip id."), p("name", "string", "New name. A clip made from a media file has the file's name: the file is renamed too (its folder and extension stay), for every clip that uses it."), p("muted", "boolean", "Mute the clip's sound."),
                         p("text", "string", "New text (text clips)."), p("fontSize", "number", "Font size (text clips)."), p("color", "string", "Text colour #RRGGBB."),
                         p("bold", "boolean", "Bold (text clips)."), p("italic", "boolean", "Italic (text clips)."),
                         p("audioFadeIn", "number", "Fade-in seconds."), p("audioFadeOut", "number", "Fade-out seconds."), "id")));
@@ -352,8 +353,16 @@ final class McpWriteTools {
         if ((args.has("text") || args.has("fontSize") || args.has("color") || args.has("bold") || args.has("italic")) && !text) {
             throw new McpTools.ToolError("Text settings only apply to text clips.");
         }
+        if (args.has("name") && c.isMedia()) {   // the file is renamed with it, or neither is
+            try {
+                RenameMediaCommand rename = RenameMediaCommand.start(e.mcpTimeline(), e.mcpProjectPath(), c.getClipName(), str(args, "name"), "AI: rename media", e::mediaFilesChanged, null);
+                if (rename != null) rec.run(rename);
+            } catch (com.vanvatcorporation.doubleclips.ProjectLibrary.LibraryException err) {
+                throw new McpTools.ToolError("The clip keeps its name: " + err.getMessage());
+            }
+        }
         rec.edit("AI: change clip", c, () -> {
-            if (args.has("name")) c.setClipName(str(args, "name"));
+            if (args.has("name") && !c.isMedia()) c.setClipName(str(args, "name"));
             if (args.has("muted")) c.isMute = args.get("muted").getAsBoolean();
             if (args.has("text")) c.textContent = str(args, "text");
             if (args.has("fontSize")) c.fontSize = Math.max(1f, (float) num(args, "fontSize", c.fontSize));

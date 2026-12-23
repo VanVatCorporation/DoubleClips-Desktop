@@ -37,6 +37,9 @@ public class TemplateData implements Serializable {
     private boolean editable = true;
     /** Address of the author's project as a ZIP ("Edit with my resources"). Null/empty = the author didn't share it. */
     private String templateProjectLink;
+    /** The signed-in account follows the author. null = an older server, which knows nothing about following. */
+    private Boolean isFollowingAuthor;
+    public Boolean isFollowingAuthor() { return isFollowingAuthor; }
     public boolean isLiked;
     public boolean isBookmarked;
     private ArrayList<TemplateComment> comments = new ArrayList<>();

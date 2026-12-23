@@ -39,6 +39,10 @@ public interface PropertyContext {
     default void editMotionTracking(Clip clip) {}
     /** A slider drag: shows {@code props} for the clip in the preview without committing ({@code keyIndex} -1 = no keyframe). */
     default void showLiveProperties(Clip clip, com.vanvatcorporation.doubleclips.data.editing.VideoProperties props, int keyIndex) {}
+    /** A short message that fades by itself. */
+    default void notice(String text) {}
+    /** The media files of the project changed (one was renamed): the media tab lists them again. */
+    default void mediaFilesChanged() {}
     void executePropertyChange(String name, Runnable redo, Runnable undo);
     /** Runs {@code edits}, each of which calls {@link #executePropertyChange}; together they become ONE undo step. */
     default void asOneStep(Runnable edits) { edits.run(); }

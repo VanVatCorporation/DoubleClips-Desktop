@@ -47,6 +47,9 @@ public class TemplateGridView extends ScrollPane {
     private final Keep keep;
     private final String emptyText;
     private Runnable onPreviewClosed = () -> { };
+    /** The creator whose page this list is on, with the pane its previews open in; null = the main window. */
+    private String creator;
+    private StackPane previewHost;
 
     private final List<TemplateData> items = new ArrayList<>();
     private final Map<String, Node> cards = new HashMap<>();
@@ -156,6 +159,9 @@ public class TemplateGridView extends ScrollPane {
         return out;
     }
 
+    /** On a creator's page: previews open in that window, and their creator button leads back to the page. */
+    public void setCreatorPage(String username, StackPane host) { creator = username; previewHost = host; }
+
     public void setOnPreviewClosed(Runnable r) { this.onPreviewClosed = r == null ? () -> { } : r; }
 
     /**
@@ -242,7 +248,19 @@ public class TemplateGridView extends ScrollPane {
         HBox statsRow = new HBox(10, heart, heartCount, stats);
         statsRow.setAlignment(Pos.CENTER_LEFT);
 
-        VBox info = new VBox(4, titleLabel, authorLabel, statsRow);
+        // the author leads to their page; on that page itself it is a part of the card like the rest
+        AvatarCircle face = new AvatarCircle(10, false);
+        face.setPerson(data.getTemplateAuthor());
+        HBox authorRow = new HBox(6, face, authorLabel);
+        authorRow.setAlignment(Pos.CENTER_LEFT);
+        authorRow.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+        authorRow.setOnMouseClicked(e -> {
+            if (creator != null) return;
+            e.consume();
+            CreatorWindow.open(data.getTemplateAuthor(), getScene() == null ? null : getScene().getWindow());
+        });
+
+        VBox info = new VBox(4, titleLabel, authorRow, statsRow);
         card.getChildren().addAll(thumbnailStack, info);
 
         Runnable refresh = () -> {
@@ -263,10 +281,10 @@ public class TemplateGridView extends ScrollPane {
     private void open(TemplateData data) {
         final TemplatePreviewOverlay[] ref = new TemplatePreviewOverlay[1];
         ref[0] = new TemplatePreviewOverlay(data, v -> {
-            DoubleClipsDesktop.getInstance().hideOverlay(ref[0]);
+            if (previewHost != null) previewHost.getChildren().remove(ref[0]); else DoubleClipsDesktop.getInstance().hideOverlay(ref[0]);
             prune();
             onPreviewClosed.run();
-        });
-        DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
+        }, creator);
+        if (previewHost != null) previewHost.getChildren().add(ref[0]); else DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
     }
 }

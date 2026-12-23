@@ -211,7 +211,8 @@ public class PropertyPanel extends VBox {
         fields.getChildren().add(buildModeSwitch());
         fields.getChildren().add(buildSectionDivider(I18n.t("Basic")));
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
+        if (selectedClip.isMedia()) fields.getChildren().add(buildMediaNameField(selectedClip));
+        else fields.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
             String oldVal = selectedClip.getClipName();
             if (newValue.equals(oldVal)) return;
             context.executePropertyChange("Change Name", () -> {
@@ -1978,6 +1979,46 @@ public class PropertyPanel extends VBox {
 
         box.getChildren().addAll(lbl, tf);
         box.setUserData(tf);
+        return box;
+    }
+
+    /**
+     * The Name of a clip made from a media file: the file is renamed with it, for every clip that uses it. When it can't be, the old name
+     * comes back and the reason shows under the field.
+     */
+    private VBox buildMediaNameField(Clip clip) {
+        Label problem = new Label();
+        problem.setWrapText(true);
+        problem.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-danger-fg;");
+        problem.setVisible(false);
+        problem.setManaged(false);
+        TextField[] field = new TextField[1];
+        VBox box = buildPropertyField(I18n.t("Name"), clip.getClipName(), typed -> {
+            if (typed.equals(clip.getClipName())) return;
+            String why = null;
+            try {
+                com.vanvatcorporation.doubleclips.history.RenameMediaCommand rename = com.vanvatcorporation.doubleclips.history.RenameMediaCommand.start(
+                        context.getTimeline(), context.getProject().getProjectPath(), clip.getClipName(), typed, "Change Name",
+                        context::mediaFilesChanged, p -> context.notice(I18n.t(p)));
+                if (rename != null) {
+                    Runnable after = () -> {
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                        context.updatePropertiesPaneSoon();
+                    };
+                    context.executePropertyChange("Change Name", () -> { rename.execute(); after.run(); }, () -> { rename.undo(); after.run(); });
+                }
+            } catch (com.vanvatcorporation.doubleclips.ProjectLibrary.LibraryException e) {
+                why = I18n.t(e.getMessage());
+                context.notice(why);   // the panel may be gone already: the field was left by clicking another clip
+            }
+            field[0].setText(clip.getClipName());
+            problem.setText(why == null ? "" : why);
+            problem.setVisible(why != null);
+            problem.setManaged(why != null);
+        });
+        field[0] = (TextField) box.getUserData();
+        box.getChildren().add(problem);
         return box;
     }
 

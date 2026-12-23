@@ -135,7 +135,10 @@ public class TemplateRepository {
         ensureOwner();
         if (page.items == null) { page.items = new java.util.ArrayList<>(); return; }
         page.items.removeIf(t -> t == null || t.getTemplateId() == null);
-        for (TemplateData t : page.items) states.put(key(t.getTemplateId()), State.of(t));
+        for (TemplateData t : page.items) {
+            states.put(key(t.getTemplateId()), State.of(t));
+            CreatorApi.learn(t.getTemplateAuthor(), t.isFollowingAuthor());
+        }
     }
 
     // ---- lists ---------------------------------------------------------------------------------------------------
@@ -149,6 +152,7 @@ public class TemplateRepository {
             case LIKED: call = api.liked(limit, c, viewer); break;
             case BOOKMARKED: call = api.bookmarked(limit, c, viewer); break;
             case SEARCH: call = api.search(source.query, limit, c, viewer); break;
+            case AUTHOR: call = api.byAuthor(source.query, limit, c, viewer, "new"); break;
             case MINE:
                 if (viewer == null) { fail.accept("Please log in first"); return; }
                 call = api.byAuthor(viewer, limit, c, viewer, "new");
@@ -167,6 +171,33 @@ public class TemplateRepository {
                 }
             }
             @Override public void onFailure(Call<TemplatePage> call, Throwable t) {
+                Platform.runLater(() -> fail.accept("No connection"));
+            }
+        });
+    }
+
+    /** One template by its id (a link to it was opened). */
+    public void fetchOne(String templateId, Consumer<TemplateData> ok, Consumer<String> fail) {
+        ensureOwner();
+        api.one(templateId, viewer()).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                TemplatePage page = new TemplatePage();
+                page.items = new java.util.ArrayList<>();
+                String problem = null;
+                try {
+                    if (!response.isSuccessful()) problem = errorOf(response);
+                    else page.items.add(new com.google.gson.Gson().fromJson(response.body().get("item"), TemplateData.class));
+                } catch (RuntimeException e) {
+                    problem = "Error " + response.code();
+                }
+                final String message = problem;
+                Platform.runLater(() -> {
+                    if (message == null) remember(page);
+                    if (message == null && !page.items.isEmpty()) ok.accept(page.items.get(0));
+                    else fail.accept(message == null ? "Error " + response.code() : message);
+                });
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
                 Platform.runLater(() -> fail.accept("No connection"));
             }
         });
@@ -352,13 +383,14 @@ public class TemplateRepository {
         return o.has(name) && !o.get(name).isJsonNull() ? o.get(name).getAsString() : null;
     }
 
-    private static String errorOf(Response<?> response) {
+    static String errorOf(Response<?> response) {
         try {
             if (response.errorBody() != null) {
                 String raw = response.errorBody().string();
                 JsonObject o = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
                 String m = str(o, "error");
                 if (m == null) m = str(o, "message");
+                if (m == null) m = str(o, "returnResult");
                 if (m != null) return m;
             }
         } catch (Exception ignored) { }

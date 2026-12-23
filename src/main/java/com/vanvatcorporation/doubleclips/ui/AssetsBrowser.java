@@ -47,6 +47,8 @@ public final class AssetsBrowser extends VBox {
 
     private final AssetTarget target;
     private final double cardWidth;
+    /** Only this person's assets, or null for everyone's. */
+    private final String owner;
 
     private final FlowPane grid = new FlowPane();
     private final Label statusLabel = new Label();
@@ -82,14 +84,21 @@ public final class AssetsBrowser extends VBox {
         this(target, cardWidth, "");
     }
 
+    /** One person's assets (their page): no chips, no sorting, newest first. */
+    public static AssetsBrowser of(String owner, double cardWidth) { return new AssetsBrowser(null, cardWidth, "", owner); }
+
     /** @param initialQuery the search words the first page is for (the search window's results), "" = everything */
-    public AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery) {
+    public AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery) { this(target, cardWidth, initialQuery, null); }
+
+    private AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery, String owner) {
+        this.owner = owner;
         this.target = target;
         this.cardWidth = cardWidth;
         this.query = initialQuery == null ? "" : initialQuery.trim();
         setSpacing(12);
 
-        getChildren().addAll(buildToolbar(), buildGrid());
+        if (owner == null) getChildren().add(buildToolbar());
+        getChildren().add(buildGrid());
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
         // People hidden in a detail window leave the list; listened to only while on screen.
@@ -253,7 +262,7 @@ public final class AssetsBrowser extends VBox {
         }
         Thread t = new Thread(() -> {
             try {
-                AssetsClient.Page page = askedMode == MODE_HEARTED ? DoubleClipsDrive.assets.hearted(askedCursor)
+                AssetsClient.Page page = owner != null ? ownersPage(askedCursor) : askedMode == MODE_HEARTED ? DoubleClipsDrive.assets.hearted(askedCursor)
                         : askedMode == MODE_BOOKMARKED ? DoubleClipsDrive.assets.bookmarked(askedCursor)
                         : DoubleClipsDrive.assets.list(askedKind, askedQuery, askedSort, askedCursor);
                 Platform.runLater(() -> onPage(gen, page));
@@ -264,6 +273,18 @@ public final class AssetsBrowser extends VBox {
         }, "assets-list");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** An older server ignores the owner filter: look through a few of its pages for this person's assets, then stop. */
+    private AssetsClient.Page ownersPage(String from) throws IOException {
+        for (int i = 0; i < 5; i++) {
+            AssetsClient.Page page = DoubleClipsDrive.assets.listBy(owner, from);
+            List<CommunityAsset> theirs = new ArrayList<>();
+            for (CommunityAsset a : page.items) if (owner.equalsIgnoreCase(a.ownerName)) theirs.add(a);
+            if (!theirs.isEmpty() || page.next == null) return new AssetsClient.Page(theirs, page.next);
+            from = page.next;
+        }
+        return new AssetsClient.Page(new ArrayList<>(), null);
     }
 
     private void onPage(int gen, AssetsClient.Page page) {
@@ -317,6 +338,7 @@ public final class AssetsBrowser extends VBox {
     private void updateStatus() {
         String text = null;
         if (errorText != null) text = errorText;
+        else if (owner != null && BlockedAuthors.contains(owner)) text = I18n.t("You hid this person's assets. Settings > Hidden content shows them again.");
         else if (loading && grid.getChildren().isEmpty()) text = I18n.t("Loading\u2026");
         else if (loading) text = I18n.t("Loading more\u2026");
         else if (grid.getChildren().isEmpty() && !hasMore) {

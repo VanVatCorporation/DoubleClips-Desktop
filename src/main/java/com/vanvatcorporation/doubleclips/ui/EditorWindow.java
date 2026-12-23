@@ -5725,6 +5725,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         saveProject();
     }
 
+    @Override public void notice(String text) { showToast(text); }
+
+    @Override public void mediaFilesChanged() { if (mediaTab != null && mediaTab.isSelected()) loadMediaGrid(mediaGrid); }
+
     @Override
     public void executePropertyChange(String name, Runnable redo, Runnable undo) {
         if (stepParts != null) {

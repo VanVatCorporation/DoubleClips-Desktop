@@ -583,6 +583,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
         if (masks.isEmpty()) masks = null;
     }
 
+    /** The clip is made from a media file, which it finds by its name: renaming the clip means renaming the file (RenameMediaCommand). */
+    public boolean isMedia() {
+        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE || type == ClipType.SCENE_3D;
+    }
+
     public String getAbsolutePath(ProjectData data) {
         if (data == null) return clipName;
         // A copy in Clips is read from there; media imported as a pointer is read from where it was left (MediaLinks).
@@ -604,8 +609,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
      * The clip's media name as a single flat file-name part for the files in Cutouts: no extension and no folder part (a clip name
      * can carry one, e.g. {@code EditResources/pic.png}; used as it is it would point into a Cutouts subfolder that does not exist).
      */
-    public String getCutoutBase() {
-        String name = clipName.replace('\\', '/');
+    public String getCutoutBase() { return cutoutBaseOf(clipName); }
+
+    /** {@link #getCutoutBase} for a media name. */
+    public static String cutoutBaseOf(String mediaName) {
+        String name = mediaName.replace('\\', '/');
         String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
         return base.replace('/', '_').replace(':', '_');
     }

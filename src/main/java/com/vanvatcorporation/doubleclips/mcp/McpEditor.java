@@ -24,6 +24,9 @@ public interface McpEditor {
     /** The timeline changed behind the editor's back: redraw it and the properties panel, update the preview, save the project. */
     void mcpRefresh();
 
+    /** A media file of the project was renamed: the media tab lists them again. */
+    default void mediaFilesChanged() {}
+
     /** The project the editor has open (its media live in its folder). */
     ProjectData mcpProject();
 

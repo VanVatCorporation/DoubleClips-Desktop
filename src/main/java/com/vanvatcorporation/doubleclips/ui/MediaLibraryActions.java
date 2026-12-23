@@ -143,7 +143,7 @@ public final class MediaLibraryActions {
         Optional<String> typed = ask.showAndWait();
         if (!typed.isPresent()) return;
         try {
-            String newName = ProjectLibrary.join(ProjectLibrary.parentOf(item.name), ProjectLibrary.validatedName(typed.get(), ext));
+            String newName = ProjectLibrary.typedMediaName(item.name, typed.get());
             if (newName.equals(item.name)) return;
             ProjectLibrary.rename(item.name, newName, host.projectPath());
             ProjectLibrary.renameInTimeline(host.timeline(), item.name, newName);
@@ -152,7 +152,7 @@ public final class MediaLibraryActions {
             host.reloadLibrary();
             host.toast("Renamed to " + newName);
         } catch (LibraryException e) {
-            error(e.getMessage());
+            error(I18n.t(e.getMessage()));
         }
     }
 

@@ -524,8 +524,12 @@ public final class AssetDetailWindow {
 
         VBox box = new VBox(8, title, meta);
         if (asset.ownerName != null && !asset.ownerName.isEmpty()) {
-            Label owner = new Label("@" + asset.ownerName);
-            owner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+            AvatarCircle face = new AvatarCircle(14, false);
+            face.setPerson(asset.ownerName);
+            Label owner = new Label("@" + asset.ownerName, face);
+            owner.setGraphicTextGap(8);
+            owner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-cursor: hand;");
+            owner.setOnMouseClicked(e -> CreatorWindow.open(asset.ownerName, stage));
             box.getChildren().add(owner);
         }
         if (!asset.tags.isEmpty()) {
@@ -588,7 +592,7 @@ public final class AssetDetailWindow {
         for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton}) b.getStyleClass().add("button-transparent");
         heartButton.setOnAction(e -> toggleSocial(true));
         bookmarkButton.setOnAction(e -> toggleSocial(false));
-        commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, stage));
+        commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, asset.ownerName, stage));
         drawSocial();
         if (DoubleClipsDrive.hasSession()) {
             Thread t = new Thread(() -> {

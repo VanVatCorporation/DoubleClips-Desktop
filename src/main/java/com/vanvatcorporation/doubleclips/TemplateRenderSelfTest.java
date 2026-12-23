@@ -80,6 +80,7 @@ public class TemplateRenderSelfTest {
         resourceChecks();
         prepareChecks();
         shortFixChecks();
+        clipSettingChecks();
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -316,6 +317,78 @@ public class TemplateRenderSelfTest {
                     new TemplateRenderer.SlotPick(userPhoto.getPath(), false, 0, 0)), settings, fetcher, fakeProbe(), root, s -> { });
             check("short: a long enough video gets no extra pieces", p.timeline.tracks.get(0).clips.size() == 2, String.valueOf(p.timeline.tracks.get(0).clips.size()));
             TemplateRenderer.cleanup(p.directory);
+        } finally {
+            TemplateRenderer.frameGrabber = saved;
+        }
+    }
+
+    /** The clip's own settings on a video too short for its slot: played backwards, moving, with a speed curve, muted by the maker. */
+    private static void clipSettingChecks() throws Exception {
+        File root = Files.createTempDirectory("work").toFile();
+        File in = Files.createTempDirectory("in").toFile();
+        File userVideo = new File(in, "short.mp4"); Files.write(userVideo.toPath(), new byte[]{1, 2, 3});
+        File userPhoto = new File(in, "me.png"); Files.write(userPhoto.toPath(), new byte[]{4, 5});
+        VideoSettings settings = new VideoSettings(1080, 1920, 30, 18, Integer.MAX_VALUE, "medium", "zerolatency");
+        TemplateRenderer.FrameGrabber saved = TemplateRenderer.frameGrabber;
+        double[] grabbed = {-1};
+        TemplateRenderer.frameGrabber = (video, seconds, out) -> {
+            grabbed[0] = seconds;
+            try { Files.write(out.toPath(), new byte[]{9}); return true; } catch (IOException e) { return false; }
+        };
+        try {
+            for (TemplateUseModel.ShortFix fix : TemplateUseModel.ShortFix.values()) {
+                TemplateTimelineInfo info = sampleInfo();
+                Clip c = info.slots.get(0).clip;
+                c.isReverse = true;
+                c.reversedCopy = "a.mp4.reversed.mp4";
+                c.isClipHasAudio = true;
+                c.videoProperties.valueVolume = 0f;
+                c.inAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("fade", 0.5f);
+                c.outAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("fade", 0.5f);
+                // moves 0 -> 400 over the slot's 4 s; for STRETCH the speed is a curve as well
+                com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType x = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.PosX;
+                com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType speed = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed;
+                boolean curve = fix == TemplateUseModel.ShortFix.STRETCH;
+                for (int i = 0; i < 2; i++) {
+                    com.vanvatcorporation.doubleclips.data.editing.VideoProperties v = new com.vanvatcorporation.doubleclips.data.editing.VideoProperties(c.videoProperties);
+                    v.setValue(i * 400f, x);
+                    v.setValue(1f + i, speed);
+                    com.vanvatcorporation.doubleclips.data.editing.Keyframe k = new com.vanvatcorporation.doubleclips.data.editing.Keyframe(
+                            i * 4f, v, com.vanvatcorporation.doubleclips.data.editing.EasingType.LINEAR);
+                    k.channels = new ArrayList<>(curve ? Arrays.asList(x.channelName(), speed.channelName()) : Arrays.asList(x.channelName()));
+                    c.keyframes.keyframes.add(k);
+                }
+                TemplateRenderer.Prepared p = TemplateRenderer.prepare(info, template("t1", 1L, ""), Arrays.asList(
+                        new TemplateRenderer.SlotPick(userVideo.getPath(), true, 2, 3.5, fix),
+                        new TemplateRenderer.SlotPick(userPhoto.getPath(), false, 0, 0)), settings, (n, cl, f, l) -> { }, fakeProbe(), root, s -> { });
+                List<Clip> pieces = new ArrayList<>();
+                for (Clip q : p.timeline.tracks.get(0).clips) if (q.getClipName().startsWith("template-")) pieces.add(q);
+                Clip end = pieces.get(pieces.size() - 1);
+                check("settings/" + fix + ": reverse stays on, the maker's reversed file is forgotten, muted stays muted",
+                        c.isReverse && c.reversedCopy == null && c.isClipHasAudio && c.videoProperties.valueVolume == 0f, "");
+                check("settings/" + fix + ": the pieces fill the slot", near(end.startTime + end.duration, 4, 2e-2), String.valueOf(end.startTime + end.duration));
+                boolean moves = true;
+                String path = "";
+                for (Clip q : pieces) for (float t = 0.05f; t < q.duration; t += 0.2f) {
+                    float at = q.startTime + t, got = q.keyframes.resolve(q, at).getValue(x);
+                    path += Math.round(got) + " ";
+                    if (Math.abs(got - at * 100) > 3) moves = false;
+                }
+                check("settings/" + fix + ": the movement goes on across the pieces", moves, path);
+                check("settings/" + fix + ": in animation at the start only, out animation at the end only", c.inAnimation.type.equals("fade") && end.outAnimation.type.equals("fade")
+                        && (end == c || c.outAnimation.type.equals("none") && end.inAnimation.type.equals("none")), "");
+                if (fix == TemplateUseModel.ShortFix.LOOP) {
+                    check("settings/LOOP: the last, shorter copy of a reversed clip starts at the same footage as the others",
+                            near(end.endClipTrim, c.endClipTrim, 1e-3) && near(end.startClipTrim, 2.5, 1e-2), end.startClipTrim + " .. " + end.endClipTrim);
+                } else if (fix == TemplateUseModel.ShortFix.FREEZE) {
+                    check("settings/FREEZE: a reversed clip holds the start of its footage, as a plain picture", near(grabbed[0], 2, 1e-3) && !end.isReverse, String.valueOf(grabbed[0]));
+                } else {
+                    check("settings/STRETCH: a speed curve keeps its shape (twice as fast at the end) and plays exactly the footage",
+                            near(c.timeMap().sourceOffset(4), 1.5, 2e-2) && near(c.keyframes.resolve(c, 4).getValue(speed) / c.keyframes.resolve(c, 0).getValue(speed), 2, 1e-2),
+                            c.timeMap().sourceOffset(4) + " of the footage");
+                }
+                TemplateRenderer.cleanup(p.directory);
+            }
         } finally {
             TemplateRenderer.frameGrabber = saved;
         }

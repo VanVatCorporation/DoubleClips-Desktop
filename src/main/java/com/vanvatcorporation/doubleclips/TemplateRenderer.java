@@ -161,6 +161,7 @@ public final class TemplateRenderer {
             cleanup(prepared.directory);
             throw new RenderError("The render settings couldn't be saved: " + e.getMessage());
         }
+        processMedia(prepared, log);
         log.accept("Ready to render.");
         return prepared;
     }
@@ -219,14 +220,22 @@ public final class TemplateRenderer {
                 }
                 String name = destination.getName();
                 Clip clip = slot.clip;
+                // How loud the maker left this clip (muted under the music, for one); a slot that held a silent file has no say.
+                float volume = clip.type == ClipType.VIDEO && clip.isClipHasAudio ? clip.videoProperties.valueVolume : 1f;
+                clip.reversedCopy = null;                                       // these belong to the maker's file
+                if (com.vanvatcorporation.doubleclips.helper.BackgroundCutout.isManual(clip)) {
+                    clip.removeBackgroundStrokes = null;
+                    clip.removeBackground = false;
+                }
                 clip.setType(pick.isVideo ? ClipType.VIDEO : ClipType.IMAGE);
                 clip.setClipName(name);
                 TemplateRetarget.retarget(clip, media.width, media.height, settings.isStretchToFull());
 
                 if (pick.isVideo) {
                     TemplateRetarget.fitVideo(clip, media.duration, media.hasAudio, slot.duration, pick.startTrim, pick.endTrim);
+                    if (media.hasAudio) clip.videoProperties.valueVolume = volume;
                     if (pick.shortFix != null && clip.duration < slot.duration - 0.05) {
-                        applyShortFix(timeline, clip, pick.shortFix, slot.duration, destination, clipsDir, i + 1, log);
+                        applyShortFix(timeline, clip, pick.shortFix, slot.duration, destination, clipsDir, i + 1, settings.getFrameRate(), log);
                     }
                 } else {
                     TemplateRetarget.fitImage(clip, slot.duration);
@@ -263,7 +272,7 @@ public final class TemplateRenderer {
      * one after the other, FREEZE holds the last picture as a still. Whatever cannot be done leaves the clip ending early.
      */
     static void applyShortFix(Timeline timeline, Clip clip, TemplateUseModel.ShortFix fix, double slotDuration,
-                              File videoFile, File clipsDir, int number, Consumer<String> log) {
+                              File videoFile, File clipsDir, int number, int frameRate, Consumer<String> log) {
         final float slot = (float) slotDuration;
         final float source = Math.max(0.05f, clip.originalDuration - clip.startClipTrim - clip.endClipTrim);   // source seconds the clip plays
         final float length = clip.duration;
@@ -272,8 +281,17 @@ public final class TemplateRenderer {
 
         switch (fix) {
             case STRETCH: {
-                float speed = Math.max((float) com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap.MIN_SPEED, source / slot);
-                clip.videoProperties.valueSpeed = speed;
+                // the same speed, or the same speed curve, slowed down until the footage lasts the whole slot
+                final float min = (float) com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap.MIN_SPEED;
+                final float factor = source / (float) Math.max(1e-3, clip.timeMap().sourceOffset(slot));
+                final com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType type = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed;
+                clip.videoProperties.valueSpeed = Math.max(min, clip.videoProperties.valueSpeed * factor);
+                if (clip.keyframes != null && clip.keyframes.keyframes != null) {
+                    for (com.vanvatcorporation.doubleclips.data.editing.Keyframe k : clip.keyframes.keyframes) {
+                        if (k.holds(type)) k.value.setValue(Math.max(min, k.value.getValue(type) * factor), type);
+                    }
+                }
+                float speed = source / slot;
                 clip.setDuration(Math.min(slot, Math.max(TemplateRetarget.MIN_LENGTH, clip.fittedDuration())));
                 log.accept(String.format(Locale.ROOT, "Clip %d stretched to %.1fs (speed %.2fx).", number, clip.duration, speed));
                 break;
@@ -283,18 +301,24 @@ public final class TemplateRenderer {
                 int at = track.clips.indexOf(clip);
                 float filled = length;
                 int copies = 0;
+                boolean speedCurve = clip.keyframes != null && clip.keyframes.isAnimated(com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed);
+                Clip last = clip;
                 while (filled < slot - 0.02f && copies < 200) {
                     Clip copy = new Clip(clip);
                     copy.startTime = clip.startTime + filled;
+                    if (!speedCurve) continuePiece(copy, filled, frameRate);     // a speed curve plays again with each copy, and so does the rest
                     float remaining = slot - filled;
                     if (remaining < length) {
                         // the last copy plays only the first part of the source
                         double playSource = clip.timeMap().sourceOffset(remaining);
                         float span = (float) Math.max(TemplateRetarget.MIN_LENGTH, Math.min(source, playSource));
-                        copy.endClipTrim = Math.max(0f, copy.originalDuration - copy.startClipTrim - span);
+                        if (copy.playsBackwards()) copy.startClipTrim = Math.max(0f, copy.originalDuration - copy.endClipTrim - span);   // its first part is the footage's end
+                        else copy.endClipTrim = Math.max(0f, copy.originalDuration - copy.startClipTrim - span);
                         copy.setDuration(Math.max(TemplateRetarget.MIN_LENGTH, Math.min(remaining, copy.fittedDuration())));
                     }
                     track.clips.add(at + 1 + copies, copy);
+                    handOverEnd(last, copy);
+                    last = copy;
                     filled += copy.duration;
                     copies++;
                 }
@@ -303,8 +327,8 @@ public final class TemplateRenderer {
             }
             case FREEZE: {
                 if (track == null) return;
-                // The last picture the clip shows: a frame before the end of what it plays.
-                double lastSecond = Math.max(0, clip.originalDuration - clip.endClipTrim - 0.05);
+                // The last picture the clip shows: a frame before the end of what it plays (a reversed clip ends on its footage's start).
+                double lastSecond = clip.playsBackwards() ? clip.startClipTrim : Math.max(0, clip.originalDuration - clip.endClipTrim - 0.05);
                 File still = new File(clipsDir, "template-freeze-" + number + ".png");
                 boolean ok;
                 try { ok = frameGrabber.grab(videoFile, lastSecond, still); } catch (RuntimeException e) { ok = false; }
@@ -314,12 +338,94 @@ public final class TemplateRenderer {
                 hold.setClipName(still.getName());
                 hold.startTime = clip.startTime + length;
                 hold.videoProperties.valueSpeed = 1f;
+                hold.isReverse = false;
+                continuePiece(hold, length, frameRate);
                 TemplateRetarget.fitImage(hold, slot - length);
                 int at = track.clips.indexOf(clip);
                 track.clips.add(at + 1, hold);
+                handOverEnd(clip, hold);
                 log.accept(String.format(Locale.ROOT, "Clip %d holds its last picture for %.1fs.", number, slot - length));
                 break;
             }
+        }
+    }
+
+    /**
+     * A piece that continues a clip {@code offset} seconds after its start: the movement goes on where it is by then instead of
+     * starting over, and what belongs to the clip's start (in animation, fade-in) stays with the first piece, what belongs to its
+     * end (out animation, fade-out, transition) goes to the last one.
+     */
+    private static void continuePiece(Clip piece, float offset, int frameRate) {
+        piece.shiftLocalKeys(-offset, frameRate);
+        com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.foldStart(piece, frameRate);
+        piece.inAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("none", 0.5f);
+        piece.audioFadeIn = 0f;
+    }
+
+    /** {@code next} now ends what {@code before} used to end. */
+    private static void handOverEnd(Clip before, Clip next) {
+        next.outAnimation = before.outAnimation;
+        next.audioFadeOut = before.audioFadeOut;
+        next.endTransition = before.endTransition;
+        next.endTransitionEnabled = before.endTransitionEnabled;
+        before.endTransition = null;
+        before.endTransitionEnabled = false;
+        before.outAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("none", 0.5f);
+        before.audioFadeOut = 0f;
+    }
+
+    // ---- what only the editor made so far ------------------------------------------------------------------
+
+    /**
+     * The clip settings that need work done on the media itself, which in the editor happens when the setting is switched on: the
+     * cut-outs of Remove Background (of the user's media and of the template's own), and the gain of Normalize, measured on the
+     * maker's sound so far. (Reversed copies, noise reduction, voice clean-up and optical flow are made by the export.) What can't
+     * be made is logged and the clip renders without it.
+     */
+    static void processMedia(Prepared prepared, Consumer<String> log) {
+        java.util.Map<String, Float> gains = new java.util.HashMap<>();
+        for (com.vanvatcorporation.doubleclips.data.editing.Track track : prepared.timeline.tracks) {
+            for (Clip clip : track.clips) {
+                if (clip.removeBackground && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE)
+                        && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, prepared.project)) {
+                    log.accept("Removing the background of " + clip.getClipName() + "\u2026");
+                    final int[] shown = {0};
+                    try {
+                        com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, prepared.project, f -> {
+                            int quarter = (int) (f * 4);
+                            if (quarter > shown[0] && quarter < 4) { shown[0] = quarter; log.accept(quarter * 25 + "%"); }
+                        });
+                    } catch (Exception e) {
+                        log.accept("The background of " + clip.getClipName() + " couldn't be removed: " + e.getMessage());
+                    }
+                }
+                if (clip.audioNormalize && clip.type == ClipType.VIDEO && clip.isClipHasAudio && clip.getClipName().startsWith("template-slot-")) {
+                    // the pieces of a repeated clip start on the same footage: one gain for all of them
+                    String key = clip.getClipName() + '|' + (clip.playsBackwards() ? "e" + clip.endClipTrim : "s" + clip.startClipTrim);
+                    clip.audioNormalizeDb = gains.computeIfAbsent(key, k -> measureGainDb(clip, prepared));
+                }
+            }
+        }
+    }
+
+    private static float measureGainDb(Clip clip, Prepared prepared) {
+        File wav = new File(prepared.directory, "normalize.wav");
+        double seconds = clip.timeMap().sourceOffset(clip.duration);
+        try {
+            Process p = new ProcessBuilder(FFmpegEditNative.getFfmpegPath(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                    "-ss", String.valueOf(clip.startClipTrim), "-t", String.valueOf(seconds), "-i", clip.getAbsolutePath(prepared.project),
+                    "-vn", "-c:a", "pcm_s16le", wav.getPath())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            p.waitFor();
+            float db = com.vanvatcorporation.doubleclips.data.editing.AudioNormalize.measureGainDb(wav, 0, seconds);
+            return Float.isNaN(db) ? 0f : db;
+        } catch (IOException e) {
+            return 0f;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return 0f;
+        } finally {
+            wav.delete();
         }
     }
 

@@ -110,8 +110,14 @@ public class TemplatePreviewOverlay extends StackPane {
     private final Button likeBtn = new Button();
     private final Button bookmarkBtn = new Button();
 
-    public TemplatePreviewOverlay(TemplateData data, Consumer<Void> onClose) {
+    /** The creator whose page this was opened from: going to that page closes the preview instead. */
+    private final String fromCreator;
+    private final Button followPlus = new Button();
+    private final java.util.function.Consumer<String> followListener = name -> refreshFollow();
+
+    public TemplatePreviewOverlay(TemplateData data, Consumer<Void> onClose, String fromCreator) {
         this.data = data;
+        this.fromCreator = fromCreator;
         this.onClose = onClose;
         getStyleClass().add("preview-overlay");
 
@@ -131,6 +137,7 @@ public class TemplatePreviewOverlay extends StackPane {
         refreshInteractions();
         TemplateRepository.getInstance().postView(data);   // counted once per viewer per 30 minutes by the server
         TemplateRepository.getInstance().addStateListener(stateListener);
+        com.vanvatcorporation.doubleclips.auth.CreatorApi.addListener(followListener);
 
         setFocusTraversable(true);
         sceneProperty().addListener((o, a, scene) -> { if (scene != null) Platform.runLater(this::requestFocus); });
@@ -151,7 +158,8 @@ public class TemplatePreviewOverlay extends StackPane {
         title.setMaxWidth(Double.MAX_VALUE);
 
         Label author = new Label("@" + data.getTemplateAuthor());
-        author.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 13px;");
+        author.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 13px; -fx-cursor: hand;");
+        author.setOnMouseClicked(e -> openCreator());
         clipsChip.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 13px;");
         durationChip.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 13px;");
         HBox sub = new HBox(8, author, dot(), clipsChip, dot(), durationChip);
@@ -185,7 +193,7 @@ public class TemplatePreviewOverlay extends StackPane {
         closeBtn.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Close (Esc)")));
         closeBtn.setOnAction(e -> close());
 
-        HBox header = new HBox(12, titles, likeBtn, bookmarkBtn, use, more, closeBtn);
+        HBox header = new HBox(12, buildCreator(), titles, likeBtn, bookmarkBtn, use, more, closeBtn);
         // "Edit template": the author shared the project itself. It opens as it is, nothing to fill in first.
         if (!data.getTemplateProjectLink().isEmpty()) {
             Button edit = new Button(I18n.t("Edit template"));
@@ -198,6 +206,47 @@ public class TemplatePreviewOverlay extends StackPane {
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(16, 20, 14, 24));
         return header;
+    }
+
+    /** The creator's picture (their page) with a plus under it that follows them; the plus goes once I do. */
+    private Node buildCreator() {
+        com.vanvatcorporation.doubleclips.ui.AvatarCircle face = new com.vanvatcorporation.doubleclips.ui.AvatarCircle(22, false);
+        face.setPerson(data.getTemplateAuthor());
+        Button open = new Button();
+        open.setGraphic(face);
+        open.setStyle("-fx-background-color: transparent; -fx-padding: 0; -fx-cursor: hand;");
+        open.setTooltip(new javafx.scene.control.Tooltip(I18n.f("Open the page of %s", data.getTemplateAuthor())));
+        open.setAccessibleText(I18n.f("Open the page of %s", data.getTemplateAuthor()));
+        open.setOnAction(e -> openCreator());
+
+        FontIcon plus = new FontIcon(MaterialDesignP.PLUS);
+        plus.setIconSize(14);
+        plus.setIconColor(Color.WHITE);
+        followPlus.setGraphic(plus);
+        followPlus.setStyle("-fx-background-color: -color-accent-emphasis; -fx-background-radius: 11; -fx-padding: 0; -fx-cursor: hand;"
+                + " -fx-min-width: 22; -fx-max-width: 22; -fx-min-height: 22; -fx-max-height: 22;");
+        followPlus.setTooltip(new javafx.scene.control.Tooltip(I18n.f("Follow %s", data.getTemplateAuthor())));
+        followPlus.setAccessibleText(I18n.f("Follow %s", data.getTemplateAuthor()));
+        followPlus.setOnAction(e -> {
+            if (requireLogin("follow creators"))
+                com.vanvatcorporation.doubleclips.auth.CreatorApi.setFollowing(data.getTemplateAuthor(), true, n -> { }, this::showActionError);
+        });
+        StackPane.setAlignment(followPlus, Pos.BOTTOM_CENTER);
+        followPlus.setTranslateY(11);
+        refreshFollow();
+        return new StackPane(open, followPlus);
+    }
+
+    private void refreshFollow() {
+        String name = data.getTemplateAuthor();
+        followPlus.setVisible(com.vanvatcorporation.doubleclips.auth.CreatorApi.canFollow(name)
+                && !Boolean.TRUE.equals(com.vanvatcorporation.doubleclips.auth.CreatorApi.isFollowing(name)));
+    }
+
+    private void openCreator() {
+        if (com.vanvatcorporation.doubleclips.auth.CreatorApi.same(data.getTemplateAuthor(), fromCreator)) { close(); return; }
+        if (mediaPlayer != null) mediaPlayer.pause();
+        com.vanvatcorporation.doubleclips.ui.CreatorWindow.open(data.getTemplateAuthor(), getScene() == null ? null : getScene().getWindow());
     }
 
     private Node buildMiddle() {
@@ -237,6 +286,7 @@ public class TemplatePreviewOverlay extends StackPane {
         }
         videoBox.getChildren().addAll(placeholder, status);
         videoBox.setOnMouseClicked(e -> togglePlay());
+        videoBox.setOnSwipeLeft(e -> { openCreator(); e.consume(); });      // trackpad, like the swipe on the phones
 
         // controls under the video
         Button play = new Button();
@@ -707,6 +757,7 @@ public class TemplatePreviewOverlay extends StackPane {
         if (closed) return;
         closed = true;
         TemplateRepository.getInstance().removeStateListener(stateListener);
+        com.vanvatcorporation.doubleclips.auth.CreatorApi.removeListener(followListener);
         if (mediaPlayer != null) {
             mediaPlayer.stop();
             mediaPlayer.dispose();

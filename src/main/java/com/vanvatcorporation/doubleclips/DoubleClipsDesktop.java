@@ -112,6 +112,7 @@ public class DoubleClipsDesktop extends Application {
         javafx.application.Platform.runLater(() -> {
             // Build and show the real layout
             rootLayer.getChildren().setAll(createMainLayout());
+            AppLinks.setOpener(this::openTemplate);     // "Open in OpenEditz" on the web
             
             // Large assets like icons can be loaded last
             try {
@@ -175,6 +176,53 @@ public class DoubleClipsDesktop extends Application {
         editorStage.close();
         primaryStage.show();
         // The ProjectRepository is already synchronized, HomePane uses ObservableList
+    }
+
+    /**
+     * A link asked for this template: its preview opens in the main window, or in a window of its own while a project is open in the editor
+     * (the main window is hidden then, and the project stays as it is).
+     */
+    private void openTemplate(String templateId) {
+        com.vanvatcorporation.doubleclips.auth.TemplateRepository.getInstance().fetchOne(templateId, data -> {
+            boolean here = primaryStage.isShowing();
+            Stage stage = here ? primaryStage : new Stage();
+            StackPane host = here ? rootLayer : new StackPane();
+            final Node[] preview = new Node[1];
+            preview[0] = new com.vanvatcorporation.doubleclips.ui.overlays.TemplatePreviewOverlay(data, v -> {
+                host.getChildren().remove(preview[0]);
+                if (!here) stage.close();
+            }, null);
+            if (!here) {
+                Scene scene = new Scene(host, 1200, 800);
+                com.vanvatcorporation.doubleclips.ui.components.AppUi.applyAppStyles(scene);
+                stage.setScene(scene);
+                stage.setTitle(data.getTemplateTitle());
+                stage.setOnCloseRequest(e -> host.getChildren().clear());    // the video stops with it
+                stage.show();
+            }
+            host.getChildren().add(preview[0]);
+            bringToFront(stage);
+        }, message -> {
+            Alert alert = new Alert(Alert.AlertType.INFORMATION, I18n.t(message));
+            alert.setTitle("OpenEditz");
+            alert.setHeaderText(I18n.t("Couldn't open the template"));
+            bringToFront(primaryStage.isShowing() ? primaryStage : null);
+            alert.show();
+        });
+    }
+
+    /** The browser is in front when a link is opened. */
+    private static void bringToFront(Stage stage) {
+        if (stage != null) {
+            stage.setIconified(false);
+            stage.toFront();
+            stage.requestFocus();
+        }
+        try {
+            if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.APP_REQUEST_FOREGROUND)) {
+                java.awt.Desktop.getDesktop().requestForeground(true);
+            }
+        } catch (RuntimeException ignored) { }
     }
 
     private final java.util.Map<String, Node> paneCache = new java.util.HashMap<>();
@@ -308,6 +356,7 @@ public class DoubleClipsDesktop extends Application {
     }
 
     public static void main(String[] args) {
+        if (AppLinks.start(args)) return;     // only a link for the app that is already running
         launch(args);
     }
 }

@@ -70,6 +70,29 @@ public interface TemplateApiService {
     @POST("/doubleclips/api/increment-use")
     Call<JsonObject> incrementUse(@Body Map<String, Object> body);
 
+    /** One template: { item: {...} }; 404 = removed. */
+    @GET("/doubleclips/api/templates/{templateId}")
+    Call<JsonObject> one(@Path("templateId") String templateId, @Query("viewer") String viewer);
+
+    // ---- creators ----
+
+    /** A creator's page: { creator: {...} }; 404 = no such account (or an older server). */
+    @GET("/doubleclips/api/templates/creators/{username}")
+    Call<JsonObject> creator(@Path("username") String username, @Query("viewer") String viewer);
+
+    /** which = "followers" | "following": { items, nextCursor, hasMore }. */
+    @GET("/doubleclips/api/templates/creators/{username}/{which}")
+    Call<JsonObject> creatorPeople(@Path("username") String username, @Path("which") String which, @Query("limit") int limit,
+                                   @Query("cursor") String cursor, @Query("viewer") String viewer);
+
+    // Body: { following: true|false } - the wanted state. Needs the account's token.
+    @POST("/doubleclips/api/templates/creators/{username}/follow")
+    Call<JsonObject> followCreator(@Path("username") String username, @Body Map<String, Object> body);
+
+    // Body: { displayName, bio, links } - my own page, all three are replaced. Needs the account's token.
+    @POST("/doubleclips/api/templates/creators/me")
+    Call<JsonObject> saveMyCreatorPage(@Body Map<String, Object> body);
+
     // ---- comments ----
 
     /** One page of comments, newest first (replies are in the same list: replyToCommentId). Also says whether comments are on. */

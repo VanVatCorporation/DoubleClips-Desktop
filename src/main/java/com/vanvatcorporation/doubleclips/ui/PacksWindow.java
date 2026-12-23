@@ -351,6 +351,7 @@ public final class PacksWindow extends Stage {
             String by = pack.ownerName == null || pack.ownerName.isEmpty() ? "" : I18n.f("by %s", pack.ownerName) + "  ·  ";
             Label meta = new Label(by + "↓ " + AssetUi.count(pack.downloads) + "  ·  " + countText(pack.itemCount));
             meta.setStyle("-fx-text-fill: -color-fg-muted;");
+            if (!by.isEmpty()) { meta.setStyle("-fx-text-fill: -color-fg-muted; -fx-cursor: hand;"); meta.setOnMouseClicked(e -> CreatorWindow.open(pack.ownerName, this)); }
             if (mine) { meta.setGraphic(visibilityIcon(pack.visibility)); meta.setText(visibilityName(pack.visibility) + "  ·  " + meta.getText()); }
             body.getChildren().addAll(title, meta);
             if (pack.description != null && !pack.description.trim().isEmpty()) {
@@ -370,7 +371,7 @@ public final class PacksWindow extends Stage {
             bookmarkButton.setOnAction(e -> toggle(false));
             commentsButton.setOnAction(e -> {
                 if (!pack.commentsEnabled) { showNotice(I18n.t("Comments are turned off for this collection.")); return; }
-                AssetCommentsWindow.showPack(pack.id, pack.title, this);
+                AssetCommentsWindow.showPack(pack.id, pack.title, pack.ownerName, this);
             });
             drawSocial();
             // nobody else can see a private collection: nothing to like, save or discuss

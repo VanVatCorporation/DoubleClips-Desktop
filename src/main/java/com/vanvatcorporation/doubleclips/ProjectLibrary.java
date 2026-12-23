@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips;
 
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.constants.Constants;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
@@ -262,6 +263,31 @@ public final class ProjectLibrary {
         return ext.isEmpty() ? stem : stem + "." + ext;
     }
 
+    /** What a file name can't have in it on one of the systems a project can be opened on. */
+    private static final String FORBIDDEN = "/\\:*?\"<>|";
+
+    /**
+     * The new name (its path inside Clips) for the media called {@code oldName}, from what the user typed as the clip's name. The folder
+     * and the extension never change, and may be typed or left out. Nothing is put right behind the user's back: a name that can't be used
+     * is refused, with the reason.
+     */
+    public static String typedMediaName(String oldName, String typed) throws LibraryException {
+        String folder = parentOf(oldName), ext = extensionOf(leafOf(oldName));
+        String stem = typed == null ? "" : typed.trim();
+        if (!folder.isEmpty() && stem.startsWith(folder + "/")) stem = stem.substring(folder.length() + 1);
+        if (!ext.isEmpty() && stem.toLowerCase(Locale.ROOT).endsWith("." + ext.toLowerCase(Locale.ROOT))) {
+            stem = stem.substring(0, stem.length() - ext.length() - 1);
+        }
+        if (stem.trim().isEmpty()) throw new LibraryException("The name can't be empty.");
+        for (char c : stem.toCharArray()) {
+            if (FORBIDDEN.indexOf(c) >= 0 || Character.isISOControl(c)) throw new LibraryException("A file name can't contain / \\ : * ? \" < > |");
+        }
+        if (stem.startsWith(".")) throw new LibraryException("A file name can't start with a dot.");
+        String leaf = ext.isEmpty() ? stem : stem + "." + ext;
+        if (leaf.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 200) throw new LibraryException("The name is too long.");
+        return join(folder, leaf);
+    }
+
     /** "name.ext" if free, otherwise "name (1).ext", "name (2).ext"... */
     public static String uniqueName(String name, File directory) {
         if (!new File(directory, name).exists()) return name;
@@ -397,31 +423,19 @@ public final class ProjectLibrary {
         File source = new File(directory, oldName), target = new File(directory, newName);
         MediaLinks links = MediaLinks.of(projectPath);
         boolean pointer = !source.exists() && links.isLink(oldName);
-        if (!source.exists() && !pointer) throw new LibraryException("\"" + oldName + "\" is no longer in the project.");
+        if (!source.exists() && !pointer) throw new LibraryException(I18n.f("\"%s\" is no longer in the project.", oldName));
         if (pointer) {                                // only the name changes; the original file isn't touched
-            if (links.nameTaken(newName)) throw new LibraryException("There is already a file called \"" + newName + "\".");
+            if (links.nameTaken(newName)) throw new LibraryException(I18n.f("There is already a file called \"%s\".", newName));
             links.rename(oldName, newName);
-            for (File preview : previewFiles(oldName, projectPath)) {
-                File renamed = renamedPreview(projectPath, preview, oldName, newName);
-                try {
-                    if (!renamed.equals(preview)) {
-                        if (renamed.getParentFile() != null) renamed.getParentFile().mkdirs();
-                        Files.deleteIfExists(renamed.toPath());
-                        Files.move(preview.toPath(), renamed.toPath());
-                    }
-                } catch (IOException ignored) {
-                    // a proxy that can't follow is only a missed shortcut
-                }
-            }
+            followRename(oldName, newName, projectPath);
             return;
         }
 
         // On a case-insensitive disk "clip.MP4" -> "clip.mp4" looks like an existing file: go through a temporary
         // name. Any other existing target is a real clash.
         boolean caseOnly = oldName.equalsIgnoreCase(newName);
-        if (!caseOnly && target.exists()) throw new LibraryException("There is already a file called \"" + newName + "\".");
+        if (!caseOnly && target.exists()) throw new LibraryException(I18n.f("There is already a file called \"%s\".", newName));
 
-        List<File> previews = previewFiles(oldName, projectPath);
         try {
             File targetParent = target.getParentFile();
             if (targetParent != null && !targetParent.isDirectory()) targetParent.mkdirs();
@@ -433,19 +447,48 @@ public final class ProjectLibrary {
                 Files.move(source.toPath(), target.toPath());
             }
         } catch (IOException e) {
-            throw new LibraryException("Couldn't rename the file: " + e.getMessage(), e);
+            throw new LibraryException(I18n.f("Couldn't rename the file: %s", e.getMessage()), e);
         }
-        for (File preview : previews) {
-            File renamed = renamedPreview(projectPath, preview, oldName, newName);
-            try {
-                if (!renamed.equals(preview)) {
-                    if (renamed.getParentFile() != null) renamed.getParentFile().mkdirs();
-                    Files.deleteIfExists(renamed.toPath()); // a stale proxy of an older file with that name
-                    Files.move(preview.toPath(), renamed.toPath());
-                }
-            } catch (IOException ignored) {
-                // A proxy that can't follow is only a missed shortcut: the preview falls back to the original.
+        followRename(oldName, newName, projectPath);
+    }
+
+    /**
+     * What is named after a media file goes along with it: its preview files, the cleaned copies of its sound, its reversed copy and its
+     * cut-outs with their brush strokes. Another media file with the same name but another extension shares some of them: those are copied.
+     */
+    private static void followRename(String oldName, String newName, String projectPath) {
+        String oldRel = PreviewMedia.nested(oldName), newRel = PreviewMedia.nested(newName);
+        String oldStem = stemOf(leafOf(oldRel)), newStem = stemOf(leafOf(newRel));
+        boolean shared = false;
+        for (Item other : scan(projectPath)) {
+            if (!other.name.equals(newName) && stemOf(leafOf(other.name)).equals(oldStem) && parentOf(other.name).equals(parentOf(oldName))) shared = true;
+        }
+        for (File preview : previewFiles(oldName, projectPath)) follow(preview, renamedPreview(projectPath, preview, oldName, newName), false);
+        File[] sounds = new File(previewDirectory(projectPath), parentOf(oldRel)).listFiles((d, n) -> n.startsWith(oldStem + ".vc-"));
+        if (sounds != null) for (File f : sounds) {
+            follow(f, new File(new File(previewDirectory(projectPath), parentOf(newRel)), newStem + f.getName().substring(oldStem.length())), shared);
+        }
+        follow(new File(clipsDirectory(projectPath), ReverseMap.cacheName(oldName)), new File(clipsDirectory(projectPath), ReverseMap.cacheName(newName)), false);
+        String oldBase = Clip.cutoutBaseOf(oldName), newBase = Clip.cutoutBaseOf(newName);
+        File[] cutouts = new File(projectPath, "Cutouts").listFiles((d, n) -> n.startsWith(oldBase + "_cutout") || n.startsWith(oldBase + "_strokes_"));
+        if (cutouts != null) for (File f : cutouts) follow(f, new File(f.getParentFile(), newBase + f.getName().substring(oldBase.length())), shared);
+    }
+
+    private static void follow(File from, File to, boolean copy) {
+        if (from.equals(to) || !from.exists() || (copy && from.isDirectory())) return;
+        try {
+            if (to.getParentFile() != null) to.getParentFile().mkdirs();
+            boolean same = to.exists() && Files.isSameFile(from.toPath(), to.toPath());   // only upper / lower case changes
+            if (!same && to.isDirectory()) deleteTree(to);
+            if (copy && !same) Files.copy(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            else if (same) {                                                    // moving a file onto itself does nothing: by way of another name
+                File temporary = new File(from.getParentFile(), ".rename-" + System.nanoTime());
+                Files.move(from.toPath(), temporary.toPath());
+                Files.move(temporary.toPath(), to.toPath());
             }
+            else Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);   // over a stale one of an older file
+        } catch (IOException ignored) {
+            // one that can't follow is made again from the original
         }
     }
 
@@ -529,7 +572,7 @@ public final class ProjectLibrary {
     }
 
     public static boolean usesFile(Clip clip, String name) {
-        return isFileClip(clip) && name.equals(clip.getClipName());
+        return clip.isMedia() && name.equals(clip.getClipName());
     }
 
     /** How many clips use each file, by file name. */
@@ -604,6 +647,7 @@ public final class ProjectLibrary {
             for (Clip clip : track.clips) {
                 if (usesFile(clip, oldName)) {
                     clip.setClipName(newName);
+                    if (ReverseMap.cacheName(oldName).equals(clip.reversedCopy)) clip.reversedCopy = ReverseMap.cacheName(newName);
                     changed++;
                 }
             }

@@ -33,7 +33,7 @@ public final class AssetsClient {
     public static final class Page {
         public final List<CommunityAsset> items;
         public final String next;
-        Page(List<CommunityAsset> items, String next) { this.items = items; this.next = next; }
+        public Page(List<CommunityAsset> items, String next) { this.items = items; this.next = next; }
     }
 
     private final DriveClient drive;
@@ -48,6 +48,17 @@ public final class AssetsClient {
         if (kind != null) q.put("kind", kind.apiName);
         String text = query == null ? "" : query.trim();
         if (!text.isEmpty()) q.put("q", text);
+        return list(q, sort, cursor);
+    }
+
+    /** One person's assets, newest first. A server from before the filter answers with everyone's: check {@code ownerName}. */
+    public Page listBy(String owner, String cursor) throws IOException {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("owner", owner);
+        return list(q, SORT_NEW, cursor);
+    }
+
+    private Page list(Map<String, String> q, String sort, String cursor) throws IOException {
         q.put("sort", SORT_POPULAR.equals(sort) ? SORT_POPULAR : SORT_NEW);
         if (cursor != null && !cursor.isEmpty()) q.put("cursor", cursor);
         q.put("limit", String.valueOf(PAGE_SIZE));
