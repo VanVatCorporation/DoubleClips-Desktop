@@ -31,6 +31,8 @@ public class TemplateData implements Serializable {
     private int bookmarkCount;
     /** Comments on the template, as the server counts them (the list in `comments` is only filled when the tab is opened). */
     private int commentCount;
+    /** How often its link was sent to an app or copied (0 from an older server). */
+    private int shareCount;
     /** false = the author turned comments off: the list is still readable, nobody can add to it. Older servers send nothing = on. */
     private boolean commentsEnabled = true;
     /** The author lets viewers open the filled template in the editor. Older servers send nothing = yes. */
@@ -63,6 +65,7 @@ public class TemplateData implements Serializable {
     public int getHeartCount() { return heartCount; }
     public int getBookmarkCount() { return bookmarkCount; }
     public int getCommentCount() { return commentCount; }
+    public int getShareCount() { return shareCount; }
     public boolean isCommentsEnabled() { return commentsEnabled; }
     public boolean isEditable() { return editable; }
     public void setEditable(boolean on) { this.editable = on; }
@@ -146,6 +149,7 @@ public class TemplateData implements Serializable {
     public void setBookmarkCount(int bookmarkCount) { this.bookmarkCount = bookmarkCount; }
     public void setUseCount(int useCount) { this.useCount = useCount; }
     public void setCommentCount(int commentCount) { this.commentCount = commentCount; }
+    public void setShareCount(int shareCount) { this.shareCount = shareCount; }
 
     public void setFfmpegCommand(String ffmpegCommand) {
         this.ffmpegCommand = ffmpegCommand;

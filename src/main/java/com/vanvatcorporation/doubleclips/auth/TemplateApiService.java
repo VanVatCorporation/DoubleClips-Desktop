@@ -70,6 +70,10 @@ public interface TemplateApiService {
     @POST("/doubleclips/api/increment-use")
     Call<JsonObject> incrementUse(@Body Map<String, Object> body);
 
+    /** The link of a template, or of an asset ("asset-<id>"), was sent to an app or copied. */
+    @POST("/doubleclips/api/templates/{id}/share")
+    Call<JsonObject> share(@Path("id") String id, @Body Map<String, Object> body);
+
     /** One template: { item: {...} }; 404 = removed. */
     @GET("/doubleclips/api/templates/{templateId}")
     Call<JsonObject> one(@Path("templateId") String templateId, @Query("viewer") String viewer);

@@ -109,6 +109,7 @@ public class TemplatePreviewOverlay extends StackPane {
     };
     private final Button likeBtn = new Button();
     private final Button bookmarkBtn = new Button();
+    private final Button shareBtn = new Button();
 
     /** The creator whose page this was opened from: going to that page closes the preview instead. */
     private final String fromCreator;
@@ -172,6 +173,12 @@ public class TemplatePreviewOverlay extends StackPane {
         likeBtn.setOnAction(e -> toggleLike());
         bookmarkBtn.getStyleClass().add("template-chip");
         bookmarkBtn.setOnAction(e -> toggleBookmark());
+        shareBtn.getStyleClass().add("template-chip");
+        shareBtn.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Share")));
+        shareBtn.setAccessibleText(I18n.t("Share"));
+        shareBtn.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.ShareMenu.show(shareBtn, data.getTemplateTitle(),
+                com.vanvatcorporation.doubleclips.ui.ShareMenu.templatePage(data.getTemplateId()),
+                () -> TemplateRepository.getInstance().postShare(data), this::flashShare));
 
         Button use = new Button(I18n.t("Use template"));
         use.getStyleClass().add("button-primary");
@@ -193,7 +200,7 @@ public class TemplatePreviewOverlay extends StackPane {
         closeBtn.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Close (Esc)")));
         closeBtn.setOnAction(e -> close());
 
-        HBox header = new HBox(12, buildCreator(), titles, likeBtn, bookmarkBtn, use, more, closeBtn);
+        HBox header = new HBox(12, buildCreator(), titles, likeBtn, bookmarkBtn, shareBtn, use, more, closeBtn);
         // "Edit template": the author shared the project itself. It opens as it is, nothing to fill in first.
         if (!data.getTemplateProjectLink().isEmpty()) {
             Button edit = new Button(I18n.t("Edit template"));
@@ -235,6 +242,14 @@ public class TemplatePreviewOverlay extends StackPane {
         followPlus.setTranslateY(11);
         refreshFollow();
         return new StackPane(open, followPlus);
+    }
+
+    /** A word on the button for a moment ("Link copied."), then the count again. */
+    private void flashShare(String text) {
+        shareBtn.setText(text);
+        javafx.animation.PauseTransition back = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(2));
+        back.setOnFinished(e -> refreshInteractions());
+        back.play();
     }
 
     private void refreshFollow() {
@@ -615,6 +630,7 @@ public class TemplatePreviewOverlay extends StackPane {
         TemplateRepository.getInstance().applyCached(data);   // the newest numbers the app knows
         style(likeBtn, data.isLiked ? MaterialDesignH.HEART : MaterialDesignH.HEART_OUTLINE, data.isLiked, data.getHeartCount(), "#ff3b30");
         style(bookmarkBtn, data.isBookmarked ? MaterialDesignB.BOOKMARK : MaterialDesignB.BOOKMARK_OUTLINE, data.isBookmarked, data.getBookmarkCount(), "#ffb300");
+        style(shareBtn, org.kordamp.ikonli.materialdesign2.MaterialDesignS.SHARE_OUTLINE, false, data.getShareCount(), "#ffffff");
     }
 
     private static void style(Button b, org.kordamp.ikonli.Ikon icon, boolean on, int count, String onColor) {

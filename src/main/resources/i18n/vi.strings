@@ -1487,3 +1487,5 @@
 "\"%s\" is no longer in the project." = "\"%s\" không còn trong dự án.";
 "The name can't be empty." = "Tên không được để trống.";
 "Couldn't open the template" = "Không mở được mẫu";
+"Couldn't open the asset" = "Không mở được tài nguyên";
+"Couldn't open the browser. Copy the link instead." = "Không mở được trình duyệt. Hãy sao chép liên kết.";

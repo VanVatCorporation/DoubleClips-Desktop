@@ -30,8 +30,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Links to a template: {@code openeditz://template/<id>} (what the web's "Open in OpenEditz" button opens), or the address of its page on
- * the web. The same on Android (TemplateLink) and iOS (TemplateLinks). Anybody can make such a link: it only ever names a template.
+ * Links to a template or an asset: {@code openeditz://template/<id>}, {@code openeditz://asset/<id>} (what the web's "Open in OpenEditz"
+ * button opens), or the address of its page on the web. The same on Android (TemplateLink) and iOS (TemplateLinks). Anybody can make such a
+ * link: it only ever names one of the two.
  * <p>
  * How a link gets here: macOS sends the running app (starting it if needed) an Apple event; the scheme is in the packaged app's Info.plist
  * (packaging/macos/Info.plist). Windows and Linux start the app again with the link as its argument: that second start hands it to the
@@ -40,6 +41,9 @@ import java.util.regex.Pattern;
 public final class AppLinks {
     private static final Pattern LINK = Pattern.compile(
             "(?:openeditz://template/|https://app\\.vanvatcorp\\.com/double-clips/templates/|https://openeditz\\.vanvatcorp\\.com/templates/)([A-Za-z0-9_-]{1,64})/?(?:[?#].*)?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ASSET = Pattern.compile(
+            "(?:openeditz://asset/|https://app\\.vanvatcorp\\.com/double-clips/assets/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/?(?:[?#].*)?",
             Pattern.CASE_INSENSITIVE);
     private static final String OS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
 
@@ -56,7 +60,16 @@ public final class AppLinks {
         return m.matches() ? m.group(1) : null;
     }
 
-    /** The window is ready: {@code open} gets the id of every template a link asks for, on the JavaFX thread. */
+    /** The asset's id, or null when it isn't a link to an asset. */
+    public static String assetIdOf(String link) {
+        if (link == null) return null;
+        Matcher m = ASSET.matcher(link.trim());
+        return m.matches() ? m.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static boolean isLink(String text) { return idOf(text) != null || assetIdOf(text) != null; }
+
+    /** The window is ready: {@code open} gets every link that comes ({@link #idOf} or {@link #assetIdOf} reads it), on the JavaFX thread. */
     public static void setOpener(Consumer<String> open) {
         String first;
         synchronized (AppLinks.class) { opener = open; first = waiting; waiting = null; }
@@ -64,11 +77,10 @@ public final class AppLinks {
     }
 
     static void receive(String link) {
-        String id = idOf(link);
-        if (id == null) return;
+        if (!isLink(link)) return;
         Consumer<String> open;
-        synchronized (AppLinks.class) { open = opener; if (open == null) waiting = id; }
-        if (open != null) Platform.runLater(() -> open.accept(id));
+        synchronized (AppLinks.class) { open = opener; if (open == null) waiting = link; }
+        if (open != null) Platform.runLater(() -> open.accept(link));
     }
 
     /**
@@ -76,7 +88,7 @@ public final class AppLinks {
      */
     public static boolean start(String[] args) {
         String link = null;
-        for (String a : args) if (idOf(a) != null) link = a;
+        for (String a : args) if (isLink(a)) link = a;
         try {
             if (OS.contains("mac")) listenForAppleEvents();
             else {

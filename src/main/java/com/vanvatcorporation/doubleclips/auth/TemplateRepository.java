@@ -34,7 +34,7 @@ public class TemplateRepository {
     /** What the server last said about one template, for this viewer. */
     public static final class State {
         public boolean isLiked, isBookmarked;
-        public int viewCount, useCount, heartCount, bookmarkCount, commentCount;
+        public int viewCount, useCount, heartCount, bookmarkCount, commentCount, shareCount;
 
         static State of(TemplateData d) {
             State s = new State();
@@ -45,6 +45,7 @@ public class TemplateRepository {
             s.heartCount = d.getHeartCount();
             s.bookmarkCount = d.getBookmarkCount();
             s.commentCount = d.getCommentCount();
+            s.shareCount = d.getShareCount();
             return s;
         }
 
@@ -52,7 +53,7 @@ public class TemplateRepository {
             State s = new State();
             s.isLiked = isLiked; s.isBookmarked = isBookmarked;
             s.viewCount = viewCount; s.useCount = useCount; s.heartCount = heartCount;
-            s.bookmarkCount = bookmarkCount; s.commentCount = commentCount;
+            s.bookmarkCount = bookmarkCount; s.commentCount = commentCount; s.shareCount = shareCount;
             return s;
         }
 
@@ -64,6 +65,7 @@ public class TemplateRepository {
             d.setHeartCount(heartCount);
             d.setBookmarkCount(bookmarkCount);
             d.setCommentCount(commentCount);
+            d.setShareCount(shareCount);
         }
     }
 
@@ -303,6 +305,25 @@ public class TemplateRepository {
     public void postUse(TemplateData d) {
         ensureOwner();
         postCounter(api::incrementUse, d, "newUseCount", (s, n) -> s.useCount = n);
+    }
+
+    /** The template's link was sent to an app or copied. */
+    public void postShare(TemplateData d) {
+        ensureOwner();
+        postCounter(body -> api.share(d.getTemplateId(), body), d, "newShareCount", (s, n) -> s.shareCount = n);
+    }
+
+    /** The same for an asset (the server counts it under "asset-<id>", like its comments). {@code onCount} gets the new number, on the FX thread. */
+    public void postAssetShare(String assetId, java.util.function.IntConsumer onCount) {
+        api.share("asset-" + assetId, new HashMap<>()).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                final JsonObject answer = response.isSuccessful() ? response.body() : null;
+                if (answer == null || !answer.has("newShareCount") || answer.get("newShareCount").isJsonNull()) return;
+                final int n = answer.get("newShareCount").getAsInt();
+                Platform.runLater(() -> onCount.accept(n));
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) { }
+        });
     }
 
     private interface Poster { Call<JsonObject> call(Map<String, Object> body); }
@@ -547,5 +568,6 @@ public class TemplateRepository {
         if (o.has("heartCount") && !o.get("heartCount").isJsonNull()) s.heartCount = o.get("heartCount").getAsInt();
         if (o.has("bookmarkCount") && !o.get("bookmarkCount").isJsonNull()) s.bookmarkCount = o.get("bookmarkCount").getAsInt();
         if (o.has("commentCount") && !o.get("commentCount").isJsonNull()) s.commentCount = o.get("commentCount").getAsInt();
+        if (o.has("shareCount") && !o.get("shareCount").isJsonNull()) s.shareCount = o.get("shareCount").getAsInt();
     }
 }

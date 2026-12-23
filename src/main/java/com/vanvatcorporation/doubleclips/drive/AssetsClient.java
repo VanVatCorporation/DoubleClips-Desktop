@@ -80,6 +80,13 @@ public final class AssetsClient {
         return new Page(Collections.unmodifiableList(items), next == null || next.isEmpty() ? null : next);
     }
 
+    /** One asset, for a link that points at it (public). */
+    public CommunityAsset open(String id) throws IOException {
+        JsonObject o = drive.json("GET", "/public/assets/" + id, new LinkedHashMap<>(), null, false);
+        if (!o.has("asset") || !o.get("asset").isJsonObject()) throw new DriveError(0, "bad_answer", "The server's answer has no asset.");
+        return CommunityAsset.fromJson(drive, o.getAsJsonObject("asset"));
+    }
+
     // ---- search hints (public; docs: "Search (hot searches + suggestions)") -----------------------------
 
     /**

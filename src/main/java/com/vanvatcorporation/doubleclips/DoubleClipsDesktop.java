@@ -112,7 +112,7 @@ public class DoubleClipsDesktop extends Application {
         javafx.application.Platform.runLater(() -> {
             // Build and show the real layout
             rootLayer.getChildren().setAll(createMainLayout());
-            AppLinks.setOpener(this::openTemplate);     // "Open in OpenEditz" on the web
+            AppLinks.setOpener(this::openLink);     // "Open in OpenEditz" on the web
             
             // Large assets like icons can be loaded last
             try {
@@ -178,6 +178,38 @@ public class DoubleClipsDesktop extends Application {
         // The ProjectRepository is already synchronized, HomePane uses ObservableList
     }
 
+    private void openLink(String link) {
+        String asset = AppLinks.assetIdOf(link);
+        if (asset != null) openAsset(asset); else openTemplate(AppLinks.idOf(link));
+    }
+
+    /** A link asked for this asset: its window opens, over the main window or on its own while a project is open in the editor. */
+    private void openAsset(String id) {
+        Thread t = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.drive.CommunityAsset asset = com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive.assets.open(id);
+                javafx.application.Platform.runLater(() -> {
+                    Stage main = primaryStage.isShowing() ? primaryStage : null;
+                    bringToFront(main);
+                    com.vanvatcorporation.doubleclips.ui.AssetDetailWindow.show(asset, null, main);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                String why = com.vanvatcorporation.doubleclips.drive.DriveError.describe(e);
+                javafx.application.Platform.runLater(() -> couldNotOpen("Couldn't open the asset", why));
+            }
+        }, "asset-link");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void couldNotOpen(String what, String why) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION, I18n.t(why));
+        alert.setTitle("OpenEditz");
+        alert.setHeaderText(I18n.t(what));
+        bringToFront(primaryStage.isShowing() ? primaryStage : null);
+        alert.show();
+    }
+
     /**
      * A link asked for this template: its preview opens in the main window, or in a window of its own while a project is open in the editor
      * (the main window is hidden then, and the project stays as it is).
@@ -202,13 +234,7 @@ public class DoubleClipsDesktop extends Application {
             }
             host.getChildren().add(preview[0]);
             bringToFront(stage);
-        }, message -> {
-            Alert alert = new Alert(Alert.AlertType.INFORMATION, I18n.t(message));
-            alert.setTitle("OpenEditz");
-            alert.setHeaderText(I18n.t("Couldn't open the template"));
-            bringToFront(primaryStage.isShowing() ? primaryStage : null);
-            alert.show();
-        });
+        }, message -> couldNotOpen("Couldn't open the template", message));
     }
 
     /** The browser is in front when a link is opened. */

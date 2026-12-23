@@ -583,13 +583,15 @@ public final class AssetDetailWindow {
     private final Button heartButton = new Button();
     private final Button bookmarkButton = new Button();
     private final Button commentsButton = new Button();
+    private final Button shareButton = new Button();
     private boolean hearted, bookmarked;
-    private int heartCount, bookmarkCount;
+    private int heartCount, bookmarkCount, shareCount;
 
     private Region buildSocial() {
         heartCount = asset.heartCount;
         bookmarkCount = asset.bookmarkCount;
-        for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton}) b.getStyleClass().add("button-transparent");
+        shareCount = asset.shareCount;
+        for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton, shareButton}) b.getStyleClass().add("button-transparent");
         heartButton.setOnAction(e -> toggleSocial(true));
         bookmarkButton.setOnAction(e -> toggleSocial(false));
         commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, asset.ownerName, stage));
@@ -604,7 +606,12 @@ public final class AssetDetailWindow {
             t.setDaemon(true);
             t.start();
         }
-        HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton);
+        HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton, shareButton);
+        shareButton.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Share")));
+        shareButton.setAccessibleText(I18n.t("Share"));
+        shareButton.setOnAction(e -> ShareMenu.show(shareButton, asset.title, ShareMenu.assetPage(asset.id),
+                () -> com.vanvatcorporation.doubleclips.auth.TemplateRepository.getInstance().postAssetShare(asset.id, n -> { shareCount = n; drawSocial(); }),
+                said -> showNotice(said, false)));
         if (com.vanvatcorporation.doubleclips.drive.CommunityPack.holds(asset.kind)) {
             Button collect = new Button(I18n.t("Save to collection"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAYLIST_PLUS));
             collect.getStyleClass().add("button-transparent");
@@ -623,6 +630,8 @@ public final class AssetDetailWindow {
         bookmarkButton.setGraphic(new FontIcon(bookmarked ? MaterialDesignB.BOOKMARK : MaterialDesignB.BOOKMARK_OUTLINE));
         commentsButton.setText(AssetUi.count(asset.commentCount));
         commentsButton.setGraphic(new FontIcon(MaterialDesignC.COMMENT_OUTLINE));
+        shareButton.setText(AssetUi.count(shareCount));
+        shareButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignS.SHARE_OUTLINE));
     }
 
     private void toggleSocial(boolean heart) {
