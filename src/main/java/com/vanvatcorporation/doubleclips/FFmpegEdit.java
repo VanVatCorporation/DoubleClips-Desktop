@@ -1060,9 +1060,11 @@ public class FFmpegEdit {
         }
         StringBuilder sb = new StringBuilder(curved != null ? "setpts='" + curved + "'" : "setpts='(PTS-STARTPTS)/" + speedExpr + "'");
         if (flow) {
-            sb.append(",minterpolate=fps=")
+            // minterpolate looks two frames ahead and drops what it holds at the end: without the repeats the clip would stand still
+            // for its last two source frames, which is long in slow motion.
+            sb.append(",tpad=stop_mode=clone:stop=2,minterpolate=fps=")
                     .append(com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()))
-                    .append(clip.opticalFlow.blends() ? ":mi_mode=blend" : "");
+                    .append(clip.opticalFlow.ffmpegOptions());
         }
         sb.append(blur).append(",setpts='PTS+").append(shift).append("'");
         return sb.toString();

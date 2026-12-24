@@ -2,6 +2,7 @@ package com.vanvatcorporation.doubleclips;
 
 import com.vanvatcorporation.doubleclips.data.editing.AnimationClip;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
+import com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
 import com.vanvatcorporation.doubleclips.data.editing.Track;
@@ -363,6 +364,8 @@ public class OpenGLEdit {
         public boolean motionBlurOn;
         /** The clip's optical flow only mixes the two frames (frame blending). */
         public boolean frameBlend;
+        /** The in-between frames are a glitch morph that looks like this (ClipOpticalFlow.glitchLook); -1 = not. */
+        public int glitchSearch = -1;
         public float motionBlur, motionBlend;
         public int motionDirection, motionPasses = 1;
         /** Internal crop at this frame (keyframes read): zoom >= 1, pans -1 ... 1; see GlCompositor. */
@@ -1332,6 +1335,8 @@ public class OpenGLEdit {
         if (!isText) command.grade = ColorGrade.look(clip.colorGrade, outputTimeSeconds - clip.startTime);
         if (command.grade != null && box[1] != 0) command.grade.aspect = Math.abs(box[0] / box[1]);
         command.frameBlend = clip.hasOpticalFlow() && clip.opticalFlow.blends();
+        command.glitchSearch = clip.hasOpticalFlow() && clip.opticalFlow.method() == ClipOpticalFlow.Method.GLITCH
+                ? clip.opticalFlow.glitchLook() : -1;
         if (clip.type == ClipType.VIDEO && clip.hasMotionBlur()) {
             float length = Math.max(0f, Math.min(1f, readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.MotionBlur) / 100f));
             command.motionBlur = length;

@@ -114,26 +114,53 @@ final class MotionSection {
             });
             askAboutProjectRate(clip, owner);
         });
-        b.getChildren().add(row(I18n.t("Method"), methodBox(peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.blends() : null) ? null : clip.opticalFlow.blends(), blend -> peers.each(clip, c -> {
-            if (c.hasOpticalFlow() && c.opticalFlow.blends() != blend) commitChange(c, "Change Smooth Slow-mo Method", () -> c.opticalFlow.setBlends(blend));
-        }))));
+        boolean methodsDiffer = peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.method() : null);
+        b.getChildren().add(row(I18n.t("Method"), choiceBox(methodsDiffer ? -1 : clip.opticalFlow.method().ordinal(), pick -> peers.each(clip, c -> {
+            ClipOpticalFlow.Method method = ClipOpticalFlow.Method.values()[pick];
+            if (c.hasOpticalFlow() && c.opticalFlow.method() != method) commitChange(c, "Change Smooth Slow-mo Method", () -> c.opticalFlow.setMethod(method));
+        }), I18n.t("Frame blending (faster)"), I18n.t("Optical flow (better quality)"), I18n.t("Glitch morph"))));
+        boolean glitch = clip.opticalFlow.method() == ClipOpticalFlow.Method.GLITCH;
+        if (glitch) {
+            ClipOpticalFlow.Search[] searches = ClipOpticalFlow.Search.values();
+            String[] names = new String[searches.length];
+            for (int i = 0; i < names.length; i++) names[i] = I18n.t(searches[i].title);
+            boolean searchesDiffer = peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.searchMethod() : null);
+            b.getChildren().add(row(I18n.t("Search"), choiceBox(searchesDiffer ? -1 : clip.opticalFlow.searchMethod().ordinal(), pick -> peers.each(clip, c -> {
+                if (c.hasOpticalFlow() && c.opticalFlow.searchMethod() != searches[pick]) commitChange(c, "Change Glitch Morph Search", () -> c.opticalFlow.search = searches[pick].id);
+            }), names)));
+            boolean blocksDiffer = peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.staysInPlace() : null);
+            b.getChildren().add(row(I18n.t("Blocks"), choiceBox(blocksDiffer ? -1 : clip.opticalFlow.staysInPlace() ? 1 : 0, pick -> peers.each(clip, c -> {
+                if (c.hasOpticalFlow() && c.opticalFlow.staysInPlace() != (pick == 1)) commitChange(c, "Change Glitch Morph Blocks", () -> c.opticalFlow.setStaysInPlace(pick == 1));
+            }), I18n.t("Dragged along"), I18n.t("Stay in place"))));
+            if (clip.opticalFlow.staysInPlace()) {
+                boolean edgesDiffer = peers.mixed(clip, c -> c.hasOpticalFlow() ? c.opticalFlow.adaptsEdges() : null);
+                b.getChildren().add(row(I18n.t("Block edges"), choiceBox(edgesDiffer ? -1 : clip.opticalFlow.adaptsEdges() ? 1 : 0, pick -> peers.each(clip, c -> {
+                    if (c.hasOpticalFlow() && c.opticalFlow.staysInPlace() && c.opticalFlow.adaptsEdges() != (pick == 1)) commitChange(c, "Change Glitch Morph Block Edges", () -> c.opticalFlow.setAdaptsEdges(pick == 1));
+                }), I18n.t("Soft"), I18n.t("Adaptive"))));
+            }
+        }
         b.getChildren().add(row(I18n.t("Frame rate (fps)"), fps));
-        b.getChildren().add(note(I18n.t(clip.opticalFlow.blends() ? "Each new frame is a mix of the two nearest frames: quick to make, a little soft. Slow the clip down to see it."
+        b.getChildren().add(note(I18n.t(glitch && clip.opticalFlow.staysInPlace() ? "Blocks stay in place and fill with what looks alike on opposite sides of them in the two frames, also over a cut. Slow the clip down a lot to see it."
+                : glitch ? "Blocks of one frame are dragged to whatever looks alike in the next, also over a cut, so pictures melt into each other. Slow the clip down a lot to see it."
+                : clip.opticalFlow.blends() ? "Each new frame is a mix of the two nearest frames: quick to make, a little soft. Slow the clip down to see it."
                 : "Frames are made by following how things move between two source frames. Slow the clip down to see it.")));
         b.getChildren().add(note("The project plays at " + context.getVideoSettings().frameRate + " fps. The FFmpeg export makes these frames "
                 + "with minterpolate; the preview and the OpenGL export follow."));
         return b;
     }
 
-    /** The two ways to make the in-between frames. */
-    private static ComboBox<String> methodBox(Boolean blends, java.util.function.Consumer<Boolean> onPick) {
-        ComboBox<String> how = new ComboBox<>();
-        how.getItems().addAll(I18n.t("Frame blending (faster)"), I18n.t("Optical flow (better quality)"));
-        how.setPromptText(ClipPeers.MIXED);
-        if (blends != null) how.getSelectionModel().select(blends ? 0 : 1);
-        how.setMaxWidth(Double.MAX_VALUE);
-        how.setOnAction(e -> onPick.accept(how.getSelectionModel().getSelectedIndex() == 0));
-        return how;
+    /** A drop-down of {@code names}; {@code selected} -1 = the selected clips differ. */
+    private static ComboBox<String> choiceBox(int selected, java.util.function.IntConsumer onPick, String... names) {
+        ComboBox<String> box = new ComboBox<>();
+        box.getItems().addAll(names);
+        box.setPromptText(ClipPeers.MIXED);
+        if (selected >= 0) box.getSelectionModel().select(selected);
+        box.setMaxWidth(Double.MAX_VALUE);
+        box.setOnAction(e -> {
+            int pick = box.getSelectionModel().getSelectedIndex();
+            if (pick >= 0) onPick.accept(pick);
+        });
+        return box;
     }
 
     /** The frame rate box's text; null for a clip whose smooth slow-mo is off. */

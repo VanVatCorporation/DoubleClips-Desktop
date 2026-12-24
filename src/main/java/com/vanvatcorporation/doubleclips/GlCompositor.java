@@ -816,7 +816,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         boolean made = false;
         try {
             if (gl.flow == null) gl.flow = opticalFlow.createState(gl.width, gl.height, gl.texture);
-            opticalFlow.render(gl.flow, pairId, prev, next, alpha, interpolate, cmd.frameBlend, blur);
+            opticalFlow.render(gl.flow, pairId, prev, next, alpha, interpolate, cmd.frameBlend, cmd.glitchSearch, blur);
             made = true;
         } catch (RuntimeException e) {
             opticalFlowBroken = true; // a GPU that can't do it: every clip draws its nearer frame from now on
