@@ -70,6 +70,8 @@ public final class TextLayoutEngine {
             this.outlineArgb = outlineArgb;
         }
 
+        boolean hasEmoji() { return !emojiRanges(style.text).isEmpty(); }
+
         /** Units for a mode, computed once per layout. Splitting needs only the layout, no bitmap and no GL. */
         List<Unit> units(String mode) {
             String key = mode == null ? "" : mode;
@@ -255,6 +257,7 @@ public final class TextLayoutEngine {
             } finally {
                 g.dispose();
             }
+            if (layout.hasEmoji()) tint(silhouette, style.shadowArgb);
             // NSShadow's blur radius is about two standard deviations; the reach we reserved is the radius.
             blur(silhouette, (float) (style.shadowBlur * 0.5 * Math.max(sx, sy)));
             Graphics2D out = image.createGraphics();
@@ -290,6 +293,16 @@ public final class TextLayoutEngine {
         g.setColor(new Color(override != null ? override : layout.fillArgb, true));
         for (Line line : layout.lines) {
             if (line.layout != null) line.layout.draw(g, line.x, line.baselineY);
+        }
+    }
+
+    /** An emoji has its own colours, also when its shadow is drawn: keeps the shape, paints it {@code argb}. */
+    private static void tint(BufferedImage image, int argb) {
+        int[] px = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int alpha = argb >>> 24, r = argb >> 16 & 0xFF, g = argb >> 8 & 0xFF, b = argb & 0xFF;
+        for (int i = 0; i < px.length; i++) {
+            int a = Math.min(px[i] >>> 24, alpha);      // the letters are drawn in the shadow's alpha already, an emoji is not
+            px[i] = a << 24 | r * a / 255 << 16 | g * a / 255 << 8 | b * a / 255;
         }
     }
 
@@ -367,6 +380,10 @@ public final class TextLayoutEngine {
             }
             AttributedString attributed = new AttributedString(paragraph);
             attributed.addAttribute(TextAttribute.FONT, font);
+            Font emoji = emojiFont(font);
+            for (int[] range : emoji == null ? Collections.<int[]>emptyList() : emojiRanges(paragraph)) {
+                attributed.addAttribute(TextAttribute.FONT, emoji, range[0], range[1]);
+            }
             LineBreakMeasurer measurer = new LineBreakMeasurer(attributed.getIterator(), FRC);
             while (measurer.getPosition() < paragraph.length()) {
                 startOf.add(measurer.getPosition());
@@ -477,6 +494,54 @@ public final class TextLayoutEngine {
             }
         }
         return out;
+    }
+
+    // ── emoji ────────────────────────────────────────────────────────────
+
+    /** One character as the reader sees it: a family, a flag or a keycap is several code points. */
+    private static final java.util.regex.Pattern CLUSTER = java.util.regex.Pattern.compile("\\X");
+    /** The system's emoji font; an empty name = there is none. */
+    private static volatile String emojiFamily;
+
+    /**
+     * Where the emoji of a text are, {from, to}. Left to itself Java picks a font for each code point: it takes the black text form of
+     * a sign that has both (a heart, the recycling sign), and pulls a family or a keycap apart.
+     */
+    static List<int[]> emojiRanges(String text) {
+        List<int[]> out = new ArrayList<>();
+        java.util.regex.Matcher m = CLUSTER.matcher(text);
+        while (m.find()) {
+            if (!isEmoji(m.group())) continue;
+            if (!out.isEmpty() && out.get(out.size() - 1)[1] == m.start()) out.get(out.size() - 1)[1] = m.end();
+            else out.add(new int[]{m.start(), m.end()});
+        }
+        return out;
+    }
+
+    private static boolean isEmoji(String cluster) {
+        int first = cluster.codePointAt(0);
+        if (first < 0xA9 && cluster.indexOf('\u20E3') < 0) return false;         // letters and digits, but not a keycap
+        if (cluster.indexOf('\uFE0E') >= 0) return false;                         // asked for as text
+        return cluster.indexOf('\uFE0F') >= 0 || cluster.indexOf('\u20E3') >= 0 || Character.isEmojiPresentation(first)
+                || Character.isEmoji(first) && cluster.codePoints().anyMatch(Character::isEmojiModifier);
+    }
+
+    /** The emoji font in the size and spacing of {@code like}, or null. */
+    private static Font emojiFont(Font like) {
+        String family = emojiFamily;
+        if (family == null) {
+            java.util.Set<String> all = new java.util.HashSet<>(java.util.Arrays.asList(
+                    java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+            family = "";
+            for (String name : new String[]{"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"}) {
+                if (all.contains(name)) { family = name; break; }
+            }
+            emojiFamily = family;
+        }
+        if (family.isEmpty()) return null;
+        Font font = new Font(family, Font.PLAIN, 12).deriveFont(like.getSize2D());
+        Object tracking = like.getAttributes().get(TextAttribute.TRACKING);
+        return tracking == null ? font : font.deriveFont(Collections.singletonMap(TextAttribute.TRACKING, tracking));
     }
 
     // ── fonts ────────────────────────────────────────────────────────────

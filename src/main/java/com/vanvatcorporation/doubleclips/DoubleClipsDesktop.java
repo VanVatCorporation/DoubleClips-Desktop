@@ -108,6 +108,8 @@ public class DoubleClipsDesktop extends Application {
         // Critical: Show the stage BEFORE building the complex layout to prevent OS timeouts
         stage.show();
 
+        com.vanvatcorporation.doubleclips.ui.EmojiPicker.install();
+
         // Defer heavy UI construction and asset loading to the next pulse
         javafx.application.Platform.runLater(() -> {
             // Build and show the real layout

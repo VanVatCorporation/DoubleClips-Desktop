@@ -122,7 +122,8 @@ public final class AssetPreviewMaker {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setPaint(new java.awt.GradientPaint(0, 0, new Color(20, 28, 48), EDGE, 360, new Color(30, 112, 128)));
+            g.setPaint(preset.hasDarkWords() ? new java.awt.GradientPaint(0, 0, new Color(244, 246, 250), EDGE, 360, new Color(176, 214, 222))
+                    : new java.awt.GradientPaint(0, 0, new Color(20, 28, 48), EDGE, 360, new Color(30, 112, 128)));
             g.fillRect(0, 0, EDGE, 360);
             String words = preset.words().split("\\R")[0];
             g.setColor(preset.wordsColor().isEmpty() ? Color.WHITE : Color.decode(preset.wordsColor().substring(0, 7)));
@@ -133,7 +134,7 @@ public final class AssetPreviewMaker {
             g.setFont(big);
             while (title.length() > 1 && g.getFontMetrics().stringWidth(title) > EDGE - 72) title = title.substring(0, title.length() - 1);
             g.drawString(title, (EDGE - g.getFontMetrics().stringWidth(title)) / 2, 190);
-            g.setColor(new Color(255, 255, 255, 200));
+            g.setColor(preset.hasDarkWords() ? new Color(0, 0, 0, 170) : new Color(255, 255, 255, 200));
             g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 24));
             int n = preset.clips().size();
             g.drawString("Clip preset  \u00b7  " + (n == 1 ? "1 clip" : n + " clips") + String.format(java.util.Locale.ROOT, "  \u00b7  %.1fs", preset.seconds()), 36, 316);

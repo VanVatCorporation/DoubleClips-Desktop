@@ -2434,6 +2434,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
      * {@code grabOffset}: the ghost keeps the grab point inside the node (a tile) instead of starting at the pointer.
      */
     private void attachNewClipDrag(javafx.scene.Node node, java.util.function.Supplier<Clip> source, boolean grabOffset, Runnable onClick) {
+        attachNewClipDrag(node, source, grabOffset, onClick, null);
+    }
+
+    /** {@code onDrop}: what a drop does with the time and the track instead of adding the source's clip (a preset: it adds several). */
+    private void attachNewClipDrag(javafx.scene.Node node, java.util.function.Supplier<Clip> source, boolean grabOffset, Runnable onClick,
+                                   java.util.function.BiConsumer<Float, Integer> onDrop) {
         // A press only becomes a drag once the pointer has moved this far: a click with a shaky hand is still a click
         // (before, any movement started a drag, and releasing outside the timeline cancelled everything, even the click).
 
@@ -2505,7 +2511,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     activeDrag.clip.startTime = Math.max(0f, newStartTime);
                     activeDrag.clip.trackIndex = newTrackIdx;
 
-                    historyManager.execute(new AddClipCommand(timeline, activeDrag.clip, newTrackIdx, () -> {
+                    if (onDrop != null) onDrop.accept(activeDrag.clip.startTime, newTrackIdx);
+                    else historyManager.execute(new AddClipCommand(timeline, activeDrag.clip, newTrackIdx, () -> {
                         updateCurrentClipEnd();
                         refreshTimelineUI();
                         saveProject();
@@ -5891,13 +5898,18 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         @Override public javafx.stage.Window window() { return EditorWindow.this; }
         @Override public String projectPath() { return project.getProjectPath(); }
         @Override public VideoSettings settings() { return videoSettings; }
-        @Override public void paste(List<Clip> clips) {
+        @Override public void paste(List<Clip> clips, ClipPresetsPanel.Drop at) {
             for (Clip c : clips) if (c.keyframes != null) c.keyframes.reassignKeyframes(videoSettings.frameRate);   // saved at another frame rate
-            pasteClips(clips);
+            if (at == null) pasteClips(clips);
+            else pasteClips(clips, ClipGroupMath.planPaste((float) clips.stream().mapToDouble(c -> c.startTime).min().orElse(0),
+                    Math.max(0, clips.stream().mapToInt(c -> c.trackIndex).min().orElse(0)), at.time, at.track));
+        }
+        @Override public void draggable(javafx.scene.Node tile, java.util.function.Supplier<Clip> shown, Runnable onClick, java.util.function.Consumer<ClipPresetsPanel.Drop> onDrop) {
+            attachNewClipDrag(tile, shown, true, onClick, (time, track) -> onDrop.accept(new ClipPresetsPanel.Drop(time, track)));
         }
         @Override public void filesAdded() {
             previewMedia.sync(AppSettings.getInstance().isPreviewUseProxy());
-            loadMediaGrid(mediaGrid);
+            if (!"Presets".equals(leftTab)) reloadLeftPanelContent(leftTab);      // the Media tab reads its files when it opens
         }
         @Override public void toast(String text) { showToast(text); }
         @Override public void presetsChanged() { if ("Presets".equals(leftTab)) reloadLeftPanelContent(leftTab); }
@@ -6402,10 +6414,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
      * The pasted clips become the selection. One undo step.
      */
     private void pasteClips(List<Clip> pasted) {
+        pasteClips(pasted, computePastePlan(pasted, null));
+    }
+
+    private void pasteClips(List<Clip> pasted, ClipGroupMath.PastePlan plan) {
         // The copies form their own groups: they never join the groups of the originals.
         ClipGrouping.remapForCopy(pasted, gc -> gc.groupId, (gc, gid) -> gc.groupId = gid);
-        ClipGroupMath.PastePlan plan = computePastePlan(pasted, null);
-
         List<AddClipsCommand.Entry> entries = new ArrayList<>();
         for (Clip c : pasted) {
             int newTrack = Math.max(0, c.trackIndex + plan.trackShift);

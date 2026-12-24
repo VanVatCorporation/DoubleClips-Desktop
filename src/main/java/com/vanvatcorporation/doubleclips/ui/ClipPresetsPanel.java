@@ -24,7 +24,6 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextInputDialog;
-import javafx.scene.input.MouseButton;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -59,13 +58,22 @@ final class ClipPresetsPanel {
         Window window();
         String projectPath();
         VideoSettings settings();
-        /** Adds the clips like a paste (one undo step). */
-        void paste(List<Clip> clips);
+        /** Adds the clips like a paste (one undo step), at the playhead or where they were dropped. */
+        void paste(List<Clip> clips, Drop at);
+        /** Lets the tile be dragged onto the timeline, showing {@code shown} on the way; a click runs {@code onClick}. */
+        void draggable(Node tile, java.util.function.Supplier<Clip> shown, Runnable onClick, java.util.function.Consumer<Drop> onDrop);
         /** New files are in the project's Clips folder. */
         void filesAdded();
         void toast(String text);
         /** The list of presets is not what it was. */
         void presetsChanged();
+    }
+
+    /** Where on the timeline a preset was dropped: the start of its first clip, and the track of its topmost one. */
+    static final class Drop {
+        final float time;
+        final int track;
+        Drop(float time, int track) { this.time = time; this.track = track; }
     }
 
     private static final double TILE_W = 112, THUMB_W = 102, THUMB_H = 60;
@@ -122,6 +130,7 @@ final class ClipPresetsPanel {
             Label sample = new Label(words);
             sample.setStyle("-fx-font-size: 15px; -fx-font-weight: bold; -fx-text-fill: " + (p.wordsColor().isEmpty() ? "white" : p.wordsColor()) + ";");
             sample.setMaxWidth(THUMB_W - 12);
+            if (p.hasDarkWords()) thumb.setStyle("-fx-background-color: #E9EAEF;");
             thumb.getChildren().add(sample);
         } else {
             thumb.getChildren().add(new FontIcon(icon(p.mainType())));
@@ -142,12 +151,12 @@ final class ClipPresetsPanel {
         box.setPrefWidth(TILE_W);
         box.setMaxWidth(TILE_W);
         box.getStyleClass().addAll("media-grid-item", "media-tile");
-        javafx.scene.control.Tooltip.install(box, new javafx.scene.control.Tooltip(p.name + "\n" + I18n.t("Click to add it at the playhead")));
-        box.setOnMouseClicked(e -> { if (e.getButton() == MouseButton.PRIMARY) add(p); });
+        javafx.scene.control.Tooltip.install(box, new javafx.scene.control.Tooltip(p.name + "\n" + I18n.t("Click to add it at the playhead, or drag it to the timeline")));
+        host.draggable(box, () -> dragged(p), () -> add(p, null), at -> add(p, at));
         box.setOnContextMenuRequested(e -> {
             ContextMenu menu = PopupGuard.menu();
             menu.getItems().addAll(
-                    item("Add at the playhead", () -> add(p)), new SeparatorMenuItem(),
+                    item("Add at the playhead", () -> add(p, null)), new SeparatorMenuItem(),
                     item("Rename...", () -> rename(entry)),
                     item("Share as an asset...", () -> PostAssetWindow.showFile(host.window(), entry.file, p.name, null)),
                     item("Export to a file...", () -> export(entry)), new SeparatorMenuItem(),
@@ -156,6 +165,15 @@ final class ClipPresetsPanel {
             e.consume();
         });
         return box;
+    }
+
+    /** The one bar that stands for the whole preset while it is dragged. */
+    private static Clip dragged(ClipPreset p) {
+        ClipType type;
+        try { type = ClipType.valueOf(p.mainType()); } catch (IllegalArgumentException e) { type = ClipType.EFFECT; }
+        Clip bar = new Clip(p.name, 0, (float) Math.max(0.1, p.seconds()), 0, type, false, 1280, 720);
+        if (type == ClipType.TEXT) bar.textContent = p.words().isEmpty() ? p.name : p.words();
+        return bar;
     }
 
     private static MenuItem item(String text, Runnable action) {
@@ -218,12 +236,14 @@ final class ClipPresetsPanel {
         return out;
     }
 
-    /** Adds the preset at the playhead; each media file it played gets a grey stand-in in the project, ready for "Replace file". */
-    void add(ClipPreset preset) {
+    void add(ClipPreset preset) { add(preset, null); }
+
+    /** Adds the preset at the playhead (or where it was dropped); each media file it played gets a grey stand-in in the project, ready for "Replace file". */
+    private void add(ClipPreset preset, Drop at) {
         try {
             Map<ClipPreset.Media, String> files = standIns(preset, host.projectPath());
             if (!files.isEmpty()) host.filesAdded();
-            host.paste(clips(preset, files));
+            host.paste(clips(preset, files), at);
             int fonts = missingFonts(preset, host.projectPath());
             if (fonts > 0) host.toast(I18n.t("This preset uses a font that isn't in the project."));
             else if (!files.isEmpty()) host.toast(I18n.t("Added. Right-click the grey file in Media and choose Replace file to use your own."));

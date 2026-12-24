@@ -1606,7 +1606,7 @@
 "The preset keeps everything about the clips." = "Mẫu giữ mọi thứ của clip.";
 "Saved “%s” to Presets" = "Đã lưu “%s” vào Mẫu có sẵn";
 "No presets yet.\nRight-click a clip and choose “Save as preset”. It keeps the clip's look, keyframes, effects and text, to use in any project." = "Chưa có mẫu nào.\nNhấp chuột phải vào một clip và chọn “Lưu thành mẫu clip”. Mẫu giữ kiểu dáng, khung hình chính, hiệu ứng và chữ của clip để dùng trong mọi dự án.";
-"Click to add it at the playhead" = "Nhấp để thêm tại vị trí phát";
+"Click to add it at the playhead, or drag it to the timeline" = "Nhấp để thêm tại vị trí phát, hoặc kéo vào dòng thời gian";
 "Add at the playhead" = "Thêm tại vị trí phát";
 "Share as an asset..." = "Chia sẻ thành tài nguyên...";
 "Export to a file..." = "Xuất ra tệp...";
