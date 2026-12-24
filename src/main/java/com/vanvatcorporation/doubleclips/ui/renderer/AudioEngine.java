@@ -590,13 +590,28 @@ public final class AudioEngine {
             short[] samples = src.read(first, count);
             int ch = src.channels;
 
+            final com.vanvatcorporation.doubleclips.VoiceFilter.Chain voice = src.voice(RATE);
+            if (voice != null) {
+                // the voice filter comes before the volume and the effects: resample first, then filter, then mix
+                final int n = i1 - i0;
+                if (pitchOut.length < n * 2) pitchOut = new float[n * 2];
+                for (int i = 0; i < n; i++) {
+                    double p = pos0 + i * step - first;
+                    int k = (int) p;
+                    float f = (float) (p - k);
+                    int a = k * ch, b = (k + 1) * ch;
+                    pitchOut[i * 2] = samples[a] * (1f - f) + samples[b] * f;
+                    pitchOut[i * 2 + 1] = ch >= 2 ? samples[a + 1] * (1f - f) + samples[b + 1] * f : pitchOut[i * 2];
+                }
+                voice.process(pitchOut, n, Math.round((t0 + i0 / (double) RATE - c0) * RATE), 32768f);
+            }
             for (int i = i0; i < i1; i++) {
                 double p = pos0 + (i - i0) * step - first;
                 int k = (int) p;
                 float f = (float) (p - k);
                 int a = k * ch, b = (k + 1) * ch;
-                float left = samples[a] * (1f - f) + samples[b] * f;
-                float right = ch >= 2 ? samples[a + 1] * (1f - f) + samples[b + 1] * f : left;
+                float left = voice != null ? pitchOut[(i - i0) * 2] : samples[a] * (1f - f) + samples[b] * f;
+                float right = voice != null ? pitchOut[(i - i0) * 2 + 1] : ch >= 2 ? samples[a + 1] * (1f - f) + samples[b + 1] * f : left;
                 float g = g0 + gStep * (i - i0);
                 if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
                 acc[i * 2] += left * g * (fxL + fxLStep * (i - i0));
@@ -618,6 +633,8 @@ public final class AudioEngine {
         com.vanvatcorporation.doubleclips.data.editing.AudioPitch.render(
                 (frame, channel) -> src.sampleAt(frame, ch > 1 ? channel : 0), rate, RATE, map, clip.audioAdjustPitch,
                 semitones, clip.startClipTrim, reverseStart, n0, count, pitchOut);
+        final com.vanvatcorporation.doubleclips.VoiceFilter.Chain voice = src.voice(RATE);
+        if (voice != null) voice.process(pitchOut, count, n0, 32768f);
         for (int i = i0; i < i1; i++) {
             float g = g0 + gStep * (i - i0);
             if (fades) g *= com.vanvatcorporation.doubleclips.data.editing.AudioFx.fadeAt(clip, (t0 + i / (double) RATE) - c0);
@@ -644,6 +661,13 @@ public final class AudioEngine {
     private static final class Src {
         final Clip clip;
         final String path;
+        private com.vanvatcorporation.doubleclips.VoiceFilter.Chain voice;                              // the clip's voice filter while it runs (mixer thread)
+
+        /** The clip's running voice filter, or null without one; a changed filter or strength starts a new one. */
+        com.vanvatcorporation.doubleclips.VoiceFilter.Chain voice(int rate) {
+            return voice = com.vanvatcorporation.doubleclips.VoiceFilter.Chain.keep(voice, clip.voiceFilter, clip.voiceFilterAmount, rate);
+        }
+
         volatile Track track;                                // the track the clip is on (for "mute track")
         private RandomAccessFile raf;
         private boolean failed;

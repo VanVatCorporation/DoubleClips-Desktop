@@ -47,11 +47,11 @@ public final class AnimationChoices {
         ClipAnimationAssets.loadAll(); // built-ins + installed packs; no-op after the first call
         List<Choice> out = new ArrayList<>();
         out.add(new Choice(NONE, "None"));
-        for (ClipAnimation a : ClipAnimationLoader.listForClips(direction)) out.add(new Choice(a.getId(), a.getName()));
+        for (ClipAnimation a : ClipAnimationLoader.listForClips(direction)) out.add(new Choice(a.getId(), a.getListName()));
         String id = normalize(currentId);
         if (indexOf(out, id) < 0) {
             ClipAnimation a = ClipAnimationLoader.get(id); // installed but not offered: one made for single letters
-            out.add(new Choice(id, a != null ? a.getName() : id + " (not installed)"));
+            out.add(new Choice(id, a != null ? a.getListName() : id + " (not installed)"));
         }
         return out;
     }

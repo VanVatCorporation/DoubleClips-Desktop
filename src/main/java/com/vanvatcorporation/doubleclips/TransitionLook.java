@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * What makes a transition look the way it does (style, duration, mode, style settings), kept apart from where it sits, so it can be
+ * What makes a transition look the way it does (style, duration, mode and custom offset, style settings), kept apart from where it sits, so it can be
  * copied onto other transitions ("Apply to all") and put back for undo. No UI classes, so it is testable.
  */
 public final class TransitionLook {
@@ -16,6 +16,8 @@ public final class TransitionLook {
     private final float effectDuration;
     private final float duration;
     private final TransitionClip.TransitionMode mode;
+    private final Float offset;
+    private final boolean custom;
     private final Map<String, Object> params;
 
     private TransitionLook(TransitionClip tc) {
@@ -26,6 +28,8 @@ public final class TransitionLook {
         params = e != null && e.params != null ? new LinkedHashMap<>(e.params) : null;
         duration = tc.duration;
         mode = tc.mode;
+        offset = tc.offset;
+        custom = tc.custom;
     }
 
     /** The look of {@code tc} right now. */
@@ -46,6 +50,8 @@ public final class TransitionLook {
         float limit = maxDuration > 0f ? maxDuration : 0f;
         target.duration = Math.min(duration, limit);
         target.mode = mode;
+        target.offset = offset;
+        target.custom = custom;
         if (!hadEffect) {
             target.effect = null;
             return;

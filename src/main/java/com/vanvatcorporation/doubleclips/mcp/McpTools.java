@@ -169,6 +169,11 @@ final class McpTools {
             look.addProperty("temperature", r(p.valueTemperature));
             look.addProperty("cropZoom", r(p.valueCropZoom));
             look.addProperty("cropPanX", r(p.valueCropPanX));
+            if (!com.vanvatcorporation.doubleclips.Perspective.isFlat(p.perspective())) {
+                com.google.gson.JsonArray corners = new com.google.gson.JsonArray();
+                for (float v : p.perspective()) corners.add(r(v));
+                look.add("perspectiveCorners", corners);
+            }
             look.addProperty("cropPanY", r(p.valueCropPanY));
             look.addProperty("mirrorHorizontal", p.flipH);
             look.addProperty("mirrorVertical", p.flipV);
@@ -192,6 +197,8 @@ final class McpTools {
         if (c.endTransition != null && c.endTransitionEnabled) {
             JsonObject tr = new JsonObject();
             tr.addProperty("durationSeconds", r(c.endTransition.duration));
+            tr.addProperty("mode", c.endTransition.timing().name());
+            if (c.endTransition.custom) tr.addProperty("offsetSeconds", r(c.endTransition.offsetSeconds()));
             if (c.endTransition.effect != null) tr.addProperty("style", c.endTransition.effect.style);
             o.add("endTransition", tr);
         }

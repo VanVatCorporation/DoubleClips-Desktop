@@ -107,7 +107,7 @@ public final class TileRenderer {
         track.addClip(clipB);
         TransitionClip transition = new TransitionClip(clipA, clipB, d);
         transition.effect = new EffectTemplate(style, d, transition.startTime);
-        transition.mode = TransitionClip.TransitionMode.OVERLAP;
+        transition.setTiming(TransitionTiming.Mode.END_FIRST, 0f); // the window ends at the cut
         clipA.endTransition = transition;
         clipA.endTransitionEnabled = true;
         timeline.duration = aDuration + bDuration;

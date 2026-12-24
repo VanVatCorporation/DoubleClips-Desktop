@@ -325,6 +325,7 @@ public class PropertyPanel extends VBox {
             addKeyframeableField(fields, "Scale Y", selectedClip.videoProperties.valueScaleY, VideoProperties.ValueType.ScaleY, selectedClip);
             addKeyframeableField(fields, "Pivot X", selectedClip.videoProperties.valuePivotX, VideoProperties.ValueType.PivotX, selectedClip);
             addKeyframeableField(fields, "Pivot Y", selectedClip.videoProperties.valuePivotY, VideoProperties.ValueType.PivotY, selectedClip);
+            addPerspectiveRows(fields, selectedClip);
 
             fields.getChildren().add(buildSectionDividerWithKey(I18n.t("Color & Effects"), selectedClip, java.util.Arrays.asList(
                     VideoProperties.ValueType.Opacity, VideoProperties.ValueType.Speed, VideoProperties.ValueType.Hue,
@@ -605,15 +606,12 @@ public class PropertyPanel extends VBox {
             final java.util.List<com.vanvatcorporation.doubleclips.TransitionLook> before = new java.util.ArrayList<>();
             // What fits between each target's own clips (in the mode being applied): a short pair gets a shorter blend.
             final float[] limits = new float[owners.size()];
-            com.vanvatcorporation.doubleclips.TransitionTiming.Mode timingMode = clipA.endTransition.mode == null
-                    ? com.vanvatcorporation.doubleclips.TransitionTiming.Mode.OVERLAP
-                    : com.vanvatcorporation.doubleclips.TransitionTiming.Mode.valueOf(clipA.endTransition.mode.name());
             for (int i = 0; i < owners.size(); i++) {
                 Clip a = owners.get(i);
                 Clip b = context.getTransitionNextClip(a);
                 targets.add(a.endTransition);
                 before.add(com.vanvatcorporation.doubleclips.TransitionLook.of(a.endTransition));
-                limits[i] = com.vanvatcorporation.doubleclips.TransitionTiming.maxDuration(timingMode, a.duration, b != null ? b.duration : a.duration);
+                limits[i] = clipA.endTransition.maxDuration(a.duration, b != null ? b.duration : a.duration);
             }
             context.executePropertyChange("Apply transition to all", () -> {
                 for (int i = 0; i < targets.size(); i++) look.applyTo(targets.get(i), limits[i]);
@@ -1794,27 +1792,89 @@ public class PropertyPanel extends VBox {
         modeLabel.getStyleClass().add("text-muted");
         modeLabel.setStyle("-fx-font-size: 11px;");
 
-        ComboBox<String> modeCombo = new ComboBox<>();
-        modeCombo.getItems().addAll("End First", "Overlap", "Begin Second");
-        switch (tc.mode) {
-            case END_FIRST -> modeCombo.setValue("End First");
-            case OVERLAP -> modeCombo.setValue("Overlap");
-            case BEGIN_SECOND -> modeCombo.setValue("Begin Second");
-        }
+        final Clip clipB = context.getTransitionNextClip(clip);
+        final float bDuration = clipB != null ? clipB.duration : clip.duration;
+        ComboBox<com.vanvatcorporation.doubleclips.TransitionTiming.Mode> modeCombo = new ComboBox<>();
+        modeCombo.getItems().addAll(com.vanvatcorporation.doubleclips.TransitionTiming.Mode.values());
+        modeCombo.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) { return mode == null ? "" : I18n.t(transitionModeName(mode)); }
+            @Override public com.vanvatcorporation.doubleclips.TransitionTiming.Mode fromString(String text) { return null; }
+        });
+        modeCombo.setValue(tc.timing());
         modeCombo.setMaxWidth(Double.MAX_VALUE);
+        Label modeHint = new Label(I18n.t(transitionModeHint(tc.timing())));
+        modeHint.getStyleClass().add("text-muted");
+        modeHint.setStyle("-fx-font-size: 11px;");
+        modeHint.setWrapText(true);
+
+        // Custom: how far the middle of the blend sits from the cut (below 0 = earlier). Shown for that mode only.
+        final double offsetLow = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(-1e6f, clip.duration, bDuration), offsetHigh = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(1e6f, clip.duration, bDuration);
+        final Spinner<Double> offsetSpinner = new Spinner<>(offsetLow, offsetHigh, (double) com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(tc.offsetSeconds(), clip.duration, bDuration), 0.1);
+        offsetSpinner.setEditable(true);
+        offsetSpinner.setMaxWidth(Double.MAX_VALUE);
+        Label offsetLabel = new Label(I18n.t("Offset from the cut (s)"));
+        offsetLabel.getStyleClass().add("text-muted");
+        offsetLabel.setStyle("-fx-font-size: 11px;");
+        VBox offsetBox = new VBox(4, offsetLabel, offsetSpinner);
+
+        // The longest blend depends on the mode and the offset: say what fits, and keep the spinner inside it.
+        Label fitLabel = new Label();
+        fitLabel.getStyleClass().add("text-muted");
+        fitLabel.setStyle("-fx-font-size: 11px;");
+        final Runnable showLimits = () -> {
+            boolean custom = tc.timing() == com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM;
+            offsetBox.setVisible(custom);
+            offsetBox.setManaged(custom);
+            modeHint.setText(I18n.t(transitionModeHint(tc.timing())));
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            fitLabel.setText(I18n.f("Up to %.1f s fits here", Math.floor(limit * 10f + 1e-3f) / 10f));
+        };
+        // Shortens the blend when the new mode or offset has no room for it (part of the same undo step).
+        final Runnable fitDuration = () -> {
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            if (tc.duration <= limit + 1e-4f) return;
+            quietSpinner[0] = true;
+            try {
+                durSpinner.getValueFactory().setValue(Math.floor(limit * 100f + 1e-3f) / 100.0);
+            } finally {
+                quietSpinner[0] = false;
+            }
+        };
         modeCombo.setOnAction(e -> {
-            if (modeCombo.getValue() == null) return;
-            TransitionClip.TransitionMode chosen = switch (modeCombo.getValue()) {
-                case "End First" -> TransitionClip.TransitionMode.END_FIRST;
-                case "Begin Second" -> TransitionClip.TransitionMode.BEGIN_SECOND;
-                default -> TransitionClip.TransitionMode.OVERLAP;
-            };
-            if (chosen == tc.mode) return;
+            com.vanvatcorporation.doubleclips.TransitionTiming.Mode chosen = modeCombo.getValue();
+            if (chosen == null || chosen == tc.timing()) return;
             final com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
-            tc.mode = chosen;
+            // Custom starts from where the blend is now, so nothing jumps until the offset is changed.
+            float offset = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(com.vanvatcorporation.doubleclips.TransitionTiming.centre(tc.timing(), tc.duration, tc.offsetSeconds()), clip.duration, bDuration);
+            tc.setTiming(chosen, offset);
+            quietSpinner[0] = true;
+            try {
+                offsetSpinner.getValueFactory().setValue(Math.round(offset * 100f) / 100.0);
+            } finally {
+                quietSpinner[0] = false;
+            }
+            fitDuration.run();
+            showLimits.run();
             commitTransitionEdit("Change Transition Mode", tc, before);
         });
-        modePicker.getChildren().addAll(modeLabel, modeCombo);
+        final com.vanvatcorporation.doubleclips.TransitionLook[] offsetBefore = {null};
+        final javafx.animation.PauseTransition offsetSettle = new javafx.animation.PauseTransition(javafx.util.Duration.millis(500));
+        offsetSettle.setOnFinished(e -> {
+            com.vanvatcorporation.doubleclips.TransitionLook before = offsetBefore[0];
+            offsetBefore[0] = null;
+            if (before != null) commitTransitionEdit("Change Transition Offset", tc, before);
+        });
+        offsetSpinner.valueProperty().addListener((obs, old, nv) -> {
+            if (nv == null || quietSpinner[0] || tc.timing() != com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM) return;
+            if (offsetBefore[0] == null) offsetBefore[0] = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+            tc.setTiming(com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM, nv.floatValue());
+            fitDuration.run();
+            showLimits.run();
+            context.saveProject();
+            offsetSettle.playFromStart();
+        });
+        showLimits.run();
+        modePicker.getChildren().addAll(modeLabel, modeCombo, modeHint);
 
         VBox durBox = new VBox(4);
         Label durLabel = new Label(I18n.t("Duration (s)"));
@@ -1835,16 +1895,43 @@ public class PropertyPanel extends VBox {
         durSpinner.valueProperty().addListener((obs, old, nv) -> {
             if (nv == null) return;
             if (!quietSpinner[0] && burstBefore[0] == null) burstBefore[0] = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+            // Never longer than what fits in this mode; the spinner shows the length that is used.
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            if (nv > limit + 1e-3f) {
+                double fits = Math.floor(limit * 100f + 1e-3f) / 100.0;
+                if (Math.abs(nv - fits) > 1e-6) {
+                    durSpinner.getValueFactory().setValue(fits);
+                    return;
+                }
+            }
             tc.duration = nv.floatValue();
             if (tc.effect != null) tc.effect.duration = tc.duration;
             if (quietSpinner[0]) return;               // part of another edit that makes its own undo step
             context.saveProject();
             settle.playFromStart();
         });
-        durBox.getChildren().addAll(durLabel, durSpinner);
+        durBox.getChildren().addAll(durLabel, durSpinner, fitLabel);
 
-        box.getChildren().addAll(typePicker, modePicker, durBox);
+        box.getChildren().addAll(typePicker, modePicker, offsetBox, durBox);
         return box;
+    }
+
+    private static String transitionModeName(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) {
+        return switch (mode) {
+            case END_FIRST -> "End First";
+            case OVERLAP -> "Overlap";
+            case BEGIN_SECOND -> "Begin Second";
+            case CUSTOM -> "Custom";
+        };
+    }
+
+    private static String transitionModeHint(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) {
+        return switch (mode) {
+            case END_FIRST -> "Finishes at the cut: the first clip ends inside the blend.";
+            case OVERLAP -> "Half before the cut, half after it.";
+            case BEGIN_SECOND -> "Starts at the cut: the first clip plays on into the second.";
+            case CUSTOM -> "You choose how far the blend sits from the cut.";
+        };
     }
 
     /**
@@ -1926,6 +2013,55 @@ public class PropertyPanel extends VBox {
         });
         row.getChildren().add(btn);
         return row;
+    }
+
+    /** What the handles on the preview do (box, perspective, pivot), the perspective's keyframe diamond and its reset. */
+    private void addPerspectiveRows(VBox fields, Clip clip) {
+        HBox modes = new HBox(6);
+        ToggleGroup group = new ToggleGroup();
+        String[] names = {"Box", "Perspective", "Pivot"};
+        String[] tips = {"The handles on the preview move, scale and turn the clip", "Drag the corners or edges on the preview to pull the picture into a perspective",
+                "Drag the cross on the preview: scaling and rotation happen around it"};
+        for (GizmoMode mode : GizmoMode.values()) {
+            ToggleButton button = new ToggleButton(I18n.t(names[mode.ordinal()]));
+            button.getStyleClass().add("tool-button");
+            button.setToggleGroup(group);
+            button.setSelected(GizmoMode.of(clip) == mode);
+            button.setTooltip(new Tooltip(I18n.t(tips[mode.ordinal()])));
+            button.setOnAction(e -> {
+                button.setSelected(true);
+                GizmoMode.set(clip, mode);
+            });
+            modes.getChildren().add(button);
+        }
+        Label title = new Label(I18n.t("Handles on the preview"));
+        title.getStyleClass().add("text-muted");
+        fields.getChildren().addAll(title, modes);
+
+        HBox divider = buildSectionDividerWithKey(I18n.t("Perspective"), clip, VideoProperties.ValueType.PERSPECTIVE);
+        Button reset = new Button(I18n.t("Reset"));
+        reset.getStyleClass().add("tool-button");
+        reset.setOnAction(e -> {
+            KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+            float time = context.getCurrentTime();
+            int frameRate = context.getVideoSettings().frameRate;
+            context.executePropertyChange("Reset perspective", () -> {
+                for (VideoProperties.ValueType t : VideoProperties.ValueType.PERSPECTIVE) {
+                    if (clip.keyframes.isAnimated(t) && playheadInside(clip, time)) clip.keyframes.setKey(clip, time, t, 0f, frameRate);
+                    else clip.videoProperties.setValue(0f, t);
+                }
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            }, () -> {
+                before.restore(clip);
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        divider.getChildren().add(reset);
+        fields.getChildren().add(divider);
     }
 
     private HBox buildSectionDivider(String label) {

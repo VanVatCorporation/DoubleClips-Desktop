@@ -1,6 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui.renderer;
 
 import com.vanvatcorporation.doubleclips.MotionTrackApply;
+import com.vanvatcorporation.doubleclips.Perspective;
 import com.vanvatcorporation.doubleclips.constants.Constants;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
@@ -12,6 +13,7 @@ import com.vanvatcorporation.doubleclips.data.editing.Track;
 import com.vanvatcorporation.doubleclips.data.editing.VideoProperties;
 import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 import com.vanvatcorporation.doubleclips.data.editing.VideoSettings;
+import com.vanvatcorporation.doubleclips.ui.GizmoMode;
 
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
@@ -40,6 +42,8 @@ import java.util.List;
  *   <li>the four corner handles scale it uniformly, keeping the opposite corner where it is</li>
  *   <li>the round handle above the top edge rotates it around its visual centre, snapping to 90 degrees</li>
  *   <li>a trackpad pinch scales it about its centre</li>
+ *   <li>in the panel's Perspective mode the corner and edge handles pull the picture into a perspective instead</li>
+ *   <li>in its Pivot mode a cross shows the pivot; dragging it leaves the picture where it is</li>
  * </ul>
  * Every gesture is ONE undo step. While a gesture is in flight the real clip is left alone and the
  * in-progress values are streamed to the preview worker ({@link TimelineRenderer#showLiveProperties}),
@@ -88,9 +92,10 @@ public final class PreviewGizmo {
 
     // Handle ids: 0-3 are the corners (TL, TR, BR, BL), 4-7 the edge midpoints (top, right, bottom, left).
     private static final int H_TOP = 4, H_RIGHT = 5, H_BOTTOM = 6, H_LEFT = 7;
-    private static final int HANDLE_ROTATE = 100;
+    private static final int HANDLE_ROTATE = 100, HANDLE_PIVOT = 101;
+    private static final Color BOX_COLOR = Color.WHITE, PERSPECTIVE_COLOR = Color.web("#ffb340");
 
-    private enum Mode { NONE, MOVE, SCALE, ROTATE }
+    private enum Mode { NONE, MOVE, SCALE, ROTATE, CORNERS, PIVOT }
 
     private final Host host;
     private final TimelineRenderer renderer;
@@ -116,6 +121,9 @@ public final class PreviewGizmo {
     private final Circle rotateHandle = new Circle(HANDLE_RADIUS + 1);
     private final Line rotateStem = new Line();
     private final Label info = new Label();
+    /** The pivot: a ring with a cross. */
+    private final javafx.scene.shape.Path pivotMark = new javafx.scene.shape.Path();
+    private final Circle pivotRing = new Circle(8, Color.web("#00000059"));
     /** Shape + handles of the clip mask being edited (see MaskEditState); replaces the clip's own box while it is up. */
     private final MaskGizmo maskGizmo;
 
@@ -196,10 +204,19 @@ public final class PreviewGizmo {
         overlay.getChildren().addAll(trackers, guideV, guideH, outline, rotateStem, rotateHandle);
         overlay.getChildren().addAll(edges);
         overlay.getChildren().addAll(corners);
+        pivotRing.setStroke(PERSPECTIVE_COLOR);
+        pivotRing.setStrokeWidth(2);
+        pivotMark.setStroke(PERSPECTIVE_COLOR);
+        pivotMark.setStrokeWidth(2);
+        for (javafx.scene.shape.Shape s : new javafx.scene.shape.Shape[]{pivotRing, pivotMark}) {
+            s.setMouseTransparent(true);
+            overlay.getChildren().add(s);
+        }
+        GizmoMode.setOnChange(this::refresh);
         overlay.getChildren().add(info);
         setShapesVisible(false);
         maskGizmo = new MaskGizmo(overlay, host, renderer, settings,
-                c -> quadFor(c, resolve(c, host.currentTime())),
+                c -> flatQuad(c, resolve(c, host.currentTime())),   // a mask works in the clip's own box
                 this::toOverlay, this::canvasPoint, this::screenScale);
 
         overlay.addEventHandler(MouseEvent.MOUSE_PRESSED, this::onPressed);
@@ -278,7 +295,13 @@ public final class PreviewGizmo {
         }
         outline.getPoints().setAll(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
 
-        boolean transformable = clip.type != ClipType.TEXT || gpuText(clip); // legacy text is move-only
+        GizmoMode kind = GizmoMode.of(clip);
+        boolean bending = kind == GizmoMode.PERSPECTIVE;
+        Color color = bending ? PERSPECTIVE_COLOR : BOX_COLOR;
+        outline.setStroke(color);
+        for (Circle c : corners) c.setFill(color);
+        for (Rectangle r : edges) r.setFill(color);
+        boolean transformable = (clip.type != ClipType.TEXT || gpuText(clip)) && kind != GizmoMode.PIVOT; // legacy text is move-only
         for (int i = 0; i < 4; i++) {
             corners[i].setCenterX(s[i * 2]);
             corners[i].setCenterY(s[i * 2 + 1]);
@@ -306,14 +329,21 @@ public final class PreviewGizmo {
             rotateHandle.setCenterX(h[0]);
             rotateHandle.setCenterY(h[1]);
         }
-        rotateStem.setVisible(transformable);
-        rotateHandle.setVisible(transformable);
+        rotateStem.setVisible(transformable && !bending);
+        rotateHandle.setVisible(transformable && !bending);
         outline.setVisible(true);
+        showPivot(kind == GizmoMode.PIVOT ? pivotOnScreen(clip, p) : null);
 
         refreshGuides();
 
         if (mode != Mode.NONE && live != null) {
-            info.setText(String.format("Pos X: %.0f | Pos Y: %.0f%nScale X: %.2f | Scale Y: %.2f | Rot: %.1f",
+            if (mode == Mode.PIVOT) {
+                info.setText(String.format("Pivot X: %.2f | Pivot Y: %.2f", live.valuePivotX, live.valuePivotY));
+            } else if (mode == Mode.CORNERS) {
+                int corner = draggedHandle < 4 ? draggedHandle : draggedHandle - H_TOP;
+                float[] c = live.perspective();
+                info.setText(String.format("Perspective: %+.1f%% | %+.1f%%", c[corner * 2] * 100, c[corner * 2 + 1] * 100));
+            } else info.setText(String.format("Pos X: %.0f | Pos Y: %.0f%nScale X: %.2f | Scale Y: %.2f | Rot: %.1f",
                     live.valuePosX, live.valuePosY, live.valueScaleX, live.valueScaleY, live.valueRot));
             info.applyCss();
             info.autosize();
@@ -325,7 +355,26 @@ public final class PreviewGizmo {
         }
     }
 
+    private Point2D pivotOnScreen(Clip clip, VideoProperties p) {
+        double[] q = flatQuad(clip, p);
+        if (q == null) return null;
+        double x = p.valuePivotX, y = p.valuePivotY;
+        return toOverlay(q[0] + x * (q[2] - q[0]) + y * (q[6] - q[0]), q[1] + x * (q[3] - q[1]) + y * (q[7] - q[1]));
+    }
+
+    private void showPivot(Point2D at) {
+        pivotRing.setVisible(at != null);
+        pivotMark.setVisible(at != null);
+        if (at == null) return;
+        pivotRing.setCenterX(at.getX());
+        pivotRing.setCenterY(at.getY());
+        pivotMark.getElements().setAll(
+                new javafx.scene.shape.MoveTo(at.getX() - 13, at.getY()), new javafx.scene.shape.LineTo(at.getX() + 13, at.getY()),
+                new javafx.scene.shape.MoveTo(at.getX(), at.getY() - 13), new javafx.scene.shape.LineTo(at.getX(), at.getY() + 13));
+    }
+
     private void setShapesVisible(boolean v) {
+        if (!v) showPivot(null);
         outline.setVisible(v);
         rotateStem.setVisible(v);
         rotateHandle.setVisible(v);
@@ -378,12 +427,12 @@ public final class PreviewGizmo {
             if (c != Cursor.DEFAULT) { overlay.setCursor(c); return; }
         } else if (sel != null && isVisual(sel) && isActive(sel, host.currentTime())) {
             int handle = handleAt(sel, e.getX(), e.getY());
-            if (handle == HANDLE_ROTATE) {
+            if (handle == HANDLE_ROTATE || handle == HANDLE_PIVOT) {
                 overlay.setCursor(Cursor.HAND);
                 return;
             }
             if (handle >= 0) {
-                overlay.setCursor(cursorForHandle(sel, handle));
+                overlay.setCursor(GizmoMode.of(sel) == GizmoMode.PERSPECTIVE ? Cursor.CROSSHAIR : cursorForHandle(sel, handle));
                 return;
             }
         }
@@ -413,8 +462,11 @@ public final class PreviewGizmo {
             if (handle == HANDLE_ROTATE) {
                 startMode = Mode.ROTATE;
                 chosen = sel;
+            } else if (handle == HANDLE_PIVOT) {
+                startMode = Mode.PIVOT;
+                chosen = sel;
             } else if (handle >= 0) {
-                startMode = Mode.SCALE;
+                startMode = GizmoMode.of(sel) == GizmoMode.PERSPECTIVE ? Mode.CORNERS : Mode.SCALE;
                 handleHit = handle;
                 chosen = sel;
             }
@@ -463,6 +515,13 @@ public final class PreviewGizmo {
                 break;
             case ROTATE:
                 rotateTo(p);
+                break;
+            case CORNERS:
+                clearGuides();
+                pullCorners(p, snapEnabled(e));
+                break;
+            case PIVOT:
+                movePivot(p, snapEnabled(e));
                 break;
             default:
                 break;
@@ -551,7 +610,8 @@ public final class PreviewGizmo {
 
     /** The properties a gesture moves, scales or rotates; each is animated on its own. */
     private static final ValueType[] TRANSFORM = {
-            ValueType.PosX, ValueType.PosY, ValueType.Rot, ValueType.ScaleX, ValueType.ScaleY, ValueType.PivotX, ValueType.PivotY
+            ValueType.PosX, ValueType.PosY, ValueType.Rot, ValueType.ScaleX, ValueType.ScaleY, ValueType.PivotX, ValueType.PivotY,
+            ValueType.PerspX0, ValueType.PerspY0, ValueType.PerspX1, ValueType.PerspY1, ValueType.PerspX2, ValueType.PerspY2, ValueType.PerspX3, ValueType.PerspY3
     };
 
     private static boolean hasAnimatedTransform(Clip clip) {
@@ -590,7 +650,7 @@ public final class PreviewGizmo {
         Clip clip = target;
         KeyframesSnapshot start = before;
         VideoProperties finalValues = live, from = basis;
-        boolean wasChanged = changed;
+        boolean wasChanged = changed, pivot = mode == Mode.PIVOT;
         int finalKey = keyIndex;
         mode = Mode.NONE;
         target = null;
@@ -604,16 +664,17 @@ public final class PreviewGizmo {
         }
 
         // Make the clip hold the final values, then capture them as the "after" state.
-        TimelineRenderer.writeProperties(clip, finalValues, finalKey);
+        if (pivot) writePivot(clip, from, finalValues, host.currentTime());
+        else TimelineRenderer.writeProperties(clip, finalValues, finalKey);
         KeyframesSnapshot moved = KeyframesSnapshot.of(clip);
         start.restore(clip);                       // commit() runs redo, which puts "end" back
-        if (finalValues.valueRot == from.valueRot && host.moveTracked(clip, finalValues.valuePosX - from.valuePosX, finalValues.valuePosY - from.valuePosY,
+        if (!pivot && finalValues.valueRot == from.valueRot && java.util.Arrays.equals(finalValues.perspective(), from.perspective()) && host.moveTracked(clip, finalValues.valuePosX - from.valuePosX, finalValues.valuePosY - from.valuePosY,
                 from.valueScaleX == 0f ? 1 : finalValues.valueScaleX / from.valueScaleX, from.valueScaleY == 0f ? 1 : finalValues.valueScaleY / from.valueScaleY)) {
             moved = KeyframesSnapshot.of(clip);
             start.restore(clip);
         }
         final KeyframesSnapshot end = moved;
-        host.commit("Move/Transform: " + clip.getClipName(), () -> {
+        host.commit((pivot ? "Pivot: " : "Move/Transform: ") + clip.getClipName(), () -> {
             end.restore(clip);
             host.clipChanged(clip);
         }, () -> {
@@ -673,6 +734,83 @@ public final class PreviewGizmo {
         show(v);
     }
 
+    /** Perspective: the grabbed corner (or both corners of the grabbed edge) follows the pointer, as far as the picture can still be drawn. */
+    private void pullCorners(Point2D p, boolean snapping) {
+        double[] flat = flatQuad(target, basis);
+        if (startQuad == null || flat == null || draggedHandle < 0) return;
+        double dx = p.getX() - pressCanvas.getX(), dy = p.getY() - pressCanvas.getY();
+        int first = draggedHandle < 4 ? draggedHandle : draggedHandle - H_TOP, second = draggedHandle < 4 ? first : (first + 1) % 4;
+        if (snapping && first == second) {
+            double threshold = SNAP_SCREEN_PX / screenScale(), x = startQuad[first * 2] + dx, y = startQuad[first * 2 + 1] + dy;
+            double lineX = nearest(snapXs, x), lineY = nearest(snapYs, y);
+            if (Math.abs(lineX - x) <= threshold) { dx += lineX - x; guideX = lineX; }
+            if (Math.abs(lineY - y) <= threshold) { dy += lineY - y; guideY = lineY; }
+        }
+        double[] step = Perspective.boxStep(flat, dx, dy);
+        if (step == null) return;
+        float[] c = basis.perspective();
+        for (int i : first == second ? new int[]{first} : new int[]{first, second}) {
+            c[i * 2] += (float) step[0];
+            c[i * 2 + 1] += (float) step[1];
+        }
+        if (!Perspective.drawable(c)) { clearGuides(); return; }
+        VideoProperties v = new VideoProperties(basis);
+        v.setPerspective(c);
+        show(v);
+    }
+
+    private static double nearest(List<Double> lines, double at) {
+        double best = Double.MAX_VALUE;
+        for (double line : lines) if (Math.abs(line - at) < Math.abs(best - at)) best = line;
+        return best;
+    }
+
+    /** The pivot follows the pointer inside the box; the position changes with it so that the picture stays where it is. */
+    private void movePivot(Point2D p, boolean snapping) {
+        double[] flat = flatQuad(target, basis);
+        double[] step = flat == null ? null : Perspective.boxStep(flat, p.getX() - pressCanvas.getX(), p.getY() - pressCanvas.getY());
+        if (step == null) return;
+        VideoProperties v = new VideoProperties(basis);
+        double w = Math.hypot(flat[2] - flat[0], flat[3] - flat[1]) * screenScale(), h = Math.hypot(flat[6] - flat[0], flat[7] - flat[1]) * screenScale();
+        v.valuePivotX = pivotAt(basis.valuePivotX + step[0], snapping ? SNAP_SCREEN_PX / Math.max(1, w) : 0);
+        v.valuePivotY = pivotAt(basis.valuePivotY + step[1], snapping ? SNAP_SCREEN_PX / Math.max(1, h) : 0);
+        double[] moved = flatQuad(target, v);
+        v.valuePosX += (float) (flat[0] - moved[0]);
+        v.valuePosY += (float) (flat[1] - moved[1]);
+        live = v;               // the picture doesn't change, so there is nothing to send to the renderer
+        changed = v.valuePivotX != basis.valuePivotX || v.valuePivotY != basis.valuePivotY;
+        refresh();
+    }
+
+    private static float pivotAt(double at, double snap) {
+        for (double stop : new double[]{0, 0.5, 1}) if (Math.abs(at - stop) <= snap) return (float) stop;
+        return (float) Math.max(0, Math.min(1, at));
+    }
+
+    /** The new pivot, and the position that goes with it: for the whole clip (every position keyframe moves along), or as a keyframe where the pivot is animated. */
+    private void writePivot(Clip clip, VideoProperties from, VideoProperties to, float time) {
+        float dx = to.valuePosX - from.valuePosX, dy = to.valuePosY - from.valuePosY;
+        boolean keyed = clip.keyframes.isAnimated(ValueType.PivotX) || clip.keyframes.isAnimated(ValueType.PivotY);
+        if (keyed) {
+            for (ValueType t : new ValueType[]{ValueType.PivotX, ValueType.PivotY, ValueType.PosX, ValueType.PosY}) {
+                if (clip.keyframes.isAnimated(t)) clip.keyframes.setKey(clip, time, t, to.getValue(t), settings.frameRate);
+                else clip.videoProperties.setValue(clip.videoProperties.getValue(t) + to.getValue(t) - from.getValue(t), t);
+            }
+            return;
+        }
+        clip.videoProperties.valuePivotX = to.valuePivotX;
+        clip.videoProperties.valuePivotY = to.valuePivotY;
+        clip.videoProperties.valuePosX += dx;
+        clip.videoProperties.valuePosY += dy;
+        for (Keyframe k : clip.keyframes.keyframes) {
+            if (k.value == null) continue;
+            k.value.valuePivotX = to.valuePivotX;
+            k.value.valuePivotY = to.valuePivotY;
+            k.value.valuePosX += dx;
+            k.value.valuePosY += dy;
+        }
+    }
+
     /** Pinch: uniform scale that keeps the clip's centre where it is. */
     private void scaleAboutCenter(float factor) {
         if (startQuad == null) return;
@@ -721,7 +859,8 @@ public final class PreviewGizmo {
 
     private static boolean sameTransform(VideoProperties a, VideoProperties b) {
         return a.valuePosX == b.valuePosX && a.valuePosY == b.valuePosY && a.valueRot == b.valueRot
-                && a.valueScaleX == b.valueScaleX && a.valueScaleY == b.valueScaleY;
+                && a.valueScaleX == b.valueScaleX && a.valueScaleY == b.valueScaleY
+                && java.util.Arrays.equals(a.perspective(), b.perspective());
     }
 
     // ── geometry (same maths as OpenGLEdit.buildClipMvp / iOS ClipGeometry) ─
@@ -750,6 +889,11 @@ public final class PreviewGizmo {
 
     /** Canvas-pixel corners TL, TR, BR, BL as x0,y0,x1,y1,..., or null when the clip has no box. */
     private double[] quadFor(Clip clip, VideoProperties p) {
+        return Perspective.bend(flatQuad(clip, p), p.perspective());
+    }
+
+    /** The same without the clip's perspective: its box. */
+    private double[] flatQuad(Clip clip, VideoProperties p) {
         double baseW, baseH, posX = p.valuePosX, posY = p.valuePosY;
         if (clip.type == ClipType.TEXT) {
             if (gpuText(clip)) {
@@ -838,8 +982,13 @@ public final class PreviewGizmo {
             s[i * 2] = o.getX();
             s[i * 2 + 1] = o.getY();
         }
+        GizmoMode kind = GizmoMode.of(clip);
+        if (kind == GizmoMode.PIVOT) {
+            Point2D at = pivotOnScreen(clip, resolve(clip, host.currentTime()));
+            return at != null && Math.hypot(ox - at.getX(), oy - at.getY()) <= HANDLE_HIT + 4 ? HANDLE_PIVOT : -1;
+        }
         double[] h = rotateHandleScreen(s);
-        if (Math.hypot(ox - h[0], oy - h[1]) <= HANDLE_HIT) return HANDLE_ROTATE;
+        if (kind == GizmoMode.BOX && Math.hypot(ox - h[0], oy - h[1]) <= HANDLE_HIT) return HANDLE_ROTATE;
         for (int i = 0; i < 4; i++) {
             if (Math.hypot(ox - s[i * 2], oy - s[i * 2 + 1]) <= HANDLE_HIT) return i;
         }

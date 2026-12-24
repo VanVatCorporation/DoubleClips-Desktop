@@ -212,7 +212,6 @@ final class PackagePreviewPane extends VBox {
                 track.addClip(b);
                 TransitionClip t = new TransitionClip(a, b, d);
                 t.effect = new EffectTemplate(PackageDraftPreview.TRANSITION, d, t.startTime);
-                t.mode = TransitionClip.TransitionMode.OVERLAP;
                 a.endTransition = t;
                 a.endTransitionEnabled = true;
                 timeline.duration = each + 0.6f + d;

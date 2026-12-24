@@ -52,6 +52,17 @@ public class FXCommandEmitter {
         }
         return ""; // If unknown, emit nothing
     }
+    /**
+     * When the transition after {@code a} (into {@code b}) blends, or null when there is none to export: no style, clips that don't
+     * touch, or too short to draw. FFmpegEdit lengthens the two streams by the same window.
+     */
+    public static TransitionTiming.Window windowBetween(Clip a, Clip b) {
+        if(a == null || b == null || !a.isClipTransitionAvailable()) return null;
+        if(a.endTransition.effect == null || a.endTransition.effect.style == null || a.endTransition.effect.style.equals("none")) return null;
+        if(Math.abs(b.startTime - (a.startTime + a.duration)) > TransitionTiming.ADJACENT_TOLERANCE_SECONDS) return null;
+        return a.endTransition.window(a.startTime, a.duration, b.duration);
+    }
+
     public static String emitTransition(Clip clipBefore, Clip clipAfter, TransitionClip transition,
                                         FFmpegEdit.FfmpegFilterComplexTags tags) {
 
@@ -60,10 +71,11 @@ public class FXCommandEmitter {
         if(clipA == null) return "";
         if(clipB == null) return "";
         if(transition.effect.style.equals("none")) return "";
-        Clip mergedClip = new Clip("MERGED", clipA.startTime, clipA.duration + clipB.duration -
-                // Overlap mean both the overlap clip lost the transition duration amount of time
-                // (end first clip sooner than half of transition and start second clip sooner than half of transition)
-                (transition.mode == TransitionClip.TransitionMode.OVERLAP ? transition.duration : 0)
+        TransitionTiming.Window window = windowBetween(clipBefore, clipAfter);
+        if(window == null) return ""; // too short to draw, or the clips don't touch: a plain cut
+        // The clips stay where the timeline has them (the second one shows early and the first one late, see FFmpegEdit), so the
+        // pair lasts from the start of the first to the end of the second whatever the mode is.
+        Clip mergedClip = new Clip("MERGED", clipA.startTime, clipAfter.startTime + clipAfter.duration - clipA.startTime
                 , clipA.trackIndex, clipA.type, clipA.isClipHasAudio() || clipB.isClipHasAudio(), clipA.width, clipA.height);
 
         FFmpegEdit.FfmpegFilterComplexTags.FilterComplexInfo fromTag = tags.useTag(clipA, mergedClip);
@@ -88,31 +100,29 @@ public class FXCommandEmitter {
 
 
 
-        float transitionOffset = 0;
-        switch (transition.mode)
+        // xfade puts the first frame of its second input at the offset. That input starts where the window does (FFmpegEdit adds the
+        // early part); when the window opens after the second clip has begun, what comes before the window is dropped here.
+        float transitionOffset = window.start - clipA.startTime;
+        float transitionDuration = window.duration();
+        String toInput = toTag.tag, prepare = "";
+        if(window.start - clipAfter.startTime > 0.001f)
         {
-            case END_FIRST:
-                transitionOffset = (clipA.duration - (transition.duration * 2));
-                break;
-            case OVERLAP:
-                transitionOffset = (clipA.duration - transition.duration);
-                break;
-            case BEGIN_SECOND:
-                transitionOffset = clipA.duration;
-                break;
-
+            toInput = "[late" + tags.getTagCount() + "]";
+            prepare = toTag.tag + "trim=start=" + String.format(java.util.Locale.US, "%.4f", window.start - 0.0005f) + toInput + ";\n";
         }
         // Data-driven styles (TransitionStyleLoader, e.g. Glitch Blur) are OpenGL-only: xfade has no such name and would
         // make the whole export fail. FFmpeg gets a hard cut at the style's own cut point (no look on either side - these
         // styles never dissolve), with the same window; the export screen warns about it
         // (FFmpegEdit.getUnsupportedAnimationFeatures).
         TransitionStyle dataDriven = TransitionStyleLoader.get(transition.effect.style);
-        if(dataDriven != null)
+        // An id that xfade ALSO has (fade, wipeleft, circleopen... the bundled files re-create them for the GPU renderers)
+        // keeps using xfade here: it is the real thing, and the file's layers / mask looks only exist on the OpenGL side.
+        if(dataDriven != null && !FXRegistry.transitionFXMap.containsKey(FXRegistry.normalizeTransitionStyle(transition.effect.style)))
         {
             String cutExpression = "if(lt(P," + String.format(java.util.Locale.US, "%.4f", dataDriven.getCut()) + "),A,B)";
             tags.storeTag(mergedClip, outputLabel, fromTag.index);
-            return fromTag.tag + toTag.tag +
-                    "xfade=transition=custom:duration=" + transition.duration + ":offset=" +
+            return prepare + fromTag.tag + toInput +
+                    "xfade=transition=custom:duration=" + transitionDuration + ":offset=" +
                     transitionOffset +
                     ":expr='" + cutExpression + "'"
                     + outputLabel + ";\n";
@@ -144,8 +154,8 @@ public class FXCommandEmitter {
             if(!expression.isEmpty())
             {
                 tags.storeTag(mergedClip, outputLabel, fromTag.index);
-                return fromTag.tag + toTag.tag +
-                        "xfade=transition=custom:duration=" + transition.duration + ":offset=" +
+                return prepare + fromTag.tag + toInput +
+                        "xfade=transition=custom:duration=" + transitionDuration + ":offset=" +
                         transitionOffset +
                         ":expr='" + expression + "'"
                         + outputLabel + ";\n";
@@ -157,8 +167,8 @@ public class FXCommandEmitter {
             String xfadeName = FXRegistry.normalizeTransitionStyle(transition.effect.style);
             if(!FXRegistry.transitionFXMap.containsKey(xfadeName)) xfadeName = "fade";
             tags.storeTag(mergedClip, outputLabel, fromTag.index);
-            return fromTag.tag + toTag.tag +
-                    "xfade=transition=" + xfadeName + ":duration=" + transition.duration + ":offset=" +
+            return prepare + fromTag.tag + toInput +
+                    "xfade=transition=" + xfadeName + ":duration=" + transitionDuration + ":offset=" +
                     transitionOffset
                     + outputLabel + ";\n";
         }

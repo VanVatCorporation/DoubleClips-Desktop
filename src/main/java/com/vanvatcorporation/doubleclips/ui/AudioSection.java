@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.StyleSearch;
+import com.vanvatcorporation.doubleclips.VoiceFilter;
 import com.vanvatcorporation.doubleclips.data.editing.AudioDenoise;
 import com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup;
 import com.vanvatcorporation.doubleclips.data.editing.AudioFx;
@@ -62,6 +64,7 @@ final class AudioSection {
     VBox build(Clip clip) {
         for (Clip c : peers.of(clip)) AudioFx.migrate(c);
         VBox box = new VBox(10);
+        box.getChildren().add(voiceFilterBlock(clip));
         box.getChildren().add(keyedRow(clip, ValueType.AudioGain, I18n.t("Gain (dB)"), -30, 30, 0.5, "%.1f", 1.0, false));
         box.getChildren().add(keyedRow(clip, ValueType.AudioPan, I18n.t("Pan (L -100 ... R 100)"), -100, 100, 1, "%.0f", 100.0, false));
         box.getChildren().add(keyedRow(clip, ValueType.AudioLeft, I18n.t("Left volume (%)"), 0, 200, 1, "%.0f", 100.0, false));
@@ -104,7 +107,7 @@ final class AudioSection {
 
     private static boolean untouched(Clip clip) {
         return AudioFx.isDefault(clip) && clip.videoProperties.valueAudioPitch == 0f && !AudioFx.isKeyed(clip, ValueType.AudioPitch)
-                && !clip.audioNormalize && !clip.audioDuck && !clip.audioDenoise;
+                && !clip.audioNormalize && !clip.audioDuck && !clip.audioDenoise && clip.voiceFilter == null;
     }
 
     /** One labelled slider + number field; {@code get} (null: this clip doesn't take part) / {@code set} work in the units shown. */
@@ -185,6 +188,8 @@ final class AudioSection {
         final KeyframesSnapshot keysBefore = KeyframesSnapshot.of(clip);
         final float fi = clip.audioFadeIn, fo = clip.audioFadeOut;
         // Normalize, ducking and noise reduction go back to off too (their amounts to the defaults)
+        final String voice = clip.voiceFilter;
+        final float voiceAmount = clip.voiceFilterAmount;
         final boolean norm = clip.audioNormalize, duck = clip.audioDuck, denoise = clip.audioDenoise;
         final float normDb = clip.audioNormalizeDb, duckDb = clip.audioDuckDb, denoiseDb = clip.audioDenoiseDb;
         context.executePropertyChange("Reset audio effects", () -> {
@@ -201,6 +206,7 @@ final class AudioSection {
             clip.audioFadeIn = 0f; clip.audioFadeOut = 0f;
             clip.audioNormalize = false; clip.audioNormalizeDb = 0f;
             clip.audioDuck = false; clip.audioDuckDb = -12f;
+            clip.voiceFilter = null; clip.voiceFilterAmount = 1f;
             clip.audioDenoise = false; clip.audioDenoiseDb = AudioDenoise.DEFAULT_DB;
             context.saveProject();
             context.updatePropertiesPane();
@@ -210,6 +216,7 @@ final class AudioSection {
             clip.audioFadeIn = fi; clip.audioFadeOut = fo;
             clip.audioNormalize = norm; clip.audioNormalizeDb = normDb;
             clip.audioDuck = duck; clip.audioDuckDb = duckDb;
+            clip.voiceFilter = voice; clip.voiceFilterAmount = voiceAmount;
             clip.audioDenoise = denoise; clip.audioDenoiseDb = denoiseDb;
             context.saveProject();
             context.updatePropertiesPane();
@@ -280,6 +287,79 @@ final class AudioSection {
             context.saveProject();
             context.updatePropertiesPane();
         });
+    }
+
+    private static final String[][] VOICE_GROUPS = {{"clean", "Everyday"}, {"device", "Devices"}, {"place", "Places"}, {"character", "Characters"}};
+    /** Whether the list of voice filters is open, and what is typed in its search: kept while the panel is rebuilt by a pick. */
+    private static boolean voicesOpen;
+    private static String voiceSearch = "";
+
+    /** The voice filters (VoiceFilter): a button with the one in use, which opens the list below it (it stays open, so filters can be tried while the clip plays). */
+    private VBox voiceFilterBlock(Clip clip) {
+        Label title = new Label(I18n.t("Voice filter"));
+        title.getStyleClass().add("text-muted");
+        title.setStyle("-fx-font-size: 11px;");
+        final boolean differ = peers.mixed(clip, c -> String.valueOf(c.voiceFilter));
+        final VoiceFilter now = VoiceFilter.find(clip.voiceFilter);
+        javafx.scene.control.ToggleButton open = new javafx.scene.control.ToggleButton(differ ? "-" : now == null ? I18n.t("None") : I18n.t(now.name));
+        open.setMaxWidth(Double.MAX_VALUE);
+        open.setSelected(voicesOpen);
+        VBox list = new VBox(6);
+        list.setVisible(voicesOpen);
+        list.setManaged(voicesOpen);
+        open.setOnAction(e -> {
+            voicesOpen = open.isSelected();
+            list.setVisible(voicesOpen);
+            list.setManaged(voicesOpen);
+        });
+        javafx.scene.control.TextField search = new javafx.scene.control.TextField(voiceSearch);
+        search.setPromptText(I18n.t("Search"));
+        VBox found = new VBox(6);
+        Runnable fill = () -> {
+            found.getChildren().clear();
+            if (voiceSearch.isBlank()) found.getChildren().add(new javafx.scene.layout.FlowPane(4, 4, voiceButton(clip, null, I18n.t("None"), !differ && now == null)));
+            for (String[] group : VOICE_GROUPS) {
+                javafx.scene.layout.FlowPane row = new javafx.scene.layout.FlowPane(4, 4);
+                for (VoiceFilter f : VoiceFilter.ALL) {
+                    if (f.group.equals(group[0]) && StyleSearch.matches(voiceSearch, f.name, I18n.t(f.name), I18n.t(group[1])))
+                        row.getChildren().add(voiceButton(clip, f.id, I18n.t(f.name), !differ && f == now));
+                }
+                if (row.getChildren().isEmpty()) continue;
+                Label name = new Label(I18n.t(group[1]));
+                name.getStyleClass().add("text-muted");
+                name.setStyle("-fx-font-size: 10px;");
+                found.getChildren().addAll(name, row);
+            }
+            if (found.getChildren().isEmpty()) found.getChildren().add(new Label(I18n.t("Nothing found")));
+        };
+        search.textProperty().addListener((o, was, text) -> { voiceSearch = text == null ? "" : text; fill.run(); });
+        fill.run();
+        list.getChildren().addAll(search, found);
+        VBox v = new VBox(4, title, open, list);
+        if (now != null) v.getChildren().add(row(clip, I18n.t("Strength (%)"), 0, 100, 1, "%.0f",
+                c -> c.voiceFilter == null ? null : c.voiceFilterAmount * 100f, (c, val) -> { if (c.voiceFilter != null) c.voiceFilterAmount = val / 100f; }));
+        return v;
+    }
+
+    private javafx.scene.control.ToggleButton voiceButton(Clip clip, String id, String name, boolean on) {
+        javafx.scene.control.ToggleButton b = new javafx.scene.control.ToggleButton(name);
+        b.setSelected(on);
+        b.setStyle("-fx-font-size: 11px;");
+        b.setOnAction(e -> {
+            b.setSelected(true);
+            peers.each(clip, c -> {
+                final String old = c.voiceFilter;
+                if (java.util.Objects.equals(old, id)) return;
+                context.executePropertyChange("Change Voice Filter", () -> {
+                    c.voiceFilter = id;
+                    savedAndShown(c);
+                }, () -> {
+                    c.voiceFilter = old;
+                    savedAndShown(c);
+                });
+            });
+        });
+        return b;
     }
 
     /**

@@ -53,6 +53,9 @@ public final class SharedPackageSelfTest {
         check(fails(pkg.replace("\"schema\":1,\"format\"", "\"schema\":2,\"format\""), dir, "schema"), "schema");
         check(fails(pkg.replace("openeditz-package", "x"), dir, "format"), "format");
         check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":2"), dir, "stagger"), "stagger range");
+        check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":0.5,\"echoes\":6"), dir, "echoes"), "echoes range");
+        check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":0.5,\"echoes\":1.5"), dir, "echoes"), "echoes whole number");
+        check(fails(pkg.replace("\"unit\":\"character\",\"stagger\":0.5", "\"unit\":\"none\",\"echoes\":2"), dir, "echoes"), "echoes need a unit");
         check(fails(pkg.replace("\"unit\":\"character\"", "\"unit\":\"letters\""), dir, "unit"), "unit");
         check(fails(pkg.replace("\"out\":\"fade-out\"", "\"out\":\"fade-in\""), dir, "out"), "direction mismatch");
         check(fails(pkg.replace("\"colorHex\":\"#FFD60A\"", "\"colorHex\":\"red\""), dir, "colour"), "colour");

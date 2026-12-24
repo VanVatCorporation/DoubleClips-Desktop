@@ -29,7 +29,7 @@ import java.util.Set;
  * SCOPE (same as Android): position / scale / rotation / pivot / opacity /
  * colour grading (hue, saturation, brightness, temperature) / speed / reverse /
  * keyframes / in- and out-animations (ClipAnimation) / transitions between
- * adjacent clips (SUPPORTED_TRANSITION_STYLES, OVERLAP mode), for VIDEO and IMAGE
+ * adjacent clips (SUPPORTED_TRANSITION_STYLES, every timing mode), for VIDEO and IMAGE
  * clips composited across tracks. Effects and 3D scenes are NOT rendered (see
  * getUnsupportedFeatures()). Text is rendered only when the platform supplies a
  * {@link TextMetrics} (desktop does: TextLayoutEngine); without one TEXT clips are skipped.
@@ -48,9 +48,8 @@ public class OpenGLEdit {
     // (each clip rendered to its own full-canvas offscreen texture first, then
     // blended - see OpenGLEditNative.exportTimeline). Only EFFECT_TEMPLATE
     // styles in this set are honored; anything else (custom_*)
-    // and any transition using a mode other than OVERLAP are flagged as
-    // unsupported by getUnsupportedFeatures below rather than silently
-    // approximated or ignored. Keys must match FXCommandEmitter.FXRegistry.
+    // is flagged as unsupported by getUnsupportedFeatures below rather than
+    // silently approximated or ignored. Keys must match FXCommandEmitter.FXRegistry.
     /** The filter ops of an effect's JSON ({@code "filters"}) that GlCompositor draws (one pass or a few each, see GlCompositor.runStep). */
     public static final Set<String> SUPPORTED_EFFECT_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
             "blur", "colorControls", "photoEffect", "sepia", "vignette", "bloom", "pixellate", "dotScreen",
@@ -166,10 +165,8 @@ public class OpenGLEdit {
                         && clip.endTransition.effect != null && !"none".equals(clip.endTransition.effect.style)) {
                     TransitionStyle dataStyle = TransitionStyleLoader.get(clip.endTransition.effect.style);
                     if (dataStyle != null) {
-                        // A data-driven style is drawn in every timing mode (Overlap, End First, Begin Second) and in every
+                        // A data-driven style is drawn in every timing mode (End First, Overlap, Begin Second, Custom) and in every
                         // style mode (cut, layers, mask, crop): nothing to report.
-                    } else if (clip.endTransition.mode != TransitionClip.TransitionMode.OVERLAP) {
-                        found.add("Transitions using End First/Begin Second timing (only Overlap is supported)");
                     } else if (!SUPPORTED_TRANSITION_STYLES.contains(clip.endTransition.effect.style)) {
                         found.add("Transitions using the '" + clip.endTransition.effect.style + "' effect");
                     }
@@ -261,8 +258,9 @@ public class OpenGLEdit {
             for (int i = 0; i < 4; i++) {
                 float qx = (i & 1) == 0 ? -1f : 1f;
                 float qy = (i & 2) == 0 ? -1f : 1f;
-                float nx = mvp[0] * qx + mvp[4] * qy + mvp[12];
-                float ny = mvp[1] * qx + mvp[5] * qy + mvp[13];
+                float w = Math.max(1e-3f, mvp[3] * qx + mvp[7] * qy + mvp[15]);   // 1 without a perspective
+                float nx = (mvp[0] * qx + mvp[4] * qy + mvp[12]) / w;
+                float ny = (mvp[1] * qx + mvp[5] * qy + mvp[13]) / w;
                 float u = (nx + 1f) * 0.5f, v = (ny + 1f) * 0.5f;
                 minU = Math.min(minU, u);
                 maxU = Math.max(maxU, u);
@@ -781,7 +779,7 @@ public class OpenGLEdit {
         return EffectCommand.of(clip, style, EffectCatalog.clampIntensity(style, strengthAt(clip, clip.clipEffect, t)), progress, elapsed, length, t);
     }
 
-    /** An active OVERLAP-mode, built-in-style (two-sided blend) transition on a track at some t. */
+    /** An active built-in-style (two-sided blend) transition on a track at some t. */
     private static class TransitionWindow {
         final Clip clipA, clipB;
         final String style;
@@ -792,37 +790,32 @@ public class OpenGLEdit {
     }
 
     /**
-     * Window = [clipA.startTime + clipA.duration - transitionDuration,
-     * clipA.startTime + clipA.duration) — derived from FXCommandEmitter's own
-     * OVERLAP-mode offset (clipA.duration - transitionDuration), NOT from
-     * TransitionClip.startTime (that field appears to be a UI knot-display
-     * position, not what the actual FFmpeg render uses).
-     * END_FIRST/BEGIN_SECOND have different offsets and are not handled
-     * here; they're reported by getUnsupportedFeatures instead.
+     * The built-in-style transition whose window is open at t, in any timing mode (TransitionTiming; TransitionClip.startTime is
+     * only the knot's position), or null.
      */
     private TransitionWindow findActiveTransition(Track track, float t) {
         for (int i = 0; i < track.clips.size() - 1; i++) {
             Clip clipA = track.clips.get(i);
-            if (clipA == null || !clipA.endTransitionEnabled || clipA.endTransition == null) continue;
-            TransitionClip transition = clipA.endTransition;
-            if (transition.mode != TransitionClip.TransitionMode.OVERLAP) continue;
-            if (transition.effect == null || "none".equals(transition.effect.style)) continue;
-            if (!SUPPORTED_TRANSITION_STYLES.contains(transition.effect.style)) continue;
-
-            // Only between clips that touch: a transition left on a clip whose neighbour was moved away is not drawn.
-            Clip clipB = track.clips.get(i + 1);
-            if (clipB == null || Math.abs(clipB.startTime - (clipA.startTime + clipA.duration)) > TransitionTiming.ADJACENT_TOLERANCE_SECONDS) continue;
-            // Never longer than clip A (the blend would start inside the clip before it).
-            float duration = Math.min(transition.duration, TransitionTiming.maxDuration(TransitionTiming.Mode.OVERLAP, clipA.duration, clipB.duration));
-            if (!(duration >= TransitionTiming.MIN_SECONDS)) continue;
-            float windowEnd = clipA.startTime + clipA.duration;
-            float windowStart = windowEnd - duration;
-            if (t >= windowStart && t < windowEnd) {
-                float progress = (t - windowStart) / duration;
-                return new TransitionWindow(clipA, clipB, transition.effect.style, progress);
+            TransitionTiming.Window window = builtInWindow(track, i);
+            if (window != null && window.contains(t)) {
+                return new TransitionWindow(clipA, track.clips.get(i + 1), clipA.endTransition.effect.style, window.progressAt(t));
             }
         }
         return null;
+    }
+
+    /** The window of the built-in-style transition after track.clips[i], or null (none, a data-driven style, or clips that don't touch). */
+    private static TransitionTiming.Window builtInWindow(Track track, int i) {
+        if (i < 0 || i >= track.clips.size() - 1) return null;
+        Clip a = track.clips.get(i), b = track.clips.get(i + 1);
+        if (a == null || b == null || !a.endTransitionEnabled || a.endTransition == null) return null;
+        TransitionClip transition = a.endTransition;
+        if (transition.effect == null || !SUPPORTED_TRANSITION_STYLES.contains(transition.effect.style)
+                || "none".equals(transition.effect.style) || TransitionStyleLoader.get(transition.effect.style) != null) return null;
+        if (!isPicture(a) || !isPicture(b)) return null;
+        // Only between clips that touch: a transition left on a clip whose neighbour was moved away is not drawn.
+        if (Math.abs(b.startTime - (a.startTime + a.duration)) > TransitionTiming.ADJACENT_TOLERANCE_SECONDS) return null;
+        return transition.window(a.startTime, a.duration, b.duration);
     }
 
 
@@ -850,10 +843,10 @@ public class OpenGLEdit {
      * clips are visible, the out animation's span) reads this one small array instead of rebuilding windows.
      *
      * A transition only matters near t, so every pair is first tested with plain float maths - no style lookup, no
-     * allocation: whatever its mode and duration, the window of a transition after clip A lies inside
-     * [A.end - 2d, A.end + d], and the only other thing it changes is whether A (until the window's end) and B (from
-     * the window's start) are visible, which also happens inside [A.start, A.end + d]. So a pair outside
-     * [A.start - 2d, A.end + d] cannot affect this frame, and a project with a transition on every one of 400 clips
+     * allocation: whatever its mode, the window of a transition after clip A starts no earlier than A and ends no later than
+     * d (plus a custom offset) after A's end, and the only other thing it changes is whether A (until the window's end) and B
+     * (from the window's start) are visible, which happens inside the same span. So a pair outside
+     * [A.start, A.end + d + offset] cannot affect this frame, and a project with a transition on every one of 400 clips
      * builds one or two windows per frame, not 400.
      */
     private static DataWindow[] dataWindows(Track track, float t) {
@@ -864,7 +857,7 @@ public class OpenGLEdit {
             Clip a = clips.get(i);
             if (a == null || !a.endTransitionEnabled || a.endTransition == null) continue;
             float d = a.endTransition.duration;
-            if (t < a.startTime - 2f * d || t >= a.startTime + a.duration + d) continue;
+            if (t < a.startTime || t >= a.startTime + a.duration + d + Math.max(0f, a.endTransition.offsetSeconds())) continue;
             DataWindow w = dataWindowAt(i, a, clips.get(i + 1));
             if (w == null) continue;
             if (out == null) out = new DataWindow[2];
@@ -887,9 +880,7 @@ public class OpenGLEdit {
         if (style == null) return null;
         if (!isPicture(a) || !isPicture(b) || a.duration <= 0f || b.duration <= 0f) return null;
         if (Math.abs(b.startTime - (a.startTime + a.duration)) > TransitionTiming.ADJACENT_TOLERANCE_SECONDS) return null;
-        TransitionTiming.Mode mode = transition.mode == null ? TransitionTiming.Mode.OVERLAP
-                : TransitionTiming.Mode.valueOf(transition.mode.name());
-        TransitionTiming.Window window = TransitionTiming.window(mode, a.startTime, a.duration, b.duration, transition.duration);
+        TransitionTiming.Window window = transition.window(a.startTime, a.duration, b.duration);
         return window == null ? null : new DataWindow(i, a, b, style, window);
     }
 
@@ -912,8 +903,8 @@ public class OpenGLEdit {
 
     /**
      * The index of the clip drawn on this track at t when no transition window is open, or -1. A clip is visible from
-     * its own start to its own end, EXCEPT next to a data-driven transition: the outgoing clip A is visible only until
-     * the window's end (END_FIRST: gone before the cut; BEGIN_SECOND: it plays on past the cut) and the incoming clip B
+     * its own start to its own end, EXCEPT next to a transition: the outgoing clip A is visible only until
+     * the window's end (BEGIN_SECOND: it plays on past the cut) and the incoming clip B
      * from the window's start (before its own start: the pre-roll). First match in list order.
      */
     private static int activeClipIndex(Track track, float t, DataWindow[] windows) {
@@ -929,6 +920,9 @@ public class OpenGLEdit {
                 DataWindow outgoing = windowOfA(windows, i);
                 if (outgoing != null) visibleEnd = outgoing.window.end;
             }
+            TransitionTiming.Window before = builtInWindow(track, i - 1), after = builtInWindow(track, i);
+            if (before != null) visibleStart = before.start;
+            if (after != null) visibleEnd = after.end;
             if (t >= visibleStart && t < visibleEnd) return i;
         }
         return -1;
@@ -981,15 +975,16 @@ public class OpenGLEdit {
     /** The clip's In / Out animation alone. */
     private ClipAnimationFrame inOutFrame(Clip clip, float outputTimeSeconds, TransitionTiming.Window outWindow) {
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
-        ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
+        ClipAnimation outDef = ClipAnimation.outBeside(inDef, animationFor(clip.outAnimation, ClipAnimation.Direction.OUT));
         if (inDef == null && outDef == null) return ClipAnimationFrame.NEUTRAL;
 
-        float inRaw = inDef != null ? clip.inAnimation.duration : 0f;
+        float inRaw = inDef != null ? ClipAnimation.inSeconds(inDef, clip.inAnimation.duration, clip.duration) : 0f;
         float outRaw = outDef != null ? clip.outAnimation.duration : 0f;
         if (inDef != null) {
             float inDur = ClipAnimation.fitDuration(inRaw, outRaw, clip.duration);
             // 0 at clip start -> 1 at animation end, -1 outside the window
             float p = ClipAnimation.progress(outputTimeSeconds - clip.startTime, inDur);
+            if (inDef.spansClip() && outputTimeSeconds >= clip.startTime + clip.duration) p = 1f; // held through a transition, like an Out
             if (p >= 0f) return inDef.evaluate(p).scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, true, outputTimeSeconds));
         }
         if (outDef != null) {
@@ -1039,8 +1034,8 @@ public class OpenGLEdit {
         if (clip.type != ClipType.TEXT
                 || clip.textInAnimation == null && clip.textOutAnimation == null && clip.textLoopAnimation == null) return null;
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
-        ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
-        float inRaw = inDef != null ? clip.inAnimation.duration : 0f, outRaw = outDef != null ? clip.outAnimation.duration : 0f;
+        ClipAnimation outDef = ClipAnimation.outBeside(inDef, animationFor(clip.outAnimation, ClipAnimation.Direction.OUT));
+        float inRaw = inDef != null && !inDef.spansClip() ? clip.inAnimation.duration : 0f, outRaw = outDef != null ? clip.outAnimation.duration : 0f;
         return TextMotion.at(t, clip.startTime, clip.duration, textSlot(clip.textInAnimation, ClipAnimation.Direction.IN),
                 textSlot(clip.textOutAnimation, ClipAnimation.Direction.OUT), textSlot(clip.textLoopAnimation, ClipAnimation.Direction.LOOP),
                 clip.startTime + ClipAnimation.fitDuration(inRaw, outRaw, clip.duration),
@@ -1065,9 +1060,9 @@ public class OpenGLEdit {
         if (motion != null ? motion.unitMode() == null || clip.effectiveTextStyle().hasBackground() : !animatesPerUnit(clip)) return null;
 
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
-        ClipAnimation outDef = animationFor(clip.outAnimation, ClipAnimation.Direction.OUT);
+        ClipAnimation outDef = ClipAnimation.outBeside(inDef, animationFor(clip.outAnimation, ClipAnimation.Direction.OUT));
         if (motion == null && inDef == null && outDef == null) return null;
-        float inRaw = inDef != null ? clip.inAnimation.duration : 0f;
+        float inRaw = inDef != null ? ClipAnimation.inSeconds(inDef, clip.inAnimation.duration, clip.duration) : 0f;
         float outRaw = outDef != null ? clip.outAnimation.duration : 0f;
         float inDur = inDef != null ? ClipAnimation.fitDuration(inRaw, outRaw, clip.duration) : 0f;
         float outDur = outDef != null ? ClipAnimation.fitDuration(outRaw, inRaw, clip.duration) : 0f;
@@ -1099,6 +1094,19 @@ public class OpenGLEdit {
         float pivotCanvasX = posX + pivotX * textW;
         float pivotCanvasY = posY + pivotY * textH;
 
+        // The perspective is the whole block's: each unit is placed as without it, then its canvas position goes through it.
+        float[] unitProjection = projection, corners = perspectiveAt(clip, t);
+        if (corners != null) {
+            double[] flat = new double[8];
+            for (int k = 0; k < 4; k++) {
+                double bx = ((k == 1 || k == 2 ? 1 : 0) - pivotX) * textW * scaleX, by = ((k >= 2 ? 1 : 0) - pivotY) * textH * scaleY;
+                flat[k * 2] = pivotCanvasX + bx * cos - by * sin;
+                flat[k * 2 + 1] = pivotCanvasY + bx * sin + by * cos;
+            }
+            unitProjection = new float[16];
+            multiplyMM(unitProjection, projection, Perspective.canvasMatrix(flat, corners));
+        }
+
         float opacityBase = readAtTime(clip, t, VideoProperties.ValueType.Opacity);
         float hueBase = readAtTime(clip, t, VideoProperties.ValueType.Hue);
         float satBase = readAtTime(clip, t, VideoProperties.ValueType.Saturation);
@@ -1116,35 +1124,43 @@ public class OpenGLEdit {
             ClipAnimationFrame anim = motion != null ? motion.unit(frac) : unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
                     .scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, inOpen, t));
 
-            ClipAnimationFrame look = block.merged(anim); // colours and light of both; the moves are applied apart
-            float ux = u.x + u.w / 2f, uy = u.y + u.h / 2f;
-            float dx = (ux - pivotX * textW) * scaleX;
-            float dy = (uy - pivotY * textH) * scaleY;
-            float centerX = pivotCanvasX + dx * cos - dy * sin + anim.offsetX() * canvasWidth;
-            float centerY = pivotCanvasY + dx * sin + dy * cos + anim.offsetY() * canvasHeight;
-            float rot = blockRot + (float) Math.toRadians(anim.rotationDegrees());
-            float c = (float) Math.cos(rot), s = (float) Math.sin(rot);
-            // 3D turns: a unit is too small for the shape pass, so it is narrowed the way a turning card is seen.
-            float halfW = u.w * scaleX * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_Y), anim.get(ClipAnimation.Channel.STRETCH_X)) / 2f;
-            float halfH = u.h * scaleY * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_X), anim.get(ClipAnimation.Channel.STRETCH_Y)) / 2f;
+            // Its ghosts first (the same letter, a little earlier and fainter), then the letter itself on top.
+            ClipAnimationFrame own = anim;
+            for (int k = motion != null ? motion.echoes() : 0; k >= 0; k--) {
+                if (k > 0) {
+                    anim = motion.echo(frac, k);
+                    if (anim == own || anim.isNeutral() && own.isNeutral()) continue;
+                } else anim = own;
+                ClipAnimationFrame look = block.merged(anim); // colours and light of both; the moves are applied apart
+                float ux = u.x + u.w / 2f, uy = u.y + u.h / 2f;
+                float dx = (ux - pivotX * textW) * scaleX;
+                float dy = (uy - pivotY * textH) * scaleY;
+                float centerX = pivotCanvasX + dx * cos - dy * sin + anim.offsetX() * canvasWidth;
+                float centerY = pivotCanvasY + dx * sin + dy * cos + anim.offsetY() * canvasHeight;
+                float rot = blockRot + (float) Math.toRadians(anim.rotationDegrees());
+                float c = (float) Math.cos(rot), s = (float) Math.sin(rot);
+                // 3D turns: a unit is too small for the shape pass, so it is narrowed the way a turning card is seen.
+                float halfW = u.w * scaleX * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_Y), anim.get(ClipAnimation.Channel.STRETCH_X)) / 2f;
+                float halfH = u.h * scaleY * anim.scale() * unitNarrowing(anim.get(ClipAnimation.Channel.TURN_X), anim.get(ClipAnimation.Channel.STRETCH_Y)) / 2f;
 
-            float[] model = new float[16];
-            model[0] = halfW * c;   model[1] = halfW * s;   model[2] = 0; model[3] = 0;
-            model[4] = -halfH * s;  model[5] = halfH * c;   model[6] = 0; model[7] = 0;
-            model[8] = 0;           model[9] = 0;           model[10] = 1; model[11] = 0;
-            model[12] = centerX;    model[13] = centerY;    model[14] = 0; model[15] = 1;
-            float[] mvp = new float[16];
-            multiplyMM(mvp, projection, model);
+                float[] model = new float[16];
+                model[0] = halfW * c;   model[1] = halfW * s;   model[2] = 0; model[3] = 0;
+                model[4] = -halfH * s;  model[5] = halfH * c;   model[6] = 0; model[7] = 0;
+                model[8] = 0;           model[9] = 0;           model[10] = 1; model[11] = 0;
+                model[12] = centerX;    model[13] = centerY;    model[14] = 0; model[15] = 1;
+                float[] mvp = new float[16];
+                multiplyMM(mvp, unitProjection, model);
 
-            out.add(new DrawCommand(clip, 0f, mvp,
-                    opacityBase * look.opacity(),
-                    hueBase + look.hueDegrees(),
-                    satBase * look.saturation(),
-                    brightBase + look.brightness(),
-                    tempBase + look.temperatureKelvin(),
-                    0f, // blur is not applied per unit
-                    anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), look.contrast(),
-                    unitMode, i, look.exposure(), null)); // exposure yes; the streak group is not applied per unit (as on iOS)
+                out.add(new DrawCommand(clip, 0f, mvp,
+                        opacityBase * look.opacity() * (k > 0 ? motion.echoOpacity(k) : 1f),
+                        hueBase + look.hueDegrees(),
+                        satBase * look.saturation(),
+                        brightBase + look.brightness(),
+                        tempBase + look.temperatureKelvin(),
+                        0f, // blur is not applied per unit
+                        anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), look.contrast(),
+                        unitMode, i, look.exposure(), null)); // exposure yes; the streak group is not applied per unit (as on iOS)
+            }
         }
         return out;
     }
@@ -1339,6 +1355,14 @@ public class OpenGLEdit {
         return clip.videoProperties != null ? clip.videoProperties.getValue(valueType) : 0f;
     }
 
+    /** The clip's perspective corners at a time (see {@link Perspective}), or null when it has none. */
+    private float[] perspectiveAt(Clip clip, float outputTimeSeconds) {
+        float[] c = new float[8];
+        int i = 0;
+        for (VideoProperties.ValueType type : VideoProperties.ValueType.PERSPECTIVE) c[i++] = readAtTime(clip, outputTimeSeconds, type);
+        return Perspective.isFlat(c) ? null : c;
+    }
+
     /**
      * Builds the MVP matrix for one clip. FFmpegEdit's scale -> rotate(auto-expand bbox)
      * -> overlay chain compensates for the pivot with the same math, so OpenGL and FFmpeg
@@ -1419,6 +1443,8 @@ public class OpenGLEdit {
         model[12] = centerX;      model[13] = centerY;      model[14] = 0; model[15] = 1;
 
         float[] mvp = new float[16];
+        float[] corners = perspectiveAt(clip, outputTimeSeconds);
+        if (corners != null) multiplyMM(model, model, Perspective.quadMatrix(corners));
         multiplyMM(mvp, projection, model);
         return mvp;
     }
