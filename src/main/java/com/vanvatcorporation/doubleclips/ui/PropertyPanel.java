@@ -1511,13 +1511,22 @@ public class PropertyPanel extends VBox {
             case Saturation -> Range.SATURATION;
             case Brightness -> Range.BRIGHTNESS;
             case Temperature -> Range.TEMPERATURE;
+            case PerspX0, PerspY0, PerspX1, PerspY1, PerspX2, PerspY2, PerspX3, PerspY3 -> Range.PERSPECTIVE;
             default -> Range.OPACITY;
         };
     }
 
-    /** What an edit of one property changes: itself, plus the other scale axis when Uniform Scale is on (ratio kept). */
+    /** What an edit of one property changes: itself, plus the other scale axis when Uniform Scale is on (ratio kept). A perspective corner stops where the picture can't be drawn any more. */
     private java.util.Map<VideoProperties.ValueType, Float> edit(Clip clip, VideoProperties.ValueType type, float val, float time) {
         java.util.Map<VideoProperties.ValueType, Float> values = new java.util.EnumMap<>(VideoProperties.ValueType.class);
+        int corner = VideoProperties.ValueType.PERSPECTIVE.indexOf(type);
+        if (corner >= 0) {
+            float[] from = new float[8];
+            for (int i = 0; i < 8; i++) from[i] = clip.keyframes.getValueAtTime(clip, time, VideoProperties.ValueType.PERSPECTIVE.get(i));
+            float[] to = from.clone();
+            to[corner] = val;
+            val = com.vanvatcorporation.doubleclips.Perspective.limit(from, to)[corner];
+        }
         values.put(type, val);
         boolean scale = type == VideoProperties.ValueType.ScaleX || type == VideoProperties.ValueType.ScaleY;
         if (scale && PropertyRanges.isUniformScale()) {
@@ -2028,13 +2037,12 @@ public class PropertyPanel extends VBox {
         return row;
     }
 
-    /** What the handles on the preview do (box, perspective, pivot), the perspective's keyframe diamond and its reset. */
+    /** What the handles on the preview do (box or perspective), then the perspective: its keyframe diamond, reset and corners. */
     private void addPerspectiveRows(VBox fields, Clip clip) {
         HBox modes = new HBox(6);
         ToggleGroup group = new ToggleGroup();
-        String[] names = {"Box", "Perspective", "Pivot"};
-        String[] tips = {"The handles on the preview move, scale and turn the clip", "Drag the corners or edges on the preview to pull the picture into a perspective",
-                "Drag the cross on the preview: scaling and rotation happen around it"};
+        String[] names = {"Box", "Perspective"};
+        String[] tips = {"The handles on the preview move, scale and turn the clip", "Drag the corners or edges on the preview to pull the picture into a perspective"};
         for (GizmoMode mode : GizmoMode.values()) {
             ToggleButton button = new ToggleButton(I18n.t(names[mode.ordinal()]));
             button.getStyleClass().add("tool-button");
@@ -2049,7 +2057,11 @@ public class PropertyPanel extends VBox {
         }
         Label title = new Label(I18n.t("Handles on the preview"));
         title.getStyleClass().add("text-muted");
-        fields.getChildren().addAll(title, modes);
+        Label pivotHint = new Label(I18n.t("Drag the cross on the preview: scaling and rotation happen around it"));
+        pivotHint.getStyleClass().add("text-muted");
+        pivotHint.setWrapText(true);
+        pivotHint.setStyle("-fx-font-size: 11px;");
+        fields.getChildren().addAll(title, modes, pivotHint);
 
         HBox divider = buildSectionDividerWithKey(I18n.t("Perspective"), clip, VideoProperties.ValueType.PERSPECTIVE);
         Button reset = new Button(I18n.t("Reset"));
@@ -2075,6 +2087,11 @@ public class PropertyPanel extends VBox {
         });
         divider.getChildren().add(reset);
         fields.getChildren().add(divider);
+        String[] corners = {"Top left X", "Top left Y", "Top right X", "Top right Y", "Bottom right X", "Bottom right Y", "Bottom left X", "Bottom left Y"};
+        for (int i = 0; i < corners.length; i++) {
+            VideoProperties.ValueType type = VideoProperties.ValueType.PERSPECTIVE.get(i);
+            addKeyframeableField(fields, corners[i], clip.videoProperties.getValue(type), type, clip);
+        }
     }
 
     private HBox buildSectionDivider(String label) {

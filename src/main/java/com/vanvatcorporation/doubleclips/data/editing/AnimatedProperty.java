@@ -229,7 +229,8 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
 
     /** Properties that are keyed together when neither of the pair is animated yet (the same pairs on every platform). */
     private static final ValueType[][] LINKS = {
-            {ValueType.PosX, ValueType.PosY}, {ValueType.ScaleX, ValueType.ScaleY}, {ValueType.PivotX, ValueType.PivotY}};
+            {ValueType.PosX, ValueType.PosY}, {ValueType.ScaleX, ValueType.ScaleY}, {ValueType.PivotX, ValueType.PivotY},
+            {ValueType.PerspX0, ValueType.PerspY0}, {ValueType.PerspX1, ValueType.PerspY1}, {ValueType.PerspX2, ValueType.PerspY2}, {ValueType.PerspX3, ValueType.PerspY3}};
 
     /** The other half of a linked pair (X <-> Y), or null when the property has no partner. */
     public static ValueType partnerOf(ValueType type) {

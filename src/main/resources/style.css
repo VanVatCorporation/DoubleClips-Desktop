@@ -414,6 +414,12 @@
     -fx-background-color: -color-bg-default;
 }
 
+/* a toggle: without this the theme's white text for a selected toggle lands on the light button */
+.tool-button:selected {
+    -fx-background-color: #007AFF;
+    -fx-text-fill: white;
+}
+
 .timeline-zoom-slider .track {
     -fx-background-color: -color-border-subtle;
 }

@@ -13,6 +13,7 @@ public final class PropertyRanges {
         ROTATION("rotation", "Rotation", -360, 360, 1),
         SCALE("scale", "Scale", 0, 5, 2),
         PIVOT("pivot", "Pivot", 0, 1, 2),
+        PERSPECTIVE("perspective", "Perspective", -1, 1, 2),
         OPACITY("opacity", "Opacity", 0, 1, 2),
         SPEED("speed", "Speed", 0.1f, 5, 2),
         HUE("hue", "Hue", -180, 180, 0),

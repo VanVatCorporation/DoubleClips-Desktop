@@ -43,7 +43,7 @@ import java.util.List;
  *   <li>the round handle above the top edge rotates it around its visual centre, snapping to 90 degrees</li>
  *   <li>a trackpad pinch scales it about its centre</li>
  *   <li>in the panel's Perspective mode the corner and edge handles pull the picture into a perspective instead</li>
- *   <li>in its Pivot mode a cross shows the pivot; dragging it leaves the picture where it is</li>
+ *   <li>the cross is the pivot; dragging it leaves the picture where it is</li>
  * </ul>
  * Every gesture is ONE undo step. While a gesture is in flight the real clip is left alone and the
  * in-progress values are streamed to the preview worker ({@link TimelineRenderer#showLiveProperties}),
@@ -301,7 +301,7 @@ public final class PreviewGizmo {
         outline.setStroke(color);
         for (Circle c : corners) c.setFill(color);
         for (Rectangle r : edges) r.setFill(color);
-        boolean transformable = (clip.type != ClipType.TEXT || gpuText(clip)) && kind != GizmoMode.PIVOT; // legacy text is move-only
+        boolean transformable = (clip.type != ClipType.TEXT || gpuText(clip)); // legacy text is move-only
         for (int i = 0; i < 4; i++) {
             corners[i].setCenterX(s[i * 2]);
             corners[i].setCenterY(s[i * 2 + 1]);
@@ -332,7 +332,7 @@ public final class PreviewGizmo {
         rotateStem.setVisible(transformable && !bending);
         rotateHandle.setVisible(transformable && !bending);
         outline.setVisible(true);
-        showPivot(kind == GizmoMode.PIVOT ? pivotOnScreen(clip, p) : null);
+        showPivot(transformable ? pivotOnScreen(clip, p) : null);
 
         refreshGuides();
 
@@ -342,7 +342,7 @@ public final class PreviewGizmo {
             } else if (mode == Mode.CORNERS) {
                 int corner = draggedHandle < 4 ? draggedHandle : draggedHandle - H_TOP;
                 float[] c = live.perspective();
-                info.setText(String.format("Perspective: %+.1f%% | %+.1f%%", c[corner * 2] * 100, c[corner * 2 + 1] * 100));
+                info.setText(String.format("Perspective X: %.2f | Y: %.2f", c[corner * 2], c[corner * 2 + 1]));
             } else info.setText(String.format("Pos X: %.0f | Pos Y: %.0f%nScale X: %.2f | Scale Y: %.2f | Rot: %.1f",
                     live.valuePosX, live.valuePosY, live.valueScaleX, live.valueScaleY, live.valueRot));
             info.applyCss();
@@ -972,7 +972,21 @@ public final class PreviewGizmo {
         return hits;
     }
 
-    /** Which handle of {@code clip} is under an overlay point: 0-3 a corner, 4-7 an edge, HANDLE_ROTATE, or -1. */
+    /** How near the pivot a press takes it: less in a small box, so that there is room to move the clip, and less on top of a corner or edge handle. */
+    private static double pivotReach(double[] s, Point2D pivot) {
+        double reach = HANDLE_HIT;
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            reach = Math.min(reach, Math.hypot(s[j * 2] - s[i * 2], s[j * 2 + 1] - s[i * 2 + 1]) * 0.15);
+        }
+        for (int h = 0; h < 8; h++) {
+            double[] at = handlePoint(s, h);
+            if (Math.hypot(at[0] - pivot.getX(), at[1] - pivot.getY()) < HANDLE_HIT) return reach / 2;
+        }
+        return reach;
+    }
+
+    /** Which handle of {@code clip} is under an overlay point: 0-3 a corner, 4-7 an edge, HANDLE_ROTATE, HANDLE_PIVOT, or -1. */
     private int handleAt(Clip clip, double ox, double oy) {
         double[] quad = quadFor(clip, resolve(clip, host.currentTime()));
         if (quad == null) return -1;
@@ -983,10 +997,8 @@ public final class PreviewGizmo {
             s[i * 2 + 1] = o.getY();
         }
         GizmoMode kind = GizmoMode.of(clip);
-        if (kind == GizmoMode.PIVOT) {
-            Point2D at = pivotOnScreen(clip, resolve(clip, host.currentTime()));
-            return at != null && Math.hypot(ox - at.getX(), oy - at.getY()) <= HANDLE_HIT + 4 ? HANDLE_PIVOT : -1;
-        }
+        Point2D pivot = pivotOnScreen(clip, resolve(clip, host.currentTime()));
+        if (pivot != null && Math.hypot(ox - pivot.getX(), oy - pivot.getY()) <= pivotReach(s, pivot)) return HANDLE_PIVOT;
         double[] h = rotateHandleScreen(s);
         if (kind == GizmoMode.BOX && Math.hypot(ox - h[0], oy - h[1]) <= HANDLE_HIT) return HANDLE_ROTATE;
         for (int i = 0; i < 4; i++) {
