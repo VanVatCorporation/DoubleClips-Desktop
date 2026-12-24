@@ -529,8 +529,8 @@ public final class TemplateUseWindow extends Stage {
             Alert a = new Alert(Alert.AlertType.NONE, "", loop, freeze, stretch, cancel);
             a.setTitle(I18n.t("Use template"));
             a.setHeaderText(String.format(Locale.ROOT, I18n.t("Clip %d is shorter than the template's clip"), index + 1));
-            a.setContentText(String.format(Locale.ROOT, I18n.t("Your video is %.1fs and the template keeps this clip for %.1fs. What should happen for the rest?"),
-                    slot.trimmedLength(), slot.targetDuration));
+            a.setContentText(String.format(Locale.ROOT, I18n.t("Your video is %.1fs and this clip plays %.1fs of video. What should happen for the rest?"),
+                    slot.trimmedLength(), slot.sourceLength));
             javafx.scene.control.CheckBox same = new javafx.scene.control.CheckBox(I18n.t("Do the same for the other short clips"));
             a.getDialogPane().setExpandableContent(null);
             a.getDialogPane().setContent(new VBox(10, new Label(a.getContentText()), same));

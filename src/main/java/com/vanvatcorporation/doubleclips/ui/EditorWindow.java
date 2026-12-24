@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.ClipPreset;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 
 import com.google.gson.JsonArray;
@@ -211,6 +212,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Filter mediaFilter = com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.ALL;
     private com.vanvatcorporation.doubleclips.ProjectLibrary.Sort mediaSort = com.vanvatcorporation.doubleclips.ProjectLibrary.Sort.NEWEST;
     private HBox mediaToolbar;
+    /** The left panel's open tab, and the search field over it (empty = no search). */
+    private String leftTab = "Media";
+    private javafx.scene.control.TextField leftSearch;
+    private String leftQuery() { return leftSearch == null ? "" : leftSearch.getText().trim(); }
     /** "Media > Folder > Sub": where the Media tab is; each part is a click back to that folder. Only shown inside a folder. */
     private HBox mediaCrumbs;
     private com.vanvatcorporation.doubleclips.ui.components.TilePreviewAnimator effectAnimator;
@@ -375,11 +380,6 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         // === Bottom Timeline ===
         VBox timelineArea = buildTimelineArea();
-
-        // The cards cast a soft shadow (editor-studio.css). A Region is picked by its bounds, and the bounds include the shadow, so
-        // the shadow would take the mouse from the dock grips above the cards and the resize strips between them. Picked by their
-        // shape instead: the rounded card itself, never its shadow.
-        for (Region card : new Region[]{leftPanel, previewPanel, rightPanel, timelineArea}) card.setPickOnBounds(false);
 
         StackPane root = new StackPane(mainContent);
 
@@ -1558,14 +1558,14 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // LEFT PANEL — Media Browser
     // ====================================================================
     private VBox buildLeftPanel() {
-        VBox panel = new VBox();
+        VBox panel = new CardBox();
         panel.setPrefWidth(320);
         panel.setMinWidth(240);
         panel.setMaxWidth(400);
         panel.getStyleClass().add("editor-left-panel");
 
         // --- Tool tabs: a rail of icons down the panel's left side (the names fit, however narrow the panel is)
-        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Captions", "Translate" };
+        String[] tabLabels = { "Media", "Audio", "Text", "Stickers", "Effects", "Transitions", "Presets", "Captions", "Translate" };
         org.kordamp.ikonli.Ikon[] tabIcons = {
                 org.kordamp.ikonli.materialdesign2.MaterialDesignI.IMAGE_MULTIPLE_OUTLINE,
                 org.kordamp.ikonli.materialdesign2.MaterialDesignM.MUSIC_NOTE_OUTLINE,
@@ -1573,6 +1573,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 org.kordamp.ikonli.materialdesign2.MaterialDesignS.STICKER_EMOJI,
                 org.kordamp.ikonli.materialdesign2.MaterialDesignC.CREATION,
                 org.kordamp.ikonli.materialdesign2.MaterialDesignT.TRANSITION,
+                org.kordamp.ikonli.materialdesign2.MaterialDesignB.BOOKMARK_OUTLINE,
                 org.kordamp.ikonli.materialdesign2.MaterialDesignC.CLOSED_CAPTION_OUTLINE,
                 org.kordamp.ikonli.materialdesign2.MaterialDesignT.TRANSLATE };
         VBox tabStrip = new VBox();
@@ -1599,6 +1600,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             if (newVal != null) {
                 String tabName = (String) newVal.getUserData();
                 panelTitle.setText(I18n.t(tabName));
+                leftTab = tabName;
                 reloadLeftPanelContent(tabName);
             }
         });
@@ -1645,7 +1647,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         emptyLabel.setAlignment(Pos.CENTER);
         mediaGrid.getChildren().add(emptyLabel);
 
-        importBtn.setOnAction(e -> handleImportMedia(mediaGrid));
+        importBtn.setOnAction(e -> {
+            if ("Presets".equals(leftTab)) clipPresets.importFiles();
+            else handleImportMedia(mediaGrid);
+        });
 
         loadMediaGrid(mediaGrid);
 
@@ -1720,6 +1725,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         toastLabel.setStyle("-fx-background-color: rgba(0,0,0,0.82); -fx-text-fill: white; -fx-padding: 6 12 6 12; -fx-background-radius: 14; -fx-font-size: 11px;");
         toastLabel.setMouseTransparent(true);
+        toastLabel.setWrapText(true);
+        toastLabel.setMinHeight(Region.USE_PREF_SIZE);
         toastLabel.setVisible(false);
         StackPane.setAlignment(toastLabel, Pos.BOTTOM_CENTER);
         StackPane.setMargin(toastLabel, new Insets(0, 0, 14, 0));
@@ -1735,7 +1742,28 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         HBox titleRow = new HBox(panelTitle);
         titleRow.setAlignment(Pos.CENTER_LEFT);
         titleRow.setPadding(new Insets(12, 12, 6, 12));
-        VBox contentColumn = new VBox(titleRow, importBar, mediaToolbar, mediaCrumbs, leftStack);
+        // Search: filters the tab that is open (the Media tab looks through every folder). Escape or the button closes it.
+        leftSearch = new javafx.scene.control.TextField();
+        leftSearch.setPromptText(I18n.t("Search"));
+        HBox searchRow = new HBox(leftSearch);
+        HBox.setHgrow(leftSearch, Priority.ALWAYS);
+        searchRow.setPadding(new Insets(0, 10, 8, 10));
+        searchRow.setVisible(false);
+        searchRow.setManaged(false);
+        leftSearch.textProperty().addListener((obs, was, now) -> reloadLeftPanelContent(leftTab));
+        Runnable toggleSearch = () -> {
+            boolean open = !searchRow.isVisible();
+            searchRow.setVisible(open);
+            searchRow.setManaged(open);
+            if (open) leftSearch.requestFocus();
+            else leftSearch.clear();
+        };
+        searchBtn.setOnAction(e -> toggleSearch.run());
+        leftSearch.setOnKeyPressed(e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) toggleSearch.run();
+            e.consume();   // typing here is never an editor shortcut
+        });
+        VBox contentColumn = new VBox(titleRow, importBar, searchRow, mediaToolbar, mediaCrumbs, leftStack);
         HBox.setHgrow(contentColumn, Priority.ALWAYS);
         contentColumn.setMinWidth(0);
         HBox railAndContent = new HBox(tabStrip, contentColumn);
@@ -1818,19 +1846,22 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         List<String> folders = com.vanvatcorporation.doubleclips.ProjectLibrary.folders(project.getProjectPath());
         if (!mediaFolder.isEmpty() && !folders.contains(mediaFolder)) mediaFolder = "";   // it was deleted
         boolean inUnused = mediaFilter == com.vanvatcorporation.doubleclips.ProjectLibrary.Filter.UNUSED;
-        updateMediaCrumbs(inUnused);
+        final String query = leftQuery();   // a search looks through every folder
+        updateMediaCrumbs(inUnused || !query.isEmpty());
         List<com.vanvatcorporation.doubleclips.ProjectLibrary.Item> here = new ArrayList<>();
         for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item item : libraryItems()) {
-            if (inUnused || com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(item.name).equals(mediaFolder)) here.add(item);
+            if (!query.isEmpty() ? com.vanvatcorporation.doubleclips.StyleSearch.matches(query, item.name)
+                    : inUnused || com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(item.name).equals(mediaFolder)) here.add(item);
         }
         List<com.vanvatcorporation.doubleclips.ProjectLibrary.Item> shown = com.vanvatcorporation.doubleclips.ProjectLibrary.visible(
                 here, mediaFilter, mediaSort, usage);
         if (!inUnused) {
-            if (!mediaFolder.isEmpty()) {
+            if (!mediaFolder.isEmpty() && query.isEmpty()) {
                 mediaGrid.getChildren().add(folderTile(null, 0));   // ".." up one folder
             }
             for (String folder : folders) {
-                if (!com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(folder).equals(mediaFolder)) continue;
+                if (!query.isEmpty() ? !com.vanvatcorporation.doubleclips.StyleSearch.matches(query, com.vanvatcorporation.doubleclips.ProjectLibrary.leafOf(folder))
+                        : !com.vanvatcorporation.doubleclips.ProjectLibrary.parentOf(folder).equals(mediaFolder)) continue;
                 int count = 0;
                 for (com.vanvatcorporation.doubleclips.ProjectLibrary.Item item : libraryItems()) if (item.name.startsWith(folder + "/")) count++;
                 mediaGrid.getChildren().add(folderTile(folder, count));
@@ -1838,7 +1869,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         }
         if (shown.isEmpty() && !mediaGrid.getChildren().isEmpty()) return;   // only folders to show
         if (shown.isEmpty()) {
-            Label empty = new Label(mediaEntries.isEmpty() ? "No media yet.\nClick Import to add files." : "No files match this filter.");
+            Label empty = new Label(I18n.t(mediaEntries.isEmpty() ? "No media yet.\nClick Import to add files." : query.isEmpty() ? "No files match this filter." : "Nothing found"));
             empty.setStyle("-fx-text-fill: -color-fg-muted; -fx-text-alignment: center;");
             empty.setAlignment(Pos.CENTER);
             mediaGrid.getChildren().add(empty);
@@ -1851,7 +1882,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             Clip clip = new Clip(item.name, 0, info.duration, 0, item.kind.clipType(), info.hasAudio, info.width, info.height);
             addClipToMediaGrid(mediaGrid, clip, item, usage.getOrDefault(item.name, 0));
         }
-        if (!inUnused) mediaGrid.getChildren().add(importTile());
+        if (!inUnused && query.isEmpty()) mediaGrid.getChildren().add(importTile());
     }
 
     /** The last tile of the Media tab: a dashed frame that imports files (they can also be dropped anywhere on the panel). */
@@ -2595,7 +2626,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // CENTER — Preview Player
     // ====================================================================
     private VBox buildPreviewPanel() {
-        VBox panel = new VBox();
+        VBox panel = new CardBox();
         panel.getStyleClass().add("editor-preview-panel");
 
         // Canvas / Preview
@@ -3299,7 +3330,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // RIGHT PANEL — Properties / Smart Suggestions
     // ====================================================================
     private VBox buildRightPanel() {
-        VBox panel = new VBox(0);
+        VBox panel = new CardBox();
         panel.setPrefWidth(280);
         panel.setMinWidth(220);
         panel.setMaxWidth(360);
@@ -3371,7 +3402,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // BOTTOM — Timeline
     // ====================================================================
     private VBox buildTimelineArea() {
-        VBox timeline = new VBox(0);
+        VBox timeline = new CardBox();
         timeline.setPrefHeight(280);
         timeline.setMinHeight(160);
         timeline.getStyleClass().add("editor-timeline");
@@ -5435,6 +5466,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         exportClip.setOnAction(e -> exportClipsToFile());
         MenuItem importClip = new MenuItem(I18n.t("Import clip..."));
         importClip.setOnAction(e -> importClipsFromFile());
+        MenuItem savePreset = new MenuItem(I18n.t("Save as preset..."));
+        savePreset.setDisable(selectedClips.isEmpty());
+        savePreset.setOnAction(e -> clipPresets.save(orderedSelection()));
         // Quick picture actions (the CapCut toolbar's: Freeze, Reverse, Mirror, Rotate) and the crop window.
         List<Clip> pictures = pictureClips();
         MenuItem crop = new MenuItem(I18n.t("Crop / Zoom / Pan..."));
@@ -5460,7 +5494,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         rotate.setOnAction(e -> handleRotate90());
         menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, new SeparatorMenuItem(), group, ungroup, join,
                 new SeparatorMenuItem(), crop, tracking, freeze, reverse, mirrorH, mirrorV, rotate,
-                new SeparatorMenuItem(), exportClip, importClip);
+                new SeparatorMenuItem(), savePreset, exportClip, importClip);
         menu.show(anchor, screenX, screenY);
     }
 
@@ -5817,7 +5851,11 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (mediaCrumbs != null && !"Media".equals(tabName)) { mediaCrumbs.setVisible(false); mediaCrumbs.setManaged(false); }
         switch (tabName) {
             case "Media":
-                loadMediaGrid(mediaGrid);
+                if (leftQuery().isEmpty()) loadMediaGrid(mediaGrid);
+                else renderMediaGrid();   // while typing: what was read already
+                break;
+            case "Presets":
+                clipPresets.fill(mediaGrid, leftQuery());
                 break;
             case "Text":
                 loadTextPresets();
@@ -5840,7 +5878,30 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 mediaGrid.getChildren().add(placeholder);
                 break;
         }
+        if (mediaGrid.getChildren().isEmpty() && !leftQuery().isEmpty()) {
+            Label nothing = new Label(I18n.t("Nothing found"));
+            nothing.setStyle("-fx-text-fill: -color-fg-muted;");
+            mediaGrid.getChildren().add(nothing);
+        }
     }
+
+    // ---- Presets ------------------------------------------------------------------------------------------------
+
+    private final ClipPresetsPanel clipPresets = new ClipPresetsPanel(new ClipPresetsPanel.Host() {
+        @Override public javafx.stage.Window window() { return EditorWindow.this; }
+        @Override public String projectPath() { return project.getProjectPath(); }
+        @Override public VideoSettings settings() { return videoSettings; }
+        @Override public void paste(List<Clip> clips) {
+            for (Clip c : clips) if (c.keyframes != null) c.keyframes.reassignKeyframes(videoSettings.frameRate);   // saved at another frame rate
+            pasteClips(clips);
+        }
+        @Override public void filesAdded() {
+            previewMedia.sync(AppSettings.getInstance().isPreviewUseProxy());
+            loadMediaGrid(mediaGrid);
+        }
+        @Override public void toast(String text) { showToast(text); }
+        @Override public void presetsChanged() { if ("Presets".equals(leftTab)) reloadLeftPanelContent(leftTab); }
+    });
 
     // ---- Captions (speech-to-text) ------------------------------------------------------------------------------
 
@@ -5949,6 +6010,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         float[] sizes = {48, 24, 96};
         
         for (int i = 0; i < presets.length; i++) {
+            if (!com.vanvatcorporation.doubleclips.StyleSearch.matches(leftQuery(), presets[i], I18n.t(presets[i]))) continue;
             Clip textClip = new Clip(presets[i], 0, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
             textClip.textContent = presets[i];
             textClip.fontSize = sizes[i];
@@ -5968,6 +6030,17 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections =
                 com.vanvatcorporation.doubleclips.ui.components.TransitionTiles.sections(entries,
                         com.vanvatcorporation.doubleclips.ui.components.TransitionTiles::plainTitle, tilePreviews);
+
+        if (!leftQuery().isEmpty()) {
+            java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> matching = new ArrayList<>();
+            for (com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section s : sections) {
+                java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tiles = new ArrayList<>(s.tiles);
+                tiles.removeIf(t -> !com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.found(t, leftQuery()));
+                if (!tiles.isEmpty()) matching.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(s.title, tiles));
+            }
+            sections = matching;
+            if (sections.isEmpty()) return;
+        }
 
         Label hint = new Label(com.vanvatcorporation.doubleclips.i18n.I18n.t("Drag a transition onto the knot between two clips."));
         hint.setWrapText(true);
@@ -6088,6 +6161,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private void loadEffectSamples() {
         effectAnimator = new com.vanvatcorporation.doubleclips.ui.components.TilePreviewAnimator(12);
         for (com.vanvatcorporation.doubleclips.EffectCatalog.Style style : com.vanvatcorporation.doubleclips.EffectCatalog.styles()) {
+            if (!com.vanvatcorporation.doubleclips.StyleSearch.matches(leftQuery(), style.title, I18n.t(style.title), style.author, style.key)) continue;
             Clip effectClip = new Clip(style.title, 0, defaultClipDuration(), 0, ClipType.EFFECT, false, 1280, 720);
             effectClip.effect = new EffectTemplate(style.key, defaultClipDuration(), 0);
             addClipToMediaGrid(mediaGrid, effectClip);
@@ -6501,6 +6575,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         try {
             String json = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
             JsonElement root = new JsonParser().parse(json);
+            if (root.isJsonObject() && ClipPreset.FORMAT.equals(root.getAsJsonObject().has("format") ? root.getAsJsonObject().get("format").getAsString() : "")) {
+                clipPresets.add(ClipPreset.parse(json));   // a preset file: its clips go in the same way
+                return;
+            }
             List<Clip> imported = new ArrayList<>();
             if (root.isJsonArray()) {
                 for (JsonElement el : root.getAsJsonArray()) {

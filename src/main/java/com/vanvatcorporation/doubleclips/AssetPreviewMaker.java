@@ -41,9 +41,10 @@ public final class AssetPreviewMaker {
                 case VIDEO: return encode(videoFrame(file));
                 case FONT: return encode(fontSample(file));
                 case PACKAGE: return encode(packageCard(file));
+                case PRESET: return encode(presetCard(ClipPresetLibrary.read(file)));
                 default: return null;
             }
-        } catch (IOException | RuntimeException | LinkageError e) {
+        } catch (IOException | ClipPreset.PresetException | RuntimeException | LinkageError e) {
             return null;
         }
     }
@@ -112,6 +113,34 @@ public final class AssetPreviewMaker {
         } catch (Exception | LinkageError e) {
             return null;
         }
+    }
+
+    /** A preset's card: the words of its text in their colour (else its name), and what it holds. */
+    static BufferedImage presetCard(ClipPreset preset) {
+        BufferedImage img = new BufferedImage(EDGE, 360, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setPaint(new java.awt.GradientPaint(0, 0, new Color(20, 28, 48), EDGE, 360, new Color(30, 112, 128)));
+            g.fillRect(0, 0, EDGE, 360);
+            String words = preset.words().split("\\R")[0];
+            g.setColor(preset.wordsColor().isEmpty() ? Color.WHITE : Color.decode(preset.wordsColor().substring(0, 7)));
+            Font big = new Font(Font.SANS_SERIF, Font.BOLD, 64);
+            String title = words.isEmpty() ? preset.name : words;
+            int width = g.getFontMetrics(big).stringWidth(title);
+            if (width > EDGE - 72) big = big.deriveFont(Math.max(28f, 64f * (EDGE - 72) / width));
+            g.setFont(big);
+            while (title.length() > 1 && g.getFontMetrics().stringWidth(title) > EDGE - 72) title = title.substring(0, title.length() - 1);
+            g.drawString(title, (EDGE - g.getFontMetrics().stringWidth(title)) / 2, 190);
+            g.setColor(new Color(255, 255, 255, 200));
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 24));
+            int n = preset.clips().size();
+            g.drawString("Clip preset  \u00b7  " + (n == 1 ? "1 clip" : n + " clips") + String.format(java.util.Locale.ROOT, "  \u00b7  %.1fs", preset.seconds()), 36, 316);
+        } finally {
+            g.dispose();
+        }
+        return img;
     }
 
     /** A package has no picture of its own: a card with its name and what it holds (the same idea as the font sample line). */

@@ -66,7 +66,15 @@ public final class Vcs {
     public synchronized boolean isDirty(Timeline timeline, VideoSettings settings) {
         Commit tip = tipCommit();
         if (tip == null) return true;
-        return !Snap.of(timeline, settings).treeHash().equals(treeHashOf(tip));
+        return changed(tip, Snap.of(timeline, settings));
+    }
+
+    /**
+     * Not only "the files differ": a project saved by a newer version of the app gets new settings written into its clips, with the
+     * values they had all along. That is no change.
+     */
+    private boolean changed(Commit tip, Snap now) {
+        return !now.treeHash().equals(treeHashOf(tip)) && !Diff.between(store.snap(tip), now).isEmpty();
     }
 
     private String treeHashOf(Commit c) { return c.tree; }   // a commit's tree id IS the hash of its tree object
@@ -79,7 +87,7 @@ public final class Vcs {
         List<String> parents = new ArrayList<>();
         if (tip != null) parents.add(tip.id);
         Snap snap = Snap.of(timeline, settings);
-        if (tip != null && snap.treeHash().equals(treeHashOf(tip))) return null;
+        if (tip != null && !changed(tip, snap)) return null;
         return commitSnap(snap, message, author, via, store.head(), parents, tip == null ? null : store.snap(tip));
     }
 
@@ -285,7 +293,7 @@ public final class Vcs {
             if (before == null) {
                 added = entry(c);
             } else {
-                for (String f : Diff.changedFields(before.json, here.json)) if (!credited.containsKey(f)) credited.put(f, entry(c));
+                for (String f : Diff.changedClipFields(before.json, here.json)) if (!credited.containsKey(f)) credited.put(f, entry(c));
             }
             c = parent;
         }

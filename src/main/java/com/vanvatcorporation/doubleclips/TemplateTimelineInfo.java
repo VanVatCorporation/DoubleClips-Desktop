@@ -59,6 +59,8 @@ public final class TemplateTimelineInfo {
             this.clip = clip; this.number = number; this.start = start; this.duration = duration; this.isImage = isImage;
             this.group = group; this.sourceTrim = sourceTrim;
         }
+        /** Seconds of footage the clip plays in {@link #duration} at its speed (a 4 s clip at 2x plays 8 s). */
+        public double sourceLength() { return clip == null ? duration : clip.timeMap().sourceOffset((float) duration); }
         /** A slot that stands alone (legacy templates). */
         Slot(Clip clip, int number, double start, double duration, boolean isImage) {
             this(clip, number, start, duration, isImage, null, 0);

@@ -703,11 +703,13 @@ public final class ProjectLibrary {
             clip.originalDuration = source;
             if (clip.startClipTrim >= source - 0.1f) clip.startClipTrim = 0f;
             float room = Math.max(0.1f, source - clip.startClipTrim);
-            if (clip.duration > room) {
-                clip.duration = room;
+            double used = clip.timeMapSnapshot().sourceOffset(clip.duration);   // seconds of the file the clip plays at its speed
+            if (used > room + 0.0005) {
+                clip.duration = (float) (clip.duration * room / used);
+                used = clip.timeMapSnapshot().sourceOffset(clip.duration);
                 shortened = true;
             }
-            clip.endClipTrim = Math.max(0f, source - clip.startClipTrim - clip.duration);
+            clip.endClipTrim = (float) Math.max(0, source - clip.startClipTrim - used);
         }
         if (info.kind != Kind.AUDIO) {
             if (clip.mediaWidth > 0 && clip.mediaHeight > 0) {   // a template's frame: it stays, the new picture is cut to it

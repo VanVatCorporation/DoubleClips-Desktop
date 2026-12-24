@@ -21,6 +21,7 @@ final class AssetUi {
             case AUDIO: return MaterialDesignM.MUSIC_NOTE;
             case FONT: return MaterialDesignF.FORMAT_TEXT;
             case EFFECT: return MaterialDesignS.STAR;
+            case PRESET: return org.kordamp.ikonli.materialdesign2.MaterialDesignB.BOOKMARK_OUTLINE;
             case FOLDER: return MaterialDesignF.FOLDER;
             case COLLECTION: return MaterialDesignP.PLAYLIST_PLAY;
             default: return MaterialDesignF.FOLDER;

@@ -1004,7 +1004,7 @@
 "Slow it down" = "Làm chậm lại";
 "Don't use it" = "Không dùng";
 "Clip %d is shorter than the template's clip" = "Clip %d ngắn hơn clip của mẫu";
-"Your video is %.1fs and the template keeps this clip for %.1fs. What should happen for the rest?" = "Video của bạn dài %.1fs còn mẫu giữ clip này %.1fs. Phần còn lại nên thế nào?";
+"Your video is %.1fs and this clip plays %.1fs of video. What should happen for the rest?" = "Video của bạn dài %.1fs còn clip này phát %.1fs video. Phần còn lại nên thế nào?";
 "Do the same for the other short clips" = "Làm tương tự cho các clip ngắn khác";
 "Shorter than the template's clip: it will repeat." = "Ngắn hơn clip của mẫu: sẽ được lặp lại.";
 "Shorter than the template's clip: it will hold its last picture." = "Ngắn hơn clip của mẫu: sẽ giữ khung hình cuối.";
@@ -1581,3 +1581,30 @@
 "Devices" = "Thiết bị";
 "Places" = "Không gian";
 "Characters" = "Nhân vật";
+
+/* Clip presets, search */
+"Save as preset..." = "Lưu thành mẫu clip...";
+"The preset keeps everything about the clips except their media files." = "Mẫu giữ mọi thứ của clip, trừ tệp phương tiện.";
+"The preset keeps everything about the clips." = "Mẫu giữ mọi thứ của clip.";
+"Saved “%s” to Presets" = "Đã lưu “%s” vào Mẫu có sẵn";
+"No presets yet.\nRight-click a clip and choose “Save as preset”. It keeps the clip's look, keyframes, effects and text, to use in any project." = "Chưa có mẫu nào.\nNhấp chuột phải vào một clip và chọn “Lưu thành mẫu clip”. Mẫu giữ kiểu dáng, khung hình chính, hiệu ứng và chữ của clip để dùng trong mọi dự án.";
+"Click to add it at the playhead" = "Nhấp để thêm tại vị trí phát";
+"Add at the playhead" = "Thêm tại vị trí phát";
+"Share as an asset..." = "Chia sẻ thành tài nguyên...";
+"Export to a file..." = "Xuất ra tệp...";
+"Clip" = "Clip";
+"This preset uses a font that isn't in the project." = "Mẫu này dùng một phông chữ không có trong dự án.";
+"Added. Right-click the grey file in Media and choose Replace file to use your own." = "Đã thêm. Nhấp chuột phải vào tệp màu xám trong Media và chọn Thay tệp để dùng tệp của bạn.";
+"The preset could not be added." = "Không thể thêm mẫu.";
+"Import presets" = "Nhập mẫu";
+"Clips you already added from it stay in your projects." = "Các clip bạn đã thêm từ mẫu vẫn còn trong dự án.";
+"Delete the preset “%s”?" = "Xóa mẫu “%s”?";
+"Select a clip first." = "Hãy chọn một clip trước.";
+"This preset file is too big." = "Tệp mẫu này quá lớn.";
+"This file is not a clip preset." = "Tệp này không phải mẫu clip.";
+"This preset was made with a newer version of the app. Update the app to use it." = "Mẫu này được tạo bằng phiên bản ứng dụng mới hơn. Hãy cập nhật ứng dụng để dùng.";
+"This preset has no clips." = "Mẫu này không có clip nào.";
+"The file could not be read." = "Không đọc được tệp.";
+"Clip preset" = "Mẫu clip";
+"Preset “%s” installed. Find it in the editor's Presets tab." = "Đã cài mẫu “%s”. Tìm trong thẻ Mẫu có sẵn của trình chỉnh sửa.";
+"No files match this filter." = "Không có tệp nào khớp bộ lọc này.";

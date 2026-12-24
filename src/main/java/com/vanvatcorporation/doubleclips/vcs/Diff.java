@@ -76,7 +76,8 @@ public final class Diff {
         for (Map.Entry<String, Snap.ClipSnap> e : nc.entrySet()) {
             Snap.ClipSnap a = oc.get(e.getKey()), b = e.getValue();
             if (a == null) { out.add(new Change(Kind.CLIP_ADDED, b.uid, b.name(), null)); continue; }
-            if (!a.hash.equals(b.hash)) out.add(new Change(Kind.CLIP_CHANGED, b.uid, b.name(), changedFields(a.json, b.json)));
+            List<String> fields = a.hash.equals(b.hash) ? List.of() : changedClipFields(a.json, b.json);
+            if (!fields.isEmpty()) out.add(new Change(Kind.CLIP_CHANGED, b.uid, b.name(), fields));
             if (!String.valueOf(otc.get(b.uid)).equals(String.valueOf(ntc.get(b.uid)))) out.add(new Change(Kind.CLIP_MOVED_TRACK, b.uid, b.name(), null));
         }
         for (Map.Entry<String, Snap.ClipSnap> e : oc.entrySet()) if (!nc.containsKey(e.getKey())) out.add(new Change(Kind.CLIP_REMOVED, e.getKey(), e.getValue().name(), null));
@@ -85,6 +86,27 @@ public final class Diff {
             out.add(new Change(Kind.SETTINGS_CHANGED, "", null, changedFields(older.settings, newer.settings)));
         }
         return out;
+    }
+
+    /**
+     * The fields of a clip that differ. A version saved before a field existed doesn't have it: that is the value the field gets when
+     * the version is loaded, not a change.
+     */
+    public static List<String> changedClipFields(JsonObject a, JsonObject b) {
+        List<String> raw = changedFields(a, b);
+        if (raw.isEmpty()) return raw;
+        try {
+            JsonObject loadedA = ClipSnapshot.capture(ClipSnapshot.create(a)), loadedB = ClipSnapshot.capture(ClipSnapshot.create(b));
+            List<String> out = new ArrayList<>();
+            for (String k : raw) {
+                // As loaded, the new field may also sit deeper (in a keyframe). A field this app doesn't know: as the versions have it.
+                boolean known = loadedA.has(k) || loadedB.has(k);
+                if (!known || !Canon.same(loadedA.get(k), loadedB.get(k))) out.add(k);
+            }
+            return out;
+        } catch (RuntimeException e) {
+            return raw;   // a clip this app can't read: what the versions say
+        }
     }
 
     /** The top-level keys whose values differ. */

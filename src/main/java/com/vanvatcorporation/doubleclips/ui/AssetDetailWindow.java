@@ -750,6 +750,13 @@ public final class AssetDetailWindow {
                 case PACKAGE:
                     showNotice(I18n.f("Package \u201c%s\u201d installed. Its animations, effects, transitions and text styles are in their lists.", AssetLibrary.installPackage(file)), false);
                     break;
+                case PRESET:
+                    try {
+                        showNotice(I18n.f("Preset \u201c%s\u201d installed. Find it in the editor's Presets tab.", ClipPresetsPanel.install(file)), false);
+                    } catch (com.vanvatcorporation.doubleclips.ClipPreset.PresetException e) {
+                        showNotice(I18n.t(e.getMessage()), true);
+                    }
+                    break;
                 case FOLDER:
                     break;   // handled by getFolder()
                 default:

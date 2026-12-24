@@ -190,7 +190,7 @@ public final class TileGridDialog {
         return bar;
     }
 
-    private static boolean found(Tile tile, String query) {
+    public static boolean found(Tile tile, String query) {
         return StyleSearch.matches(query, tile.title, tile.title == null ? null : I18n.t(tile.title), tile.author, tile.id);
     }
 
