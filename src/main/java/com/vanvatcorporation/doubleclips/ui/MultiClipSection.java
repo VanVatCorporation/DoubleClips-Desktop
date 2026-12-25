@@ -89,6 +89,7 @@ final class MultiClipSection extends VBox {
         share(shared, ClipType.EFFECT);
         section(I18n.t("Toggles"));
         toggle("Lock for Template", c -> true, c -> c.isLockedForTemplate, (c, v) -> c.isLockedForTemplate = v, null);
+        toggle("Let template users change font and color", c -> c.type == ClipType.TEXT, c -> c.allowTemplateStyle, (c, v) -> c.allowTemplateStyle = v, null);
         toggle("Mute Audio", c -> c.type == ClipType.VIDEO || c.type == ClipType.AUDIO, c -> c.isMute, (c, v) -> c.isMute = v, null);
         toggle("Reverse", c -> c.type == ClipType.VIDEO || c.type == ClipType.AUDIO, c -> c.isReverse, (c, v) -> c.isReverse = v,
                 c -> context.applyReverse(c));

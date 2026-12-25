@@ -6,6 +6,8 @@ import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.TemplateRenderer;
 import com.vanvatcorporation.doubleclips.TemplateTimelineInfo;
 import com.vanvatcorporation.doubleclips.TemplateTimelineLoader;
+import com.vanvatcorporation.doubleclips.TemplateContent;
+import com.vanvatcorporation.doubleclips.TemplateContentClips;
 import com.vanvatcorporation.doubleclips.TemplateUseModel;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
 import com.vanvatcorporation.doubleclips.data.editing.VideoSettings;
@@ -86,6 +88,9 @@ public final class TemplateUseWindow extends Stage {
     private final MediaThumbnails thumbs = new MediaThumbnails();
 
     private TemplateTimelineInfo info;
+    /** The template's texts and sounds, and what the person made of them. */
+    private TemplateContent content = new TemplateContent();
+    private final VBox contentCard = new VBox(10);
     private String timelineProblem;
     private boolean preparing;
     private boolean importing;
@@ -148,6 +153,9 @@ public final class TemplateUseWindow extends Stage {
         card.getStyleClass().add("storage-card");
         card.setPadding(new Insets(18));
 
+        contentCard.getStyleClass().add("storage-card");
+        contentCard.setPadding(new Insets(18));
+
         // ---- the log
         logArea.setEditable(false);
         logArea.setWrapText(true);
@@ -155,7 +163,7 @@ public final class TemplateUseWindow extends Stage {
         TitledPane logPane = new TitledPane("Log", logArea);
         logPane.setExpanded(false);
 
-        VBox content = new VBox(16, banner, card, logPane);
+        VBox content = new VBox(16, banner, card, contentCard, logPane);
         content.setPadding(new Insets(0, 24, 24, 24));
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
@@ -201,6 +209,7 @@ public final class TemplateUseWindow extends Stage {
                 Platform.runLater(() -> {
                     info = loaded;
                     model.configure(loaded);
+                    content = TemplateContentClips.read(loaded.timeline);
                     render();
                 });
             } catch (IOException | RuntimeException e) {
@@ -270,6 +279,7 @@ public final class TemplateUseWindow extends Stage {
         importingRow.setVisible(importing);
         importingRow.setManaged(importing);
 
+        renderContent(groupsStage, busy);
         tiles.getChildren().clear();
         if (model.slots.isEmpty()) {
             sectionTitle.setText(timelineProblem != null ? "Nothing to fill" : "Loading\u2026");
@@ -288,6 +298,56 @@ public final class TemplateUseWindow extends Stage {
                     + "Right-click a clip for Properties and Remove. The pencil trims a video.");
             for (int i = 0; i < model.slots.size(); i++) tiles.getChildren().add(clipTile(i));
         }
+    }
+
+    /** The texts and sounds that can be changed: a row each, shown with the clips. */
+    private void renderContent(boolean groupsStage, boolean busy) {
+        boolean show = !groupsStage && !content.isEmpty();
+        contentCard.setVisible(show);
+        contentCard.setManaged(show);
+        contentCard.getChildren().clear();
+        if (!show) return;
+        contentCard.setDisable(busy || importing);
+        if (!content.texts.isEmpty()) {
+            contentCard.getChildren().add(contentTitle("Text"));
+            for (TemplateContent.Text t : content.texts) {
+                String when = TemplateContentDialogs.time(t.start) + " \u2013 " + TemplateContentDialogs.time(t.start + t.duration);
+                contentCard.getChildren().add(contentRow(t.number, t.isRemoved() ? I18n.t("Removed") : t.text.trim().replace('\n', ' '), when, t.isChanged(),
+                        () -> TemplateContentDialogs.editText(this, t, this::render)));
+            }
+        }
+        if (!content.sounds.isEmpty()) {
+            contentCard.getChildren().add(contentTitle("Sound"));
+            for (TemplateContent.Sound s : content.sounds) {
+                String part = TemplateContentDialogs.time(s.windowStart) + " \u2013 " + TemplateContentDialogs.time(s.playsUntil());
+                if (s.isShort() && s.fix != null) part += ", " + I18n.t(s.fix == TemplateContent.SoundFix.LOOP ? "repeats" : "then silence");
+                String own = data.getResolvedContentLink();
+                String link = own == null || own.isEmpty() ? "" : own + java.net.URLEncoder.encode(s.original, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+                contentCard.getChildren().add(contentRow(s.number, s.isReplaced() ? s.fileName : I18n.t("The template's sound"), part, s.isChanged(),
+                        () -> TemplateContentDialogs.editSound(this, s, link, this::render)));
+            }
+        }
+    }
+
+    private static Label contentTitle(String key) {
+        Label title = new Label(I18n.t(key));
+        title.getStyleClass().add("storage-section-title");
+        return title;
+    }
+
+    private Node contentRow(int number, String what, String when, boolean changed, Runnable open) {
+        Label name = new Label(number + "   " + what);
+        name.getStyleClass().add("storage-row-name");
+        name.setMaxWidth(560);
+        Label detail = new Label(when + (changed ? "  \u00b7  " + I18n.t("changed") : ""));
+        detail.getStyleClass().add("storage-meta");
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        Button edit = AppUi.button(I18n.t("Change"), MaterialDesignP.PENCIL_OUTLINE, false);
+        edit.setOnAction(e -> open.run());
+        HBox row = new HBox(12, new VBox(3, name, detail), gap, edit);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     private Node clipTile(int index) {
@@ -586,10 +646,10 @@ public final class TemplateUseWindow extends Stage {
             try {
                 java.util.function.Consumer<String> log = line -> Platform.runLater(() -> appendLog(line));
                 if (asProject) {
-                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepareAsProject(data, picks, settings, log);
+                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepareAsProject(data, picks, content, settings, log);
                     Platform.runLater(() -> openInEditor(prepared));
                 } else {
-                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepare(data, picks, settings, log);
+                    TemplateRenderer.Prepared prepared = TemplateRenderer.prepare(data, picks, content, settings, log);
                     Platform.runLater(() -> openExport(prepared, settings));
                 }
             } catch (TemplateRenderer.RenderError e) {

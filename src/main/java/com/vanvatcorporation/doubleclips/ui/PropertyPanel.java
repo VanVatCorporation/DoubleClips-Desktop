@@ -353,6 +353,19 @@ public class PropertyPanel extends VBox {
                 context.saveProject();
             });
         }));
+        if (selectedClip.type == ClipType.TEXT) {
+            fields.getChildren().add(buildTogglePropertyField(I18n.t("Let template users change font and color"), selectedClip.allowTemplateStyle, newValue -> {
+                boolean oldVal = selectedClip.allowTemplateStyle;
+                if (newValue == oldVal) return;
+                context.executePropertyChange("Toggle Template Text Style", () -> {
+                    selectedClip.allowTemplateStyle = newValue;
+                    context.saveProject();
+                }, () -> {
+                    selectedClip.allowTemplateStyle = oldVal;
+                    context.saveProject();
+                });
+            }));
+        }
         if (selectedClip.type == ClipType.VIDEO || selectedClip.type == ClipType.AUDIO) {
             fields.getChildren().add(buildTogglePropertyField(I18n.t("Mute Audio"), selectedClip.isMute, newValue -> {
                 boolean oldVal = selectedClip.isMute;

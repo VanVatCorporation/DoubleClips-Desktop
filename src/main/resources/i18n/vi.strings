@@ -693,6 +693,14 @@
 "Too many attempts. Try again in a little while." = "Thử quá nhiều lần. Hãy thử lại sau ít phút.";
 "The account server had a problem (%d). Try again later." = "Máy chủ tài khoản gặp sự cố (%d). Hãy thử lại sau.";
 "Could not sign in (%d)." = "Không thể đăng nhập (%d).";
+"Two-step verification" = "Xác thực 2 bước";
+"Enter the 6-digit code from your authenticator app, the code we emailed you, or a recovery code." = "Nhập mã 6 số từ ứng dụng xác thực, mã đã gửi qua email hoặc mã khôi phục.";
+"Verification code" = "Mã xác thực";
+"Verify" = "Xác nhận";
+"Email me a code" = "Gửi mã qua email";
+"Back to sign in" = "Quay lại đăng nhập";
+"Enter the code first." = "Vui lòng nhập mã.";
+"The time to enter the code is over. Please sign in again." = "Đã hết thời gian nhập mã. Vui lòng đăng nhập lại.";
 
 /* Terms of Service (sign-in) */
 "You need to accept the Terms of Service and the Privacy Policy to use your account. You have been signed out." = "Bạn cần chấp nhận Điều khoản dịch vụ và Chính sách bảo mật để dùng tài khoản. Bạn đã được đăng xuất.";
@@ -1489,6 +1497,29 @@
 "Couldn't open the template" = "Không mở được mẫu";
 "Couldn't open the asset" = "Không mở được tài nguyên";
 "Couldn't open the browser. Copy the link instead." = "Không mở được trình duyệt. Hãy sao chép liên kết.";
+"Let template users change font and color" = "Cho người dùng mẫu đổi phông chữ và màu";
+"Text %d" = "Văn bản %d";
+"Sound %d" = "Âm thanh %d";
+"Use the original" = "Dùng bản gốc";
+"Leave it empty to remove this text." = "Để trống để bỏ văn bản này.";
+"Removed" = "Đã bỏ";
+"changed" = "đã đổi";
+"The template's font" = "Phông chữ của mẫu";
+"The template's sound" = "Âm thanh của mẫu";
+"Plays %s – %s of %s" = "Phát %s – %s trong %s";
+"The template plays %s of this sound." = "Mẫu phát %s của âm thanh này.";
+"Listen" = "Nghe thử";
+"Sound" = "Âm thanh";
+"Choose another sound…" = "Chọn âm thanh khác…";
+"Silence after it" = "Im lặng sau đó";
+"This sound can't be played here." = "Không phát được âm thanh này ở đây.";
+"That file isn't a sound this device can read." = "Thiết bị này không đọc được âm thanh trong tệp đó.";
+"Sound %d is shorter than the template needs" = "Âm thanh %d ngắn hơn mẫu cần";
+"Your sound is %s and the template plays %s. What should happen for the rest?" = "Âm thanh của bạn dài %s còn mẫu phát %s. Phần còn lại nên thế nào?";
+"repeats" = "lặp lại";
+"then silence" = "rồi im lặng";
+"Change" = "Đổi";
+"Default" = "Mặc định";
 "End First" = "Kết thúc trước";
 "Overlap" = "Chồng lên nhau";
 "Begin Second" = "Bắt đầu sau";

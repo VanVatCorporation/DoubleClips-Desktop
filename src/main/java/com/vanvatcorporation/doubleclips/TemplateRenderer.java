@@ -84,7 +84,10 @@ public final class TemplateRenderer {
         public final ProjectData project;
         public final Timeline timeline;
         public final File directory;
-        Prepared(ProjectData project, Timeline timeline, File directory) {
+        /** Files of the sounds the person changed: their loudness is measured again. */
+        final java.util.Set<String> changedSounds;
+        Prepared(ProjectData project, Timeline timeline, File directory, java.util.Set<String> changedSounds) {
+            this.changedSounds = changedSounds;
             this.project = project; this.timeline = timeline; this.directory = directory;
         }
     }
@@ -95,19 +98,19 @@ public final class TemplateRenderer {
      * @param picks    one per replaceable clip, in slot order
      * @param settings the export settings the screen chose (their canvas is what the media is fitted to)
      */
-    public static Prepared prepare(TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    public static Prepared prepare(TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                    Consumer<String> log) throws RenderError {
-        return prepareIn(new File(System.getProperty("java.io.tmpdir")), template, picks, settings, log);
+        return prepareIn(new File(System.getProperty("java.io.tmpdir")), template, picks, content, settings, log);
     }
 
     /**
      * "Edit": the same preparation, but the result is a real project in the projects folder (named after the template), saved
      * with its timeline and settings, ready to open in the editor. The caller must NOT {@link #cleanup} it.
      */
-    public static Prepared prepareAsProject(TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    public static Prepared prepareAsProject(TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                             Consumer<String> log) throws RenderError {
         File projects = com.vanvatcorporation.doubleclips.constants.Constants.getProjectsDirectory();
-        Prepared prepared = prepareIn(projects, template, picks, settings, log);
+        Prepared prepared = prepareIn(projects, template, picks, content, settings, log);
         try {
             String title = prepared.project.getProjectTitle();
             String safe = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
@@ -126,7 +129,7 @@ public final class TemplateRenderer {
             ProjectRepository.getInstance().saveTimeline(prepared.project, prepared.timeline, settings);
             ProjectRepository.getInstance().refreshProjects();
             log.accept("Project \"" + target.getName() + "\" created.");
-            return new Prepared(prepared.project, prepared.timeline, target);
+            return new Prepared(prepared.project, prepared.timeline, target, prepared.changedSounds);
         } catch (RenderError e) {
             cleanup(prepared.directory);
             throw e;
@@ -136,7 +139,7 @@ public final class TemplateRenderer {
         }
     }
 
-    private static Prepared prepareIn(File workRoot, TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    private static Prepared prepareIn(File workRoot, TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                       Consumer<String> log) throws RenderError {
         log.accept("Loading the template's timeline\u2026");
         TemplateTimelineInfo info;
@@ -147,7 +150,7 @@ public final class TemplateRenderer {
         }
 
         final File cacheRoot = new File(StorageHelper.getCacheDirectory(), RESOURCE_CACHE_FOLDER);
-        Prepared prepared = prepare(info, template, picks, settings,
+        Prepared prepared = prepare(info, template, picks, content, settings,
                 (names, clips, fonts, l) -> TemplateResources.fetch(names, template, cacheRoot, clips, fonts, l),
                 file -> {
                     MediaHelper.MediaInfo m = MediaHelper.probeMediaInfo(file.getPath());
@@ -170,11 +173,19 @@ public final class TemplateRenderer {
 
     static Prepared prepare(TemplateTimelineInfo info, TemplateData template, List<SlotPick> picks, VideoSettings settings,
                             ResourceFetcher fetcher, Probe probe, File workRoot, Consumer<String> log) throws RenderError {
+        return prepare(info, template, picks, null, settings, fetcher, probe, workRoot, log);
+    }
+
+    /** @param content the person's texts and sounds; null = all as the template has them */
+    static Prepared prepare(TemplateTimelineInfo info, TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
+                            ResourceFetcher fetcher, Probe probe, File workRoot, Consumer<String> log) throws RenderError {
         if (info == null || info.timeline == null) throw new RenderError("This template has no timeline.");
         if (info.slots.size() != picks.size()) {
             throw new RenderError("The template changed: it now has " + info.slots.size()
                     + " replaceable clips, not " + picks.size() + ". Reopen it.");
         }
+        if (content == null) content = TemplateContentClips.read(info.timeline);
+        else if (!TemplateContentClips.matches(info.timeline, content)) throw new RenderError("The template changed: its texts or sounds are different now. Reopen it.");
 
         File directory = new File(workRoot, WORK_FOLDER_PREFIX + UUID.randomUUID());
         File clipsDir = new File(directory, "Clips");
@@ -187,7 +198,26 @@ public final class TemplateRenderer {
             Timeline timeline = info.timeline;
 
             // 2. resources
-            fetcher.fetch(TemplateResources.neededNames(template, timeline), clipsDir, fontsDir, log);
+            List<String> needed = TemplateResources.neededNames(template, timeline);
+            needed.removeAll(TemplateContentClips.replacedFiles(timeline, content));   // a sound the person replaced isn't downloaded
+            fetcher.fetch(needed, clipsDir, fontsDir, log);
+
+            // the person's words and sounds
+            List<String> soundFiles = new java.util.ArrayList<>();
+            for (TemplateContent.Sound sound : content.sounds) {
+                String name = null;
+                if (sound.isReplaced()) {
+                    String ext = extensionOf(new File(sound.path).getName());
+                    name = "template-sound-" + sound.number + "." + (ext.isEmpty() ? "m4a" : ext);
+                    try {
+                        linkOrCopy(new File(sound.path), new File(clipsDir, name));
+                    } catch (IOException e) {
+                        throw new RenderError("Sound " + sound.number + " couldn't be copied: " + e.getMessage());
+                    }
+                }
+                soundFiles.add(name);
+            }
+            java.util.Set<String> measure = TemplateContentClips.apply(timeline, content, soundFiles, settings.getFrameRate());
 
             // 3. the user's media into the replaceable clips
             java.util.Map<String, File> placed = new java.util.HashMap<>();
@@ -248,7 +278,7 @@ public final class TemplateRenderer {
             String title = template.getTemplateTitle() == null || template.getTemplateTitle().isEmpty() ? "Template" : template.getTemplateTitle();
             ProjectData project = new ProjectData(directory.getPath(), title, System.currentTimeMillis(), 0,
                     (long) (timeline.duration * 1000));
-            return new Prepared(project, timeline, directory);
+            return new Prepared(project, timeline, directory, measure);
         } catch (RenderError | RuntimeException e) {
             deleteTree(directory);
             throw e;
@@ -355,7 +385,7 @@ public final class TemplateRenderer {
      * starting over, and what belongs to the clip's start (in animation, fade-in) stays with the first piece, what belongs to its
      * end (out animation, fade-out, transition) goes to the last one.
      */
-    private static void continuePiece(Clip piece, float offset, int frameRate) {
+    static void continuePiece(Clip piece, float offset, int frameRate) {
         piece.shiftLocalKeys(-offset, frameRate);
         com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.foldStart(piece, frameRate);
         piece.inAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("none", 0.5f);
@@ -363,7 +393,7 @@ public final class TemplateRenderer {
     }
 
     /** {@code next} now ends what {@code before} used to end. */
-    private static void handOverEnd(Clip before, Clip next) {
+    static void handOverEnd(Clip before, Clip next) {
         next.outAnimation = before.outAnimation;
         next.audioFadeOut = before.audioFadeOut;
         next.endTransition = before.endTransition;
@@ -399,7 +429,9 @@ public final class TemplateRenderer {
                         log.accept("The background of " + clip.getClipName() + " couldn't be removed: " + e.getMessage());
                     }
                 }
-                if (clip.audioNormalize && clip.type == ClipType.VIDEO && clip.isClipHasAudio && clip.getClipName().startsWith("template-slot-")) {
+                boolean usersVideo = clip.type == ClipType.VIDEO && clip.isClipHasAudio && clip.getClipName().startsWith("template-slot-");
+                boolean changedSound = clip.type == ClipType.AUDIO && prepared.changedSounds.contains(clip.getClipName());
+                if (clip.audioNormalize && (usersVideo || changedSound)) {
                     // the pieces of a repeated clip start on the same footage: one gain for all of them
                     String key = clip.getClipName() + '|' + (clip.playsBackwards() ? "e" + clip.endClipTrim : "s" + clip.startClipTrim);
                     clip.audioNormalizeDb = gains.computeIfAbsent(key, k -> measureGainDb(clip, prepared));

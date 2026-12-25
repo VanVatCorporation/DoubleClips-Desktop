@@ -211,6 +211,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
      */
     @Expose public boolean audioAdjustPitch = true;
     @Expose public boolean isLockedForTemplate;
+    /** TEXT: whoever uses this project as a template may also change the text's font and colour (its words can be changed unless it is locked). */
+    @Expose public boolean allowTemplateStyle;
     /**
      * Set only in a PUBLISHED template (iOS: TemplateGrouping): replaceable clips that share one source carry the same id
      * ("g1", "g2", ... in order of first appearance); null = the clip stands alone. "Use template" fills every member of a
@@ -385,6 +387,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
         this.motionTracking = com.vanvatcorporation.doubleclips.MotionTracking.copy(other.motionTracking);
         this.isLockedForTemplate = other.isLockedForTemplate;
+        this.allowTemplateStyle = other.allowTemplateStyle;
         this.templateGroup = other.templateGroup;
         this.groupId = other.groupId;
     }

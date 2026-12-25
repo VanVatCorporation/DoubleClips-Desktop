@@ -111,6 +111,18 @@ public class RetrofitClient {
         return cookieJar.findValue(AUTH_COOKIE);
     }
 
+    /** True while the account host's cookie with this name has not run out. */
+    public boolean hasLiveCookie(String name) {
+        for (Cookie c : cookieJar.loadForRequest(HttpUrl.get(BASE_URL + "/"))) {
+            if (c.name().equals(name)) return isLive(c);
+        }
+        return false;
+    }
+
+    private static boolean isLive(Cookie cookie) {
+        return cookie.expiresAt() > System.currentTimeMillis();
+    }
+
     /** Stores a refreshed JWT the server sent (X-Refreshed-Token) in place of the old one. */
     public void replaceAuthToken(String token) {
         cookieJar.replaceValue(AUTH_COOKIE, token);
@@ -185,14 +197,31 @@ public class RetrofitClient {
 
         @Override
         public synchronized void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
-            cookieStore.put(url.host(), cookies);
+            // An answer changes only the cookies it names. One per name: the old backend set authToken for this host and the new one
+            // sets it for the whole domain, and two of them would leave it open which account is signed in.
+            List<Cookie> merged = new ArrayList<>();
+            List<Cookie> old = cookieStore.get(url.host());
+            if (old != null) merged.addAll(old);
+            for (Cookie c : cookies) merged.removeIf(m -> m.name().equals(c.name()));
+            // A cookie that arrives expired is how the server deletes it.
+            for (Cookie c : cookies) {
+                if (!isLive(c)) continue;
+                merged.removeIf(m -> m.name().equals(c.name()));
+                merged.add(c);
+            }
+            cookieStore.put(url.host(), merged);
             saveCookies();
         }
 
         @Override
         public synchronized List<Cookie> loadForRequest(HttpUrl url) {
+            List<Cookie> current = new ArrayList<>();
             List<Cookie> cookies = cookieStore.get(url.host());
-            return cookies != null ? cookies : new ArrayList<>();
+            if (cookies != null) {
+                // The session cookie goes out past its date: replaceValue puts a newer token in it without moving the date.
+                for (Cookie c : cookies) if (isLive(c) || c.name().equals(AUTH_COOKIE)) current.add(c);
+            }
+            return current;
         }
 
         private void saveCookies() {
