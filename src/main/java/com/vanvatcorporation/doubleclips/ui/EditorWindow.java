@@ -855,6 +855,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             width = edge + 2000;
             buildRuler(width);
             tracksPane.setPrefWidth(width);
+            // Both panes move their value themselves when their content grows (the same place stays in view): now, not after it is set below.
+            rulerScrollPane.layout();
+            tracksScrollPane.layout();
         }
         double max = width - viewport;
         if (max <= 0) return;
