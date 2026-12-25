@@ -110,7 +110,8 @@ public class PropertyPanel extends VBox {
     /** Does this tab have anything for this clip? */
     private static boolean applies(Tab tab, Clip clip) {
         return switch (tab) {
-            case PROPERTIES, ANIMATION -> true;
+            case PROPERTIES -> true;
+            case ANIMATION -> clip.type != ClipType.AUDIO;   // sound does not move
             case MASK, BLEND, EFFECT -> visual(clip);
             // Chroma keys and the cut-out work on a picture: not on text
             case BACKGROUND -> clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE;
@@ -209,10 +210,10 @@ public class PropertyPanel extends VBox {
 
         VBox fields = new VBox(10);
         fields.getChildren().add(buildModeSwitch());
-        fields.getChildren().add(buildSectionDivider(I18n.t("Basic")));
+        VBox basic = section(fields, "Basic");
 
-        if (selectedClip.isMedia()) fields.getChildren().add(buildMediaNameField(selectedClip));
-        else fields.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
+        if (selectedClip.isMedia()) basic.getChildren().add(buildMediaNameField(selectedClip));
+        else basic.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
             String oldVal = selectedClip.getClipName();
             if (newValue.equals(oldVal)) return;
             context.executePropertyChange("Change Name", () -> {
@@ -226,7 +227,7 @@ public class PropertyPanel extends VBox {
             });
         }));
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Start Time"), String.valueOf(selectedClip.startTime), newValue -> {
+        basic.getChildren().add(buildPropertyField(I18n.t("Start Time"), String.valueOf(selectedClip.startTime), newValue -> {
             try {
                 float val = Float.parseFloat(newValue);
                 float oldVal = selectedClip.startTime;
@@ -243,7 +244,7 @@ public class PropertyPanel extends VBox {
             } catch (Exception ignored) {}
         }));
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Duration"), String.valueOf(selectedClip.duration), newValue -> {
+        basic.getChildren().add(buildPropertyField(I18n.t("Duration"), String.valueOf(selectedClip.duration), newValue -> {
             try {
                 float val = Float.parseFloat(newValue);
                 float oldVal = selectedClip.duration;
@@ -263,15 +264,17 @@ public class PropertyPanel extends VBox {
         // A reversed video plays backwards, so the clip's LEFT edge is the source's end: the first field ("Start Trim", the left
         // edge, like the left timeline handle) edits endClipTrim and the second ("End Trim", the right edge) edits startClipTrim.
         final boolean reversedVideo = selectedClip.playsBackwards();
-        fields.getChildren().add(buildTrimField(selectedClip, I18n.t("Start Trim"), reversedVideo));
-        fields.getChildren().add(buildTrimField(selectedClip, I18n.t("End Trim"), !reversedVideo));
+        basic.getChildren().add(buildTrimField(selectedClip, I18n.t("Start Trim"), reversedVideo));
+        basic.getChildren().add(buildTrimField(selectedClip, I18n.t("End Trim"), !reversedVideo));
         if(selectedClip.type == ClipType.AUDIO || selectedClip.type == ClipType.VIDEO) {
-            fields.getChildren().add(audioVolumeRow.build(selectedClip));
+            basic.getChildren().add(audioVolumeRow.build(selectedClip));
         }
+        // Sound has no place, size or color: its speed is the only thing of the groups below that it has
+        if (selectedClip.type == ClipType.AUDIO) addKeyframeableField(basic, "Speed", VideoProperties.ValueType.Speed, selectedClip);
 
         if (selectedClip.type == ClipType.TEXT) {
-            fields.getChildren().add(buildSectionDivider(I18n.t("Text")));
-            fields.getChildren().add(buildTextAreaPropertyField(I18n.t("Text Content"), selectedClip.textContent != null ? selectedClip.textContent : "", newValue -> {
+            VBox text = section(fields, "Text");
+            text.getChildren().add(buildTextAreaPropertyField(I18n.t("Text Content"), selectedClip.textContent != null ? selectedClip.textContent : "", newValue -> {
                 String oldVal = selectedClip.textContent;
                 if (newValue.equals(oldVal)) return;
                 context.executePropertyChange("Change Text Content", () -> {
@@ -301,46 +304,42 @@ public class PropertyPanel extends VBox {
                     });
                 } catch (Exception ignored) {}
             };
-            fields.getChildren().add(buildNumber(I18n.t("Font Size"), selectedClip.fontSize, Range.FONT_SIZE,
+            text.getChildren().add(buildNumber(I18n.t("Font Size"), selectedClip.fontSize, Range.FONT_SIZE,
                     setFontSize));
 
-            addTextStyleFields(fields, selectedClip);
+            addTextStyleFields(text, selectedClip);
         }
 
         if (selectedClip.type == ClipType.EFFECT) {
             addEffectFields(fields, selectedClip);
         }
 
-        if (selectedClip.type != ClipType.EFFECT) {
-            fields.getChildren().add(buildSectionDividerWithKey(I18n.t("Transform"), selectedClip, java.util.Arrays.asList(
-                    VideoProperties.ValueType.PosX, VideoProperties.ValueType.PosY, VideoProperties.ValueType.Rot,
-                    VideoProperties.ValueType.ScaleX, VideoProperties.ValueType.ScaleY,
-                    VideoProperties.ValueType.PivotX, VideoProperties.ValueType.PivotY)));
-            addKeyframeableField(fields, "Position X", selectedClip.videoProperties.valuePosX, VideoProperties.ValueType.PosX, selectedClip);
-            addKeyframeableField(fields, "Position Y", selectedClip.videoProperties.valuePosY, VideoProperties.ValueType.PosY, selectedClip);
-            addKeyframeableField(fields, "Rotation", selectedClip.videoProperties.valueRot, VideoProperties.ValueType.Rot, selectedClip);
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Uniform Scale"), PropertyRanges.isUniformScale(),
+        if (selectedClip.type != ClipType.EFFECT && selectedClip.type != ClipType.AUDIO) {
+            VBox transform = section(fields, "Transform", selectedClip, TRANSFORM_TYPES);
+            addKeyframeableField(transform, "Position X", VideoProperties.ValueType.PosX, selectedClip);
+            addKeyframeableField(transform, "Position Y", VideoProperties.ValueType.PosY, selectedClip);
+            addKeyframeableField(transform, "Rotation", VideoProperties.ValueType.Rot, selectedClip);
+            transform.getChildren().add(buildTogglePropertyField(I18n.t("Uniform Scale"), PropertyRanges.isUniformScale(),
                     PropertyRanges::setUniformScale));
-            addKeyframeableField(fields, "Scale X", selectedClip.videoProperties.valueScaleX, VideoProperties.ValueType.ScaleX, selectedClip);
-            addKeyframeableField(fields, "Scale Y", selectedClip.videoProperties.valueScaleY, VideoProperties.ValueType.ScaleY, selectedClip);
-            addKeyframeableField(fields, "Pivot X", selectedClip.videoProperties.valuePivotX, VideoProperties.ValueType.PivotX, selectedClip);
-            addKeyframeableField(fields, "Pivot Y", selectedClip.videoProperties.valuePivotY, VideoProperties.ValueType.PivotY, selectedClip);
-            addPerspectiveRows(fields, selectedClip);
+            addKeyframeableField(transform, "Scale X", VideoProperties.ValueType.ScaleX, selectedClip);
+            addKeyframeableField(transform, "Scale Y", VideoProperties.ValueType.ScaleY, selectedClip);
+            addKeyframeableField(transform, "Pivot X", VideoProperties.ValueType.PivotX, selectedClip);
+            addKeyframeableField(transform, "Pivot Y", VideoProperties.ValueType.PivotY, selectedClip);
+            addHandleRows(transform, selectedClip);
+            addPerspectiveRows(section(fields, "Perspective", selectedClip, VideoProperties.ValueType.PERSPECTIVE), selectedClip);
 
-            fields.getChildren().add(buildSectionDividerWithKey(I18n.t("Color & Effects"), selectedClip, java.util.Arrays.asList(
-                    VideoProperties.ValueType.Opacity, VideoProperties.ValueType.Speed, VideoProperties.ValueType.Hue,
-                    VideoProperties.ValueType.Saturation, VideoProperties.ValueType.Brightness, VideoProperties.ValueType.Temperature)));
-            addKeyframeableField(fields, "Opacity", selectedClip.videoProperties.valueOpacity, VideoProperties.ValueType.Opacity, selectedClip);
-            addKeyframeableField(fields, "Speed", selectedClip.videoProperties.valueSpeed, VideoProperties.ValueType.Speed, selectedClip);
-            addKeyframeableField(fields, "Hue", selectedClip.videoProperties.valueHue, VideoProperties.ValueType.Hue, selectedClip);
-            addKeyframeableField(fields, "Saturation", selectedClip.videoProperties.valueSaturation, VideoProperties.ValueType.Saturation, selectedClip);
-            addKeyframeableField(fields, "Brightness", selectedClip.videoProperties.valueBrightness, VideoProperties.ValueType.Brightness, selectedClip);
-            addKeyframeableField(fields, "Temperature", selectedClip.videoProperties.valueTemperature, VideoProperties.ValueType.Temperature, selectedClip);
+            VBox color = section(fields, "Color & Effects", selectedClip, COLOR_TYPES);
+            addKeyframeableField(color, "Opacity", VideoProperties.ValueType.Opacity, selectedClip);
+            addKeyframeableField(color, "Speed", VideoProperties.ValueType.Speed, selectedClip);
+            addKeyframeableField(color, "Hue", VideoProperties.ValueType.Hue, selectedClip);
+            addKeyframeableField(color, "Saturation", VideoProperties.ValueType.Saturation, selectedClip);
+            addKeyframeableField(color, "Brightness", VideoProperties.ValueType.Brightness, selectedClip);
+            addKeyframeableField(color, "Temperature", VideoProperties.ValueType.Temperature, selectedClip);
         }
 
-        fields.getChildren().add(buildSectionDivider(I18n.t("Toggles")));
+        VBox toggles = section(fields, "Toggles");
 
-        fields.getChildren().add(buildTogglePropertyField(I18n.t("Lock for Template"), selectedClip.isLockedForTemplate, newValue -> {
+        toggles.getChildren().add(buildTogglePropertyField(I18n.t("Lock for Template"), selectedClip.isLockedForTemplate, newValue -> {
             boolean oldVal = selectedClip.isLockedForTemplate;
             if (newValue == oldVal) return;
             context.executePropertyChange("Toggle Locking For Template", () -> {
@@ -354,7 +353,7 @@ public class PropertyPanel extends VBox {
             });
         }));
         if (selectedClip.type == ClipType.TEXT) {
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Let template users change font and color"), selectedClip.allowTemplateStyle, newValue -> {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Let template users change font and color"), selectedClip.allowTemplateStyle, newValue -> {
                 boolean oldVal = selectedClip.allowTemplateStyle;
                 if (newValue == oldVal) return;
                 context.executePropertyChange("Toggle Template Text Style", () -> {
@@ -367,7 +366,7 @@ public class PropertyPanel extends VBox {
             }));
         }
         if (selectedClip.type == ClipType.VIDEO || selectedClip.type == ClipType.AUDIO) {
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Mute Audio"), selectedClip.isMute, newValue -> {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Mute Audio"), selectedClip.isMute, newValue -> {
                 boolean oldVal = selectedClip.isMute;
                 if (newValue == oldVal) return;
                 context.executePropertyChange("Toggle Mute", () -> {
@@ -381,7 +380,7 @@ public class PropertyPanel extends VBox {
                 });
             }));
 
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Reverse"), selectedClip.isReverse, newValue -> {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Reverse"), selectedClip.isReverse, newValue -> {
                 boolean oldVal = selectedClip.isReverse;
                 if (newValue == oldVal) return;
                 context.executePropertyChange("Toggle Reverse", () -> {
@@ -404,7 +403,7 @@ public class PropertyPanel extends VBox {
             reverseBusy.setStyle("-fx-font-size: 11px;");
             reverseBusy.setVisible(false);
             reverseBusy.setManaged(false);
-            fields.getChildren().add(reverseBusy);
+            toggles.getChildren().add(reverseBusy);
             refreshReverseBusy();
         }
 
@@ -681,12 +680,12 @@ public class PropertyPanel extends VBox {
      * An effect clip is an adjustment layer: it filters everything on the tracks above it for as long as it lasts.
      * Here: the effect (opens the tile picker with looping previews) and, for effects that have one, its strength.
      */
-    private void addEffectFields(VBox fields, Clip clip) {
+    private void addEffectFields(VBox parent, Clip clip) {
         EffectTemplate fx = clip.effect;
         if (fx == null) return;
         com.vanvatcorporation.doubleclips.EffectCatalog.Style style = com.vanvatcorporation.doubleclips.EffectCatalog.find(fx.style);
 
-        fields.getChildren().add(buildSectionDivider(I18n.t("Effect")));
+        VBox fields = section(parent, "Effect");
         Label label = new Label(I18n.t("Effect"));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
@@ -1464,9 +1463,9 @@ public class PropertyPanel extends VBox {
      * property there (updating the keyframe that is there, or adding one); a property without keyframes is
      * edited as a plain value.
      */
-    private void addKeyframeableField(VBox parent, String label, float currentVal, VideoProperties.ValueType type, Clip clip) {
+    private void addKeyframeableField(VBox parent, String label, VideoProperties.ValueType type, Clip clip) {
         // Show the value at the playhead (an animated property's static value is not what is on screen).
-        float shown = clip.keyframes != null ? clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type) : currentVal;
+        float shown = clip.keyframes != null ? clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type) : clip.videoProperties.getValue(type);
         if (PropertyRanges.isAdvanced()) {
             parent.getChildren().add(buildKeyframeablePropertyField(label, String.valueOf(shown), newValue -> {
                 try {
@@ -1497,7 +1496,7 @@ public class PropertyPanel extends VBox {
             float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
             if (clip.keyframes != null) slider.show(clip.keyframes.getValueAtTime(clip, time, type));
         });
-        parent.getChildren().add(new HBox(8, slider, buildKeyButton(label, clip, type)));
+        parent.getChildren().add(new HBox(4, slider, buildResetButton(label, false, clip, java.util.List.of(type)), buildKeyButton(label, clip, type)));
     }
 
     private static Range rangeOf(VideoProperties.ValueType type) {
@@ -1541,6 +1540,10 @@ public class PropertyPanel extends VBox {
 
     /** One undo step: a key at the playhead for the animated properties, the plain value for the others. */
     private void commitValues(Clip clip, String label, java.util.Map<VideoProperties.ValueType, Float> values) {
+        commitValues(clip, "Change " + label, values, () -> {});
+    }
+
+    private void commitValues(Clip clip, String undoName, java.util.Map<VideoProperties.ValueType, Float> values, Runnable after) {
         float time = context.getCurrentTime();
         boolean animated = values.keySet().stream().anyMatch(clip.keyframes::isAnimated);
         if (animated && !playheadInside(clip, time)) return; // nowhere to put a keyframe
@@ -1550,7 +1553,7 @@ public class PropertyPanel extends VBox {
         final boolean refit = values.containsKey(VideoProperties.ValueType.Speed)
                 && (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO);
         final float oldDuration = clip.duration;
-        context.executePropertyChange("Change " + label, () -> {
+        context.executePropertyChange(undoName, () -> {
             values.forEach((t, v) -> {
                 if (clip.keyframes.isAnimated(t)) clip.keyframes.setKey(clip, time, t, v, frameRate);
                 else clip.videoProperties.setValue(v, t);
@@ -1558,11 +1561,13 @@ public class PropertyPanel extends VBox {
             if (refit) clip.refitDuration();
             context.refreshTimelineUI();
             context.saveProject();
+            after.run();
         }, () -> {
             before.restore(clip);
             if (refit) clip.duration = oldDuration;
             context.refreshTimelineUI();
             context.saveProject();
+            after.run();
         });
     }
 
@@ -1644,10 +1649,9 @@ public class PropertyPanel extends VBox {
     }
 
     private VBox buildKeyframesSection(Clip clip) {
-        VBox box = new VBox(8);
-        box.setPadding(new Insets(0, 0, 8, 0));
-        Label title = new Label(I18n.t("Keyframes"));
-        title.setStyle("-fx-font-size: 13px; -fx-font-weight: bold;");
+        CollapsibleSection section = new CollapsibleSection("Keyframes");
+        section.setPadding(new Insets(0, 0, 8, 0));
+        VBox box = section.body;
 
         int count = clip.keyframes != null && clip.keyframes.keyframes != null ? clip.keyframes.keyframes.size() : 0;
         int outside = 0;   // trimmed away: kept for when the edge moves back, but not listed
@@ -1666,7 +1670,7 @@ public class PropertyPanel extends VBox {
 
         btnRow.getChildren().addAll(addBtn, clearBtn, importBtn, exportBtn);
 
-        box.getChildren().addAll(buildSectionDivider(I18n.t("Keyframes")), countLbl, btnRow);
+        box.getChildren().addAll(countLbl, btnRow);
 
         if (count > 0) {
             VBox kfList = new VBox(4);
@@ -1725,7 +1729,7 @@ public class PropertyPanel extends VBox {
             box.getChildren().add(kfList);
         }
 
-        return box;
+        return section;
     }
 
     /** Sets the easing of the curve that starts at {@code k} (undoable) and refreshes its chip. */
@@ -2000,9 +2004,52 @@ public class PropertyPanel extends VBox {
                 }, null, null);
     }
 
-    /** A section title with one diamond for all its keyframeable properties: keys them all at the playhead, or removes those keys. */
-    private HBox buildSectionDividerWithKey(String label, Clip clip, java.util.List<VideoProperties.ValueType> types) {
-        HBox row = buildSectionDivider(label);
+    private static final java.util.List<VideoProperties.ValueType> TRANSFORM_TYPES = java.util.List.of(
+            VideoProperties.ValueType.PosX, VideoProperties.ValueType.PosY, VideoProperties.ValueType.Rot,
+            VideoProperties.ValueType.ScaleX, VideoProperties.ValueType.ScaleY,
+            VideoProperties.ValueType.PivotX, VideoProperties.ValueType.PivotY);
+    private static final java.util.List<VideoProperties.ValueType> COLOR_TYPES = java.util.List.of(
+            VideoProperties.ValueType.Opacity, VideoProperties.ValueType.Speed, VideoProperties.ValueType.Hue,
+            VideoProperties.ValueType.Saturation, VideoProperties.ValueType.Brightness, VideoProperties.ValueType.Temperature);
+
+    /** Adds a group that opens and closes; the rows go into what is returned. */
+    private static VBox section(VBox parent, String title, javafx.scene.Node... tools) {
+        CollapsibleSection section = new CollapsibleSection(title, tools);
+        parent.getChildren().add(section);
+        return section.body;
+    }
+
+    /** A group of keyframeable properties: its title has a reset and a diamond for all of them. */
+    private VBox section(VBox parent, String title, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        return section(parent, title, buildResetButton(title, true, clip, types), buildGroupKeyButton(title, clip, types));
+    }
+
+    /**
+     * Puts the properties back to their defaults, as one undo step: an animated one gets the default as a key at the playhead, and is
+     * left alone when the playhead is not over the clip. The button is off while there is nothing to put back.
+     */
+    private Button buildResetButton(String label, boolean group, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        final VideoProperties defaults = new VideoProperties();
+        final java.util.function.Function<Float, java.util.Map<VideoProperties.ValueType, Float>> changes = time -> {
+            java.util.Map<VideoProperties.ValueType, Float> values = new java.util.EnumMap<>(VideoProperties.ValueType.class);
+            for (VideoProperties.ValueType t : MultiClipSection.withPair(types)) {
+                if (clip.keyframes.isAnimated(t) && !playheadInside(clip, time)) continue;
+                if (Math.abs(clip.keyframes.getValueAtTime(clip, time, t) - defaults.getValue(t)) > 1e-4f) values.put(t, defaults.getValue(t));
+            }
+            return values;
+        };
+        Button reset = CollapsibleSection.resetButton(group, () -> {
+            java.util.Map<VideoProperties.ValueType, Float> values = changes.apply(context.getCurrentTime());
+            if (!values.isEmpty()) commitValues(clip, "Reset " + label, values, context::updatePropertiesPaneSoon);
+        });
+        Runnable follow = () -> reset.setDisable(changes.apply(context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime()).isEmpty());
+        follow.run();
+        context.addPropertyUpdater(follow);
+        return reset;
+    }
+
+    /** One diamond for all the keyframeable properties of a group: keys them all at the playhead, or removes those keys. */
+    private Button buildGroupKeyButton(String label, Clip clip, java.util.List<VideoProperties.ValueType> types) {
         Button btn = new Button();
         btn.getStyleClass().add("tool-button");
         btn.setPadding(new Insets(4));
@@ -2033,12 +2080,11 @@ public class PropertyPanel extends VBox {
                 context.updatePropertiesPane();
             });
         });
-        row.getChildren().add(btn);
-        return row;
+        return btn;
     }
 
-    /** What the handles on the preview do (box or perspective), then the perspective: its keyframe diamond, reset and corners. */
-    private void addPerspectiveRows(VBox fields, Clip clip) {
+    /** What the handles on the preview do (box or perspective). */
+    private void addHandleRows(VBox fields, Clip clip) {
         HBox modes = new HBox(6);
         ToggleGroup group = new ToggleGroup();
         String[] names = {"Box", "Perspective"};
@@ -2062,35 +2108,14 @@ public class PropertyPanel extends VBox {
         pivotHint.setWrapText(true);
         pivotHint.setStyle("-fx-font-size: 11px;");
         fields.getChildren().addAll(title, modes, pivotHint);
+    }
 
-        HBox divider = buildSectionDividerWithKey(I18n.t("Perspective"), clip, VideoProperties.ValueType.PERSPECTIVE);
-        Button reset = new Button(I18n.t("Reset"));
-        reset.getStyleClass().add("tool-button");
-        reset.setOnAction(e -> {
-            KeyframesSnapshot before = KeyframesSnapshot.of(clip);
-            float time = context.getCurrentTime();
-            int frameRate = context.getVideoSettings().frameRate;
-            context.executePropertyChange("Reset perspective", () -> {
-                for (VideoProperties.ValueType t : VideoProperties.ValueType.PERSPECTIVE) {
-                    if (clip.keyframes.isAnimated(t) && playheadInside(clip, time)) clip.keyframes.setKey(clip, time, t, 0f, frameRate);
-                    else clip.videoProperties.setValue(0f, t);
-                }
-                context.refreshTimelineUI();
-                context.saveProject();
-                context.updatePropertiesPane();
-            }, () -> {
-                before.restore(clip);
-                context.refreshTimelineUI();
-                context.saveProject();
-                context.updatePropertiesPane();
-            });
-        });
-        divider.getChildren().add(reset);
-        fields.getChildren().add(divider);
+    /** The perspective: how far each corner is pulled. */
+    private void addPerspectiveRows(VBox fields, Clip clip) {
         String[] corners = {"Top left X", "Top left Y", "Top right X", "Top right Y", "Bottom right X", "Bottom right Y", "Bottom left X", "Bottom left Y"};
         for (int i = 0; i < corners.length; i++) {
             VideoProperties.ValueType type = VideoProperties.ValueType.PERSPECTIVE.get(i);
-            addKeyframeableField(fields, corners[i], clip.videoProperties.getValue(type), type, clip);
+            addKeyframeableField(fields, corners[i], type, clip);
         }
     }
 
@@ -2216,7 +2241,7 @@ public class PropertyPanel extends VBox {
             if (clip.keyframes != null && !tf.isFocused()) tf.setText(shortNumber(clip.keyframes.getValueAtTime(clip, time, vType)));
         });
 
-        return new HBox(8, fieldBox, buildKeyButton(label, clip, vType));
+        return new HBox(4, fieldBox, buildResetButton(label, false, clip, java.util.List.of(vType)), buildKeyButton(label, clip, vType));
     }
 
     private Button buildKeyButton(String label, Clip clip, VideoProperties.ValueType vType) {

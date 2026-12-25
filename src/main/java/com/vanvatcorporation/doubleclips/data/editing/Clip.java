@@ -197,7 +197,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Noise reduction by {@code audioDenoiseDb} dB (see AudioDenoise). Same keys as iOS / Android. */
     @Expose public boolean audioDenoise = false;
     @Expose public float audioDenoiseDb = 12f;
-    /** Voice clean-up of an audio clip: "echo", "enhance" or null = off (see VoiceCleanup). Same key on iOS / Android. */
+    /** Voice clean-up of a clip's sound (audio or video): "echo", "enhance" or null = off (see VoiceCleanup). Same key on iOS / Android. */
     @Expose public String voiceCleanup;
     /** Voice filter (VoiceFilter): its id, null = none, and how strong it is (0 ... 1). Same keys as iOS / Android. */
     @Expose public String voiceFilter;
@@ -689,6 +689,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
             if (new java.io.File(cutout).isFile()) return cutout;
         }
         return getAbsolutePath(data);
+    }
+
+    /** Can a transition join this clip to its neighbour? Sound has no picture to blend, and an effect clip only filters what is under it. */
+    public boolean canTransition() {
+        return type != ClipType.AUDIO && type != ClipType.EFFECT;
     }
 
     public boolean isClipTransitionAvailable() {

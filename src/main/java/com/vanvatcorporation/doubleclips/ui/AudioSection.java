@@ -91,7 +91,7 @@ final class AudioSection {
         box.getChildren().addAll(adjust, adjustNote);
 
         box.getChildren().add(normalizeBlock(clip));
-        for (Clip c : peers.of(clip)) if (c.type == ClipType.AUDIO) { box.getChildren().add(voiceCleanupBlock(c)); break; }
+        for (Clip c : peers.of(clip)) if (VoiceCleanup.supports(c)) { box.getChildren().add(voiceCleanupBlock(c)); break; }
         box.getChildren().add(denoiseBlock(clip));
         box.getChildren().add(duckBlock(clip));
 
@@ -373,7 +373,7 @@ final class AudioSection {
         javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
         String[][] options = {{null, "Off"}, {VoiceCleanup.ECHO, "Echo reduction"}, {VoiceCleanup.ENHANCE, "Enhance voice"}};
         HBox buttons = new HBox(4);
-        final ClipPeers voices = new ClipPeers(context, c -> c.type == ClipType.AUDIO);
+        final ClipPeers voices = new ClipPeers(context, VoiceCleanup::supports);
         final boolean differ = voices.mixed(clip, c -> String.valueOf(VoiceCleanup.mode(c)));
         String current = VoiceCleanup.mode(clip);
         for (String[] o : options) {

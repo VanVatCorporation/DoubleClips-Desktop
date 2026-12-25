@@ -369,9 +369,13 @@ public class OpenGLEdit {
         public float motionBlur, motionBlend;
         public int motionDirection, motionPasses = 1;
         /** Internal crop at this frame (keyframes read): zoom >= 1, pans -1 ... 1; see GlCompositor. */
-        public float cropZoom = 1f, cropPanX, cropPanY;
+        public float cropZoom = 1f, cropRatio = 1f, cropRot, cropPanX, cropPanY;
         /** The picture is cut to the frame of a template's clip ({@link FrameFill}); 1, 1 = it has the frame's shape. */
         public float[] frameFill = {1f, 1f};
+        /** What of the clip's picture shows in its frame ({@link CropBox#window()}). */
+        public float[] cropWindow() {
+            return CropBox.of(FrameFill.pictureAspect(clip), 1, frameFill, cropZoom, cropRatio, cropRot, cropPanX, cropPanY).window();
+        }
         /** The clip's colour grading at this frame, null = none. */
         public ColorGrade.Look grade;
 
@@ -1320,6 +1324,8 @@ public class OpenGLEdit {
         command.blendMode = com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.glId(clip.blendMode);
         if (!isText) {
             command.cropZoom = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropZoom);
+            command.cropRatio = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropRatio);
+            command.cropRot = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropRot);
             command.cropPanX = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanX);
             command.cropPanY = readAtTime(clip, outputTimeSeconds, VideoProperties.ValueType.CropPanY);
             if (!stretchToFull) command.frameFill = FrameFill.of(clip);

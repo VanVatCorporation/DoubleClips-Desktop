@@ -64,8 +64,9 @@ public final class ExportAudioSources {
             for (Clip clip : track.clips) {
                 if (!audible(clip, track)) continue;
                 if (cancelled != null && cancelled.getAsBoolean()) return result;
-                File cleaned = VoiceCleanup.readyCopy(clip, project);
-                if (cleaned != null) { result.paths.put(clip, cleaned.getPath()); continue; }
+                if (VoiceCleanup.active(clip) && VoiceCleanup.readyCopy(clip, project) == null && log != null) log.accept("Audio: cleaning the voice in " + clip.getClipName());
+                String cleaned = VoiceCleanup.exportPath(clip, project);   // made now when the background hasn't got to it yet
+                if (cleaned != null) { result.paths.put(clip, cleaned); continue; }
                 String source = clip.getAbsolutePath(project);
                 if (source == null || !new File(source).isFile()) {
                     if (log != null) log.accept("Audio: source missing, clip is silent: " + clip.getClipName());

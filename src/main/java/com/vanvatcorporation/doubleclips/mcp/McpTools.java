@@ -168,6 +168,8 @@ final class McpTools {
             look.addProperty("brightness", r(p.valueBrightness));
             look.addProperty("temperature", r(p.valueTemperature));
             look.addProperty("cropZoom", r(p.valueCropZoom));
+            look.addProperty("cropRatio", r(p.valueCropRatio));
+            look.addProperty("cropRotationDegrees", r(p.valueCropRot));
             look.addProperty("cropPanX", r(p.valueCropPanX));
             if (!com.vanvatcorporation.doubleclips.Perspective.isFlat(p.perspective())) {
                 com.google.gson.JsonArray corners = new com.google.gson.JsonArray();

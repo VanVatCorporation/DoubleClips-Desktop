@@ -294,6 +294,43 @@ public final class TextLayoutEngine {
         for (Line line : layout.lines) {
             if (line.layout != null) line.layout.draw(g, line.x, line.baselineY);
         }
+        if (layout.hasEmoji()) drawLargeEmoji(g, layout);
+    }
+
+    /** Above this many pixels Java draws letters as outlines, which the pictures of a color emoji font don't have: nothing appears. */
+    private static final float LARGEST_EMOJI = 100f;
+
+    /** Emoji too big for Java: drawn at the largest size it can do, and enlarged. */
+    private static void drawLargeEmoji(Graphics2D g, Layout layout) {
+        AffineTransform to = g.getTransform();
+        double pixels = layout.style.fontSize * Math.hypot(to.getShearX(), to.getScaleY());
+        Font emoji = emojiFont(fontFor(layout.style));
+        if (pixels <= LARGEST_EMOJI || emoji == null || emojiFamily.startsWith("Segoe")) return;   // Segoe's emoji have outlines
+        double scale = LARGEST_EMOJI / layout.style.fontSize;
+        Graphics2D out = (Graphics2D) g.create();
+        out.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        for (Line line : layout.lines) {
+            if (line.layout == null) continue;
+            int length = line.layout.getCharacterCount();
+            for (int[] range : emojiRanges(line.paragraph.substring(line.start, line.start + length))) {
+                java.util.regex.Matcher one = CLUSTER.matcher(line.paragraph.substring(line.start + range[0], line.start + range[1]));
+                while (one.find()) {
+                    int from = range[0] + one.start(), until = range[0] + one.end();
+                    java.awt.geom.Rectangle2D place = line.layout.getLogicalHighlightShape(from, until).getBounds2D();
+                    TextLayout glyph = new TextLayout(one.group(), emoji, FRC);
+                    double margin = layout.style.fontSize * 0.1, up = glyph.getAscent() + margin;
+                    BufferedImage picture = new BufferedImage((int) Math.ceil((glyph.getAdvance() + 2 * margin) * scale) + 1,
+                            (int) Math.ceil((up + glyph.getDescent() + margin) * scale) + 1, BufferedImage.TYPE_INT_ARGB_PRE);
+                    Graphics2D small = graphics(picture, scale, scale, null);
+                    glyph.draw(small, (float) margin, (float) up);
+                    small.dispose();
+                    AffineTransform at = AffineTransform.getTranslateInstance(line.x + place.getX() - margin, line.baselineY - up);
+                    at.scale(1 / scale, 1 / scale);
+                    out.drawImage(picture, at, null);
+                }
+            }
+        }
+        out.dispose();
     }
 
     /** An emoji has its own colours, also when its shadow is drawn: keeps the shape, paints it {@code argb}. */

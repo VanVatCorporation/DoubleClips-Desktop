@@ -651,3 +651,18 @@
 .mcp-activity-text { -fx-text-fill: -color-accent-fg; -fx-font-size: 12px; -fx-font-weight: bold; }
 .mcp-status-on { -fx-fill: #34C759; }
 .mcp-status-off { -fx-fill: -color-fg-muted; }
+/* Nothing to put back: the reset arrow steps out of the way */
+.reset-button:disabled { -fx-opacity: 0.18; }
+
+/* The Audio and Stickers tabs: titled parts, rows of community audio, square sticker tiles */
+.library-section-title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -color-fg-default; }
+.library-hint { -fx-font-size: 11px; -fx-text-fill: -color-fg-muted; }
+.library-row { -fx-background-color: -color-bg-subtle; -fx-background-radius: 9; -fx-padding: 6 10 6 6; -fx-cursor: hand; }
+.library-row:hover { -fx-background-color: derive(-color-bg-subtle, -4%); }
+.library-row .ikonli-font-icon { -fx-icon-size: 16px; -fx-icon-color: -color-fg-muted; }
+.library-row-cover { -fx-background-color: #22a06b; -fx-background-radius: 7; -fx-min-width: 36; -fx-min-height: 36; -fx-max-width: 36; -fx-max-height: 36; }
+.library-row-cover .ikonli-font-icon { -fx-icon-color: white; }
+.sticker-tile { -fx-background-color: -color-bg-subtle; -fx-background-radius: 9; -fx-pref-width: 68; -fx-pref-height: 68; -fx-cursor: hand; }
+.sticker-tile:hover { -fx-background-color: -color-accent-subtle; }
+.sticker-tile .ikonli-font-icon { -fx-icon-size: 22px; -fx-icon-color: -color-fg-muted; }
+.emoji-tile { -fx-pref-width: 44; -fx-pref-height: 44; }

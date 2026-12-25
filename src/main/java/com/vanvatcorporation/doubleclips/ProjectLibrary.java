@@ -64,6 +64,16 @@ public final class ProjectLibrary {
             return OTHER;
         }
 
+        /** For a file chooser that only takes this kind. */
+        public javafx.stage.FileChooser.ExtensionFilter chooserFilter() {
+            List<String> patterns = new ArrayList<>();
+            for (String ext : this == AUDIO ? AUDIO_EXT : this == IMAGE ? IMAGE_EXT : VIDEO_EXT) {
+                patterns.add("*." + ext);
+                patterns.add("*." + ext.toUpperCase(Locale.ROOT));
+            }
+            return new javafx.stage.FileChooser.ExtensionFilter(com.vanvatcorporation.doubleclips.i18n.I18n.t(title), patterns);
+        }
+
         /** The clip type a file of this kind becomes on the timeline. */
         public ClipType clipType() {
             return this == AUDIO ? ClipType.AUDIO : this == IMAGE ? ClipType.IMAGE : ClipType.VIDEO;
@@ -378,6 +388,49 @@ public final class ProjectLibrary {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /** One file to import and the folder of the library it goes to. */
+    public static final class Incoming {
+        public final File file;
+        public final String folder;
+
+        Incoming(File file, String folder) {
+            this.file = file;
+            this.folder = folder;
+        }
+    }
+
+    /**
+     * What an import of {@code chosen} brings into {@code folder}: the files as they are, and for a folder every media file in it and in
+     * the folders inside it, each going to a folder of the same name. Hidden files and files that aren't media are left out of folders.
+     */
+    public static List<Incoming> incoming(List<File> chosen, String folder) {
+        List<Incoming> out = new ArrayList<>();
+        for (File f : chosen) {
+            if (f.isDirectory()) walk(f, join(folder, folderName(f)), new HashSet<>(), out);
+            else out.add(new Incoming(f, folder));
+        }
+        return out;
+    }
+
+    /** {@code path}: the real folders above this one, so a link that leads back up is not followed for ever. */
+    private static void walk(File directory, String folder, Set<File> path, List<Incoming> out) {
+        File real;
+        try { real = directory.getCanonicalFile(); } catch (IOException e) { return; }
+        File[] files = directory.listFiles();
+        if (files == null || !path.add(real)) return;
+        java.util.Arrays.sort(files, (a, b) -> naturalCompare(a.getName(), b.getName()));
+        for (File f : files) if (!f.getName().startsWith(".") && f.isFile() && Kind.ofName(f.getName()) != Kind.OTHER) out.add(new Incoming(f, folder));
+        for (File f : files) if (!f.getName().startsWith(".") && f.isDirectory()) walk(f, join(folder, folderName(f)), path, out);
+        path.remove(real);
+    }
+
+    /** A folder's name as {@link #safeFileName} would have it; its dots are no extension. */
+    private static String folderName(File directory) {
+        String name = cleanPart(java.text.Normalizer.normalize(directory.getName(), java.text.Normalizer.Form.NFC)).trim();
+        while (name.startsWith(".")) name = name.substring(1);
+        return name.isEmpty() ? "Folder" : name;
     }
 
     static void copy(File source, File destination) throws LibraryException {

@@ -33,8 +33,12 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
     @Expose public float valueVolume;
     /** Internal crop of THIS clip's picture (not the media file): the content is magnified by cropZoom (>= 1, 1 = whole picture)
      *  inside the clip's own frame, and cropPanX/Y (-1..1) slides the visible window over it (0 = centred, +1 = right / bottom edge).
-     *  The clip's box on the canvas does not change. Not keyframed. */
+     *  The clip's box on the canvas does not change. Keyframed only by name. */
     @Expose public float valueCropZoom = 1f;
+    /** The crop box's shape and turn: its height is cropZoom x cropRatio times smaller than the picture (1 = the frame's own shape, else it is
+     *  shown undistorted inside the frame), cropRot degrees clockwise. See {@link com.vanvatcorporation.doubleclips.CropBox}. */
+    @Expose public float valueCropRatio = 1f;
+    @Expose public float valueCropRot = 0f;
     @Expose public float valueCropPanX = 0f;
     @Expose public float valueCropPanY = 0f;
     /** Perspective: how far the corners 0 TL, 1 TR, 2 BR, 3 BL are pulled, as fractions of the clip's box (see Perspective). Keyframed like the crop. */
@@ -119,7 +123,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         valuePerspY3 = c == null ? 0f : c[7];
     }
 
-    public boolean hasCrop() { return valueCropZoom > 1.0001f; }
+    public boolean hasCrop() { return valueCropZoom > 1.0001f || valueCropRatio != 1f || valueCropRot != 0f; }
 
     public VideoProperties(VideoProperties other) {
         copyUnknownKeysFrom(other);
@@ -138,6 +142,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         this.valuePivotY = other.valuePivotY;
         this.valueVolume = other.valueVolume;
         this.valueCropZoom = other.valueCropZoom;
+        this.valueCropRatio = other.valueCropRatio;
+        this.valueCropRot = other.valueCropRot;
         this.valueCropPanX = other.valueCropPanX;
         this.valueCropPanY = other.valueCropPanY;
         setPerspective(other.perspective());
@@ -183,6 +189,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case AudioPitch: return valueAudioPitch;
             case AnimInStrength: return valueAnimInStrength;
             case CropZoom: return valueCropZoom;
+            case CropRatio: return valueCropRatio;
+            case CropRot: return valueCropRot;
             case CropPanX: return valueCropPanX;
             case CropPanY: return valueCropPanY;
             case PerspX0: return valuePerspX0;
@@ -226,6 +234,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
             case AudioPitch: valueAudioPitch = v; break;
             case AnimInStrength: valueAnimInStrength = v; break;
             case CropZoom: valueCropZoom = v; break;
+            case CropRatio: valueCropRatio = v; break;
+            case CropRot: valueCropRot = v; break;
             case CropPanX: valueCropPanX = v; break;
             case CropPanY: valueCropPanY = v; break;
             case PerspX0: valuePerspX0 = v; break;
@@ -255,7 +265,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         MotionBlur, MotionBlend,
         // The audio effects (AudioFx): before the chroma constants too.
         AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch,
-        AnimInStrength, AnimOutStrength, CropZoom, CropPanX, CropPanY,
+        AnimInStrength, AnimOutStrength, CropZoom, CropRatio, CropRot, CropPanX, CropPanY,
         PerspX0, PerspY0, PerspX1, PerspY1, PerspX2, PerspY2, PerspX3, PerspY3,
         // The chroma-key sliders, one per key per slider (a clip carries up to ChromaKey.MAX_KEYS keys): they are the LAST
         // constants, in this order, which isChroma() / chromaIndex() rely on. Raising MAX_KEYS needs a group more here.
@@ -302,7 +312,7 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
         private static ValueType[] channels() {
             java.util.List<ValueType> list = new java.util.ArrayList<>(java.util.Arrays.asList(
                     PosX, PosY, Rot, ScaleX, ScaleY, PivotX, PivotY, Opacity, Speed, Volume, Hue, Saturation, Brightness, Temperature, Strength, MotionBlur, MotionBlend,
-                    AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch, AnimInStrength, AnimOutStrength, CropZoom, CropPanX, CropPanY));
+                    AudioGain, AudioPan, AudioLeft, AudioRight, AudioPitch, AnimInStrength, AnimOutStrength, CropZoom, CropRatio, CropRot, CropPanX, CropPanY));
             list.addAll(PERSPECTIVE);
             for (ValueType t : values()) if (t.isChroma()) list.add(t);
             return list.toArray(new ValueType[0]);
@@ -337,6 +347,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case AnimInStrength: return "animInStrength";
                 case AnimOutStrength: return "animOutStrength";
                 case CropZoom: return "cropZoom";
+                case CropRatio: return "cropRatio";
+                case CropRot: return "cropRot";
                 case CropPanX: return "cropPanX";
                 case CropPanY: return "cropPanY";
                 case PerspX0: return "perspX0";
@@ -383,6 +395,8 @@ public class VideoProperties implements Serializable, UnknownKeysHolder {
                 case AnimInStrength: return "In animation strength";
                 case AnimOutStrength: return "Out animation strength";
                 case CropZoom: return "Crop zoom";
+                case CropRatio: return "Crop shape";
+                case CropRot: return "Crop rotation";
                 case CropPanX: return "Crop pan X";
                 case CropPanY: return "Crop pan Y";
                 case PerspX0: return "Perspective top left X";

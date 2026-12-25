@@ -82,7 +82,10 @@ public final class CaptionsPanel extends VBox {
     /** Captions sit low on the screen, like everywhere else: this much of the canvas height below the centre. */
     private static final float CAPTION_OFFSET_Y = 0.30f;
     private static final String PREF_LANGUAGE = "captions_language";
+    private static final String PREF_WORDS = "captions_words_per_clip";
     private static final String AUTO = "auto";
+    /** The choices of "Words per caption"; 0 = as the speech service hears it, usually a sentence. */
+    private static final Integer[] WORDS = {0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15};
 
     private final Host host;
     private final SttClient stt = DoubleClipsDrive.stt;
@@ -90,6 +93,7 @@ public final class CaptionsPanel extends VBox {
 
     private final ComboBox<SttClient.Language> language = new ComboBox<>();
     private final ComboBox<SttClient.Language> translateTo = new ComboBox<>();
+    private final ComboBox<Integer> words = new ComboBox<>();
     private final CheckBox keepOriginal = new CheckBox(I18n.t("Also show the original text (two lines)"));
     /** Whose sound is heard: nothing chosen = the whole timeline. */
     private final ClipPickRow audioPick;
@@ -142,6 +146,21 @@ public final class CaptionsPanel extends VBox {
         keepOriginal.selectedProperty().addListener((o, a, b) -> refreshState());
         keepOriginal.setVisible(false);
         keepOriginal.setManaged(false);
+
+        words.setMaxWidth(Double.MAX_VALUE);
+        words.getItems().setAll(WORDS);
+        words.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(Integer n) {
+                return n == null || n == 0 ? I18n.t("Automatic (by sentence)") : n == 1 ? I18n.t("1 word") : I18n.f("Up to %d words", n);
+            }
+            @Override public Integer fromString(String s) { return null; }
+        });
+        words.setValue(java.util.Arrays.asList(WORDS).contains(prefs.getInt(PREF_WORDS, 0)) ? prefs.getInt(PREF_WORDS, 0) : 0);
+        words.setTooltip(new Tooltip(I18n.t("How much text one caption clip shows. A number listens for the time of every word, which costs a little more.")));
+        words.valueProperty().addListener((o, a, b) -> {
+            if (b != null) prefs.putInt(PREF_WORDS, b);
+            refreshState();
+        });
 
         audioPick = new ClipPickRow("Use selected clips", "No clips chosen: the whole timeline is used.", host::timeline,
                 this::selectedAudioClips, c -> c.getClipName() + " \u00B7 " + clock(c.startTime), this::refreshState);
@@ -202,6 +221,7 @@ public final class CaptionsPanel extends VBox {
                 labelled(I18n.t("Spoken language"), language),
                 labelled(I18n.t("Translate captions to"), translateTo),
                 keepOriginal,
+                labelled(I18n.t("Words per caption"), words),
                 labelled(I18n.t("Clips to caption"), audioPick),
                 new VBox(6, label(I18n.t("Caption style")), presetButton, animations, label(I18n.t("Or copy a text clip with its keyframes")), lookPick),
                 deleteOld, runBox, bottom);
@@ -304,6 +324,9 @@ public final class CaptionsPanel extends VBox {
         return l == null || AUTO.equals(l.code) ? null : l.code;
     }
 
+    /** 0 = automatic. */
+    private int wordsPerClip() { return words.getValue() == null ? 0 : words.getValue(); }
+
     /** The language the captions are translated to (an ISO code), or null for no translation. */
     private String translateCode() {
         SttClient.Language l = translateTo.getValue();
@@ -363,7 +386,7 @@ public final class CaptionsPanel extends VBox {
             problem = String.format(I18n.t("That part is longer than the %d minutes one run can take. Select fewer clips."), m.maxAudioSeconds / 60);
         if (m != null && r[1] >= 0) {
             estimate = SttPricing.estimate(r[1] - r[0], m.creditsPerAudioMinute, m.minBilledSeconds, m.autoDetectSurchargeCredits,
-                    m.wordTimestampsMultiplier, languageCode() == null, false, m.translateCreditsPerAudioMinute, translating);
+                    m.wordTimestampsMultiplier, languageCode() == null, wordsPerClip() > 0 && !translating, m.translateCreditsPerAudioMinute, translating);
             boolean over = estimate > m.remaining();
             cost.setText("\u2248 " + QuotaUi.credits(Math.ceil(estimate * 10) / 10.0) + " " + I18n.t("credits"));
             cost.setStyle("-fx-font-size: 11px;" + (over ? " -fx-text-fill: #e5534b;" : ""));
@@ -521,6 +544,7 @@ public final class CaptionsPanel extends VBox {
         final double rangeStart = r[0], rangeEnd = r[1];
         final String code = languageCode();
         final String target = translateCode();                    // null = no translation
+        final int perClip = wordsPerClip();
         final boolean bothLines = target != null && keepOriginal.isSelected();
         final boolean replaceOld = deleteOld.isSelected();
         final Timeline source = host.timeline();
@@ -561,7 +585,7 @@ public final class CaptionsPanel extends VBox {
                 if (cancelRequested) throw new CancellationFlow();
 
                 ui(() -> setStatus(I18n.t("Sending the audio\u2026"), false));
-                SttClient.Job job = stt.submit(audio, code, false, target);
+                SttClient.Job job = stt.submit(audio, code, perClip > 0 && target == null, target);
                 jobId = job.id;
                 last = job;
                 int errors = 0;
@@ -620,7 +644,7 @@ public final class CaptionsPanel extends VBox {
             } finally {
                 if (audio != null) audio.delete();
             }
-            finish(last, heard, translated, target, bothLines, failure, rangeStart, rangeEnd, lookClip, lookPreset, replaceOld);
+            finish(last, heard, translated, target, bothLines, perClip, failure, rangeStart, rangeEnd, lookClip, lookPreset, replaceOld);
         }, "captions-job");
         worker.setDaemon(true);
         worker.start();
@@ -677,7 +701,7 @@ public final class CaptionsPanel extends VBox {
 
     /** Worker thread, after the loop: turns what was heard into clips (on the FX thread) and puts the panel back. */
     private void finish(SttClient.Job last, List<SttClient.Segment> heard, java.util.Map<Integer, String> translated, String target,
-                        boolean bothLines, String failure, double rangeStart, double rangeEnd,
+                        boolean bothLines, int perClip, String failure, double rangeStart, double rangeEnd,
                         Clip lookClip, TextStyleData lookPreset, boolean replaceOld) {
         final boolean canceled = cancelRequested;
         final boolean jobFailed = last != null && last.isFailed();
@@ -698,30 +722,23 @@ public final class CaptionsPanel extends VBox {
             } else {
                 // done, or failed half way: whatever was heard is kept
                 // What each caption says: the original, or (when translating) the translation of the same segment, falling back to the
-                // original wherever a segment has none. Both lists have the same times, so they plan into the same clips.
+                // original wherever a segment has none; with both lines, the original above it. Then cut to the words per caption: at the
+                // times the words were said when they are known (they are only for the original).
                 boolean useTranslation = target != null && !translations.isEmpty();
-                List<CaptionPlanner.Seg> originalSegs = new ArrayList<>();
                 List<CaptionPlanner.Seg> segs = new ArrayList<>();
-                for (SttClient.Segment s : segments) {
-                    originalSegs.add(new CaptionPlanner.Seg(s.start, s.end, s.text));
-                    String t = useTranslation ? translations.get(s.id) : null;
-                    segs.add(new CaptionPlanner.Seg(s.start, s.end, t == null || t.trim().isEmpty() ? s.text : t));
+                for (SttClient.Segment sg : segments) {
+                    String t = useTranslation ? translations.get(sg.id) : null;
+                    boolean translatedHere = t != null && !t.trim().isEmpty();
+                    List<CaptionPlanner.Seg> said = null;
+                    if (!translatedHere && sg.words != null) {
+                        said = new ArrayList<>();
+                        for (SttClient.Word w : sg.words) said.add(new CaptionPlanner.Seg(w.start, w.end, w.text));
+                    }
+                    segs.addAll(CaptionPlanner.split(new CaptionPlanner.Seg(sg.start, sg.end, translatedHere ? t : sg.text,
+                            translatedHere && bothLines ? sg.text : null), said, perClip));
                 }
                 int fps = host.videoSettings().frameRate > 0 ? host.videoSettings().frameRate : 30;
                 List<CaptionPlanner.Spec> specs = CaptionPlanner.plan(segs, rangeStart, rangeEnd, fps, AppSettings.MIN_CLIP_DURATION);
-                List<String> texts = null;                       // two-line captions: the original, then the translation
-                if (useTranslation && bothLines) {
-                    List<CaptionPlanner.Spec> originals = CaptionPlanner.plan(originalSegs, rangeStart, rangeEnd, fps, AppSettings.MIN_CLIP_DURATION);
-                    boolean same = originals.size() == specs.size();
-                    for (int i = 0; same && i < specs.size(); i++) same = originals.get(i).start == specs.get(i).start;
-                    if (same) {
-                        texts = new ArrayList<>();
-                        for (int i = 0; i < specs.size(); i++) {
-                            String a = originals.get(i).text, b = specs.get(i).text;
-                            texts.add(a.equals(b) ? b : a + "\n" + b);
-                        }
-                    }
-                }
                 if (specs.isEmpty()) {
                     message = jobFailed && jobError != null ? jobError : I18n.t("No speech was found in that part.");
                     error = jobFailed;
@@ -730,7 +747,7 @@ public final class CaptionsPanel extends VBox {
                     List<Clip> clips = new ArrayList<>();
                     for (int i = 0; i < specs.size(); i++) {
                         CaptionPlanner.Spec spec = specs.get(i);
-                        clips.add(makeClip(spec, texts == null ? spec.text : texts.get(i), group, lookClip, lookPreset));
+                        clips.add(makeClip(spec, spec.text, group, lookClip, lookPreset));
                     }
                     host.placeCaptions(clips, replaceOld);
                     message = String.format(I18n.t("%d captions added"), clips.size())

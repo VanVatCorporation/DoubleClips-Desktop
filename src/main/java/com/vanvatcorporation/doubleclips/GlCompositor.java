@@ -248,7 +248,8 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             MASK_DECLS +
             "uniform sampler2D uTex;\n" +
             "uniform float uOpacity;\n" +
-            "uniform vec4 uCrop;\n" +
+            "uniform vec4 uCrop;\n" +            // the crop box: a 2 x 2 matrix, by rows (CropBox.window)
+            "uniform vec4 uCropPlace;\n" +       // its shift, and how much of the frame it takes
             "uniform float uHueDegrees;\n" +
             "uniform float uSaturation;\n" +
             "uniform float uBrightness;\n" +
@@ -276,7 +277,9 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             // quad y=-1 (top) samples v=0, y=+1 (bottom) samples v=1 - see QUAD_VERTICES
             "        sampleUv = vec2(s.x * 0.5 + 0.5, s.y * 0.5 + 0.5);\n" +
             "    }\n" +
-            "    if (uCrop.x > 1.0001 || uCrop.y > 1.0001) sampleUv = (sampleUv - 0.5) / uCrop.xy + 0.5 + uCrop.zw;\n" +
+            "    vec2 inFrame = sampleUv - 0.5;\n" +
+            "    float shown = step(abs(inFrame.x) * 2.0, uCropPlace.z) * step(abs(inFrame.y) * 2.0, uCropPlace.w);\n" +
+            "    sampleUv = vec2(dot(uCrop.xy, inFrame), dot(uCrop.zw, inFrame)) + 0.5 + uCropPlace.xy;\n" +
             "    vec4 color = texture(uTex, sampleUv);\n" +
             "    if (uKeyCount > 0) color = applyChromaKeys(color, sampleUv);\n" + // chroma keys first: the grade and masks act on what stays
             "    if (uGradeOn > 0.5) color.rgb = applyGrade(color.rgb, sampleUv, vQuadPos * 0.5 + 0.5);\n" +
@@ -300,7 +303,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
             "    rgb.b *= (1.0 - tempNorm * 0.3);\n" +
             "    rgb *= uExposure;\n" +
             "    float maskAlpha = uMaskCount > 0 ? maskCoverage((vQuadPos * 0.5 + 0.5) * uBoxSize) : 1.0;\n" +
-            "    fragColor = vec4(clamp(rgb, 0.0, 1.0), color.a * uOpacity * maskAlpha);\n" +
+            "    fragColor = vec4(clamp(rgb, 0.0, 1.0), color.a * uOpacity * maskAlpha * shown);\n" +
             "}\n";
 
     // ---- transition blend: combines two full-canvas layers (no MVP - both inputs are
@@ -638,7 +641,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     private final int width, height;
     private final int fbo, colorTex;
     private final int program;
-    private final int uMvpLoc, uCropLoc, uOpacityLoc, uTexLoc, uHueLoc, uSaturationLoc, uBrightnessLoc, uTemperatureLoc;
+    private final int uMvpLoc, uCropLoc, uCropPlaceLoc, uOpacityLoc, uTexLoc, uHueLoc, uSaturationLoc, uBrightnessLoc, uTemperatureLoc;
     private final int uUnfoldActiveLoc, uUnfoldTopXLoc, uUnfoldBottomXLoc, uUnfoldHeightLoc, uContrastLoc, uExposureLoc,
             uMaskCountLoc, uBoxSizeLoc, uMaskALoc, uMaskBLoc, uMaskCLoc, uKeyCountLoc, uKeyColorLoc, uKeyParamLoc,
             uGradeOnLoc, uGradeTableLoc, uGradeFxLoc, uGradeMaskALoc, uGradeMaskBLoc, uGradePlaceLoc;
@@ -701,6 +704,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         uMvpLoc = glGetUniformLocation(program, "uMvp");
         uOpacityLoc = glGetUniformLocation(program, "uOpacity");
         uCropLoc = glGetUniformLocation(program, "uCrop");
+        uCropPlaceLoc = glGetUniformLocation(program, "uCropPlace");
         uTexLoc = glGetUniformLocation(program, "uTex");
         uHueLoc = glGetUniformLocation(program, "uHueDegrees");
         uSaturationLoc = glGetUniformLocation(program, "uSaturation");
@@ -860,9 +864,10 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
 
         glUniformMatrix4fv(uMvpLoc, false, cmd.mvpMatrix);
         glUniform1f(uOpacityLoc, cmd.opacity);
-        {   // Internal crop: zoom + the pan as a uv shift (pan 1 = the window reaches the content's edge), and the cut to the frame.
-            float[] w = FrameFill.window(cmd.frameFill, cmd.cropZoom, cmd.cropPanX, cmd.cropPanY);
+        {   // Internal crop, and the cut to the frame. A box that fills the frame has no edge to test (2 = never reached).
+            float[] w = cmd.cropWindow();
             glUniform4f(uCropLoc, w[0], w[1], w[2], w[3]);
+            glUniform4f(uCropPlaceLoc, w[4], w[5], w[6] >= 1f ? 2f : w[6], w[7] >= 1f ? 2f : w[7]);
         }
         glUniform1f(uHueLoc, cmd.hueDegrees);
         glUniform1f(uSaturationLoc, cmd.saturation);

@@ -62,6 +62,7 @@ public final class AssetsBrowser extends VBox {
     public static final int MODE_ALL = 0, MODE_HEARTED = 1, MODE_BOOKMARKED = 2;
     private int mode = MODE_ALL;
     private final Map<Integer, ToggleButton> modeChips = new HashMap<>();
+    private final Map<AssetKind, ToggleButton> kindChips = new HashMap<>();   // null = "All"
     private ComboBox<String> sortBoxRef;
 
     private AssetKind kind;                       // null = every kind
@@ -119,14 +120,20 @@ public final class AssetsBrowser extends VBox {
     private Node buildToolbar() {
         FlowPane chips = new FlowPane(6, 6);
         ToggleGroup group = new ToggleGroup();
-        chips.getChildren().add(chip(I18n.t("All"), null, MODE_ALL, group, true));
+        ToggleButton all = chip(I18n.t("All"), null, MODE_ALL, group, true);
+        kindChips.put(null, all);
+        chips.getChildren().add(all);
         // My lists sit next to the kinds, so they are one click away in the editor's window too
         ToggleButton liked = chip(I18n.t("Liked"), null, MODE_HEARTED, group, false);
         ToggleButton saved = chip(I18n.t("Saved"), null, MODE_BOOKMARKED, group, false);
         modeChips.put(MODE_HEARTED, liked);
         modeChips.put(MODE_BOOKMARKED, saved);
         chips.getChildren().addAll(liked, saved);
-        for (AssetKind k : AssetKind.values()) chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
+        for (AssetKind k : AssetKind.values()) {
+            ToggleButton one = chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false);
+            kindChips.put(k, one);
+            chips.getChildren().add(one);
+        }
         // Collections are ordinary assets (their own kind chip, and mixed into All). This button only manages MY collections: make, edit, liked, saved.
         Button packs = new Button(I18n.t("My collections"));
         packs.getStyleClass().add("app-button");
@@ -171,6 +178,14 @@ public final class AssetsBrowser extends VBox {
         mode = chipMode;
         if (sortBoxRef != null) { sortBoxRef.setVisible(mode == MODE_ALL); sortBoxRef.setManaged(mode == MODE_ALL); }
         start();
+    }
+
+    /** Opens on one kind, null = all of them (the editor's tabs each open their own). */
+    public void showKind(AssetKind wanted) {
+        ToggleButton chip = kindChips.get(wanted);
+        if (chip == null) return;
+        chip.setSelected(true);
+        pick(wanted, MODE_ALL);
     }
 
     /** Opens on my hearted / bookmarked assets (the Profile rows). */

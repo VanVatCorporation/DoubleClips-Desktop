@@ -38,6 +38,8 @@ final class MultiClipSection extends VBox {
     private final PropertyContext context;
     private final List<Clip> clips;
     private final List<Runnable> refreshers = new ArrayList<>();
+    /** Where the next row goes: the open group's body, or the pane itself. */
+    private VBox into = this;
 
     /** {@code shared} adds the fields only texts or effect clips have, built for one of them and editing all of them. */
     MultiClipSection(PropertyContext context, List<Clip> clips, java.util.function.BiConsumer<VBox, Clip> shared) {
@@ -53,7 +55,8 @@ final class MultiClipSection extends VBox {
         hint.setStyle("-fx-font-size: 11px;");
         getChildren().addAll(title, hint, modeSwitch());
 
-        Predicate<Clip> visual = c -> c.type != ClipType.EFFECT;
+        Predicate<Clip> visual = c -> c.type != ClipType.EFFECT && c.type != ClipType.AUDIO;   // sound has no place, size or color
+        Predicate<Clip> timed = c -> c.type != ClipType.EFFECT;
         Predicate<Clip> hasAudio = c -> c.type == ClipType.AUDIO || (c.type == ClipType.VIDEO && c.isClipHasAudio());
 
         if (any(visual)) {
@@ -64,30 +67,32 @@ final class MultiClipSection extends VBox {
             CheckBox uniform = new CheckBox(I18n.t("Uniform Scale"));
             uniform.setSelected(PropertyRanges.isUniformScale());
             uniform.setOnAction(e -> PropertyRanges.setUniformScale(uniform.isSelected()));
-            getChildren().add(uniform);
+            into.getChildren().add(uniform);
             number("Scale X", ValueType.ScaleX, visual);
             number("Scale Y", ValueType.ScaleY, visual);
             number("Pivot X", ValueType.PivotX, visual);
             number("Pivot Y", ValueType.PivotY, visual);
             section("Color & Effects", visual, ValueType.Opacity, ValueType.Speed, ValueType.Hue, ValueType.Saturation, ValueType.Brightness, ValueType.Temperature);
             number("Opacity", ValueType.Opacity, visual);
-            number("Speed", ValueType.Speed, visual);
+            number("Speed", ValueType.Speed, timed);
             number("Hue", ValueType.Hue, visual);
             number("Saturation", ValueType.Saturation, visual);
             number("Brightness", ValueType.Brightness, visual);
             number("Temperature", ValueType.Temperature, visual);
         }
         if (any(hasAudio)) {
-            section(I18n.t("Audio"));
-            getChildren().add(new AudioVolumeRow(context).build(where(hasAudio).get(0)));
+            section("Audio");
+            into.getChildren().add(new AudioVolumeRow(context).build(where(hasAudio).get(0)));
+            if (!any(visual)) number("Speed", ValueType.Speed, timed);
         }
         if (any(c -> c.type == ClipType.TEXT)) {
-            section(I18n.t("Text"));
+            section("Text");
             fontSize();
             share(shared, ClipType.TEXT);
         }
+        into = this;
         share(shared, ClipType.EFFECT);
-        section(I18n.t("Toggles"));
+        section("Toggles");
         toggle("Lock for Template", c -> true, c -> c.isLockedForTemplate, (c, v) -> c.isLockedForTemplate = v, null);
         toggle("Let template users change font and color", c -> c.type == ClipType.TEXT, c -> c.allowTemplateStyle, (c, v) -> c.allowTemplateStyle = v, null);
         toggle("Mute Audio", c -> c.type == ClipType.VIDEO || c.type == ClipType.AUDIO, c -> c.isMute, (c, v) -> c.isMute = v, null);
@@ -141,7 +146,7 @@ final class MultiClipSection extends VBox {
         if (some.isEmpty()) return;
         VBox fields = new VBox(10);
         shared.accept(fields, some.get(0));
-        getChildren().add(fields);
+        into.getChildren().add(fields);
     }
 
     // ---- keyframes: one diamond for all the clips under the playhead --------------------------------------------
@@ -195,21 +200,47 @@ final class MultiClipSection extends VBox {
     }
 
     private void section(String label, Predicate<Clip> applies, ValueType... types) {
-        Label l = new Label(I18n.t(label));
-        l.getStyleClass().add("inspector-section");
-        l.setStyle("-fx-font-weight: bold;");
-        l.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(l, Priority.ALWAYS);
-        HBox row = new HBox(8, l, keyButton(label, where(applies), List.of(types)));
-        row.setAlignment(Pos.CENTER_LEFT);
-        getChildren().add(row);
+        List<ValueType> all = List.of(types);
+        openSection(label, resetButton(label, true, where(c -> c.type != ClipType.EFFECT), all), keyButton(label, where(applies), all));
     }
 
-    private void section(String label) {
-        Label l = new Label(label);
-        l.getStyleClass().add("inspector-section");
-        l.setStyle("-fx-font-weight: bold; -fx-padding: 6 0 0 0;");
-        getChildren().add(l);
+    private void section(String label) { openSection(label); }
+
+    private void openSection(String label, javafx.scene.Node... tools) {
+        CollapsibleSection section = new CollapsibleSection(label, tools);
+        getChildren().add(section);
+        into = section.body;
+    }
+
+    /** Puts the properties of every clip back to their defaults, as one undo step; off while there is nothing to put back. */
+    private Button resetButton(String label, boolean group, List<Clip> targets, List<ValueType> types) {
+        Button reset = CollapsibleSection.resetButton(group, () -> commit("Reset " + label, defaults(targets, types, context.getCurrentTime())));
+        Runnable follow = () -> reset.setDisable(defaults(targets, types, time()).isEmpty());
+        follow.run();
+        refreshers.add(follow);
+        return reset;
+    }
+
+    /** Uniform Scale: the two axes go back together, else resetting one would leave the picture stretched. */
+    static List<ValueType> withPair(List<ValueType> types) {
+        boolean oneAxis = types.size() == 1 && (types.get(0) == ValueType.ScaleX || types.get(0) == ValueType.ScaleY);
+        return oneAxis && PropertyRanges.isUniformScale() ? List.of(ValueType.ScaleX, ValueType.ScaleY) : types;
+    }
+
+    /** What has to change on which clip for these properties to be at their defaults (an animated one only where the playhead can key it). */
+    private Map<Clip, Map<ValueType, Float>> defaults(List<Clip> targets, List<ValueType> types, float time) {
+        final com.vanvatcorporation.doubleclips.data.editing.VideoProperties normal = new com.vanvatcorporation.doubleclips.data.editing.VideoProperties();
+        Map<Clip, Map<ValueType, Float>> plan = new LinkedHashMap<>();
+        for (Clip c : targets) {
+            Map<ValueType, Float> values = new java.util.EnumMap<>(ValueType.class);
+            for (ValueType t : withPair(types)) {
+                if (c.type == ClipType.AUDIO && t != ValueType.Speed) continue;   // the rest means nothing for sound
+                if (c.keyframes.isAnimated(t) && !ClipPeers.inside(c, time)) continue;
+                if (Math.abs(valueOf(c, t, time) - normal.getValue(t)) > 1e-4f) values.put(t, normal.getValue(t));
+            }
+            if (!values.isEmpty()) plan.put(c, values);
+        }
+        return plan;
     }
 
     private float valueOf(Clip clip, ValueType type, float time) {
@@ -302,9 +333,9 @@ final class MultiClipSection extends VBox {
 
     private void withKey(VBox control, String label, List<Clip> targets, ValueType type) {
         HBox.setHgrow(control, Priority.ALWAYS);
-        HBox row = new HBox(8, control, keyButton(label, targets, List.of(type)));
+        HBox row = new HBox(4, control, resetButton(label, false, targets, List.of(type)), keyButton(label, targets, List.of(type)));
         row.setAlignment(Pos.CENTER_LEFT);
-        getChildren().add(row);
+        into.getChildren().add(row);
     }
 
     private void fontSize() {
@@ -332,7 +363,7 @@ final class MultiClipSection extends VBox {
             });
         });
         if (Float.isNaN(current)) slider.showMixed();
-        getChildren().add(slider);
+        into.getChildren().add(slider);
     }
 
     private interface Getter { boolean get(Clip c); }
@@ -370,17 +401,13 @@ final class MultiClipSection extends VBox {
                 context.updatePropertiesPane();
             });
         });
-        getChildren().add(box);
+        into.getChildren().add(box);
     }
 
     /** Sets {@code type} to {@code val} on every target as one undo step (a key at the playhead for animated ones). */
     private void apply(String label, List<Clip> targets, ValueType type, float val) {
         final float time = context.getCurrentTime();
-        final int frameRate = context.getVideoSettings().frameRate;
         final boolean uniform = (type == ValueType.ScaleX || type == ValueType.ScaleY) && PropertyRanges.isUniformScale();
-        final boolean refit = type == ValueType.Speed;
-        final Map<Clip, KeyframesSnapshot> before = new LinkedHashMap<>();
-        final Map<Clip, Float> oldDuration = new LinkedHashMap<>();
         final Map<Clip, Map<ValueType, Float>> plan = new LinkedHashMap<>();
         for (Clip c : targets) {
             Map<ValueType, Float> values = new java.util.EnumMap<>(ValueType.class);
@@ -391,31 +418,37 @@ final class MultiClipSection extends VBox {
                 values.put(other, Math.abs(old) < 1e-4f ? val : otherOld * (val / old));
             }
             boolean animated = values.keySet().stream().anyMatch(c.keyframes::isAnimated);
-            if (animated && !(time >= c.startTime - 0.001f && time <= c.startTime + c.duration + 0.001f)) continue; // nowhere to put a key
+            if (animated && !ClipPeers.inside(c, time)) continue; // nowhere to put a key
             plan.put(c, values);
+        }
+        commit("Change " + label, plan);
+    }
+
+    private void commit(String undoName, Map<Clip, Map<ValueType, Float>> plan) {
+        if (plan.isEmpty()) return;
+        final float time = context.getCurrentTime();
+        final int frameRate = context.getVideoSettings().frameRate;
+        final Map<Clip, KeyframesSnapshot> before = new LinkedHashMap<>();
+        final Map<Clip, Float> oldDuration = new LinkedHashMap<>();
+        for (Clip c : plan.keySet()) {
             before.put(c, KeyframesSnapshot.of(c));
             oldDuration.put(c, c.duration);
         }
-        if (plan.isEmpty()) return;
-        context.executePropertyChange("Change " + label, () -> {
+        context.executePropertyChange(undoName, () -> {
             plan.forEach((c, values) -> {
                 values.forEach((t, v) -> {
                     if (c.keyframes.isAnimated(t)) c.keyframes.setKey(c, time, t, v, frameRate);
                     else c.videoProperties.setValue(v, t);
                 });
-                if (refit && (c.type == ClipType.VIDEO || c.type == ClipType.AUDIO)) c.refitDuration();
+                if (values.containsKey(ValueType.Speed) && (c.type == ClipType.VIDEO || c.type == ClipType.AUDIO)) c.refitDuration();
             });
-            context.refreshTimelineUI();
-            context.saveProject();
-            context.updatePropertiesPane();
+            changed();
         }, () -> {
-            plan.keySet().forEach(c -> {
+            plan.forEach((c, values) -> {
                 before.get(c).restore(c);
-                if (refit) c.duration = oldDuration.get(c);
+                if (values.containsKey(ValueType.Speed)) c.duration = oldDuration.get(c);
             });
-            context.refreshTimelineUI();
-            context.saveProject();
-            context.updatePropertiesPane();
+            changed();
         });
     }
 

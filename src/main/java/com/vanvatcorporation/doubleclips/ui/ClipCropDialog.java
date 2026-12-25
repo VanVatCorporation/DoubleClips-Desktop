@@ -1,5 +1,8 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+import com.vanvatcorporation.doubleclips.CropBox;
+import com.vanvatcorporation.doubleclips.FrameFill;
+import com.vanvatcorporation.doubleclips.data.AppSettings;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.Keyframe;
 import com.vanvatcorporation.doubleclips.data.editing.KeyframesSnapshot;
@@ -8,6 +11,7 @@ import com.vanvatcorporation.doubleclips.helper.BackgroundCutout;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.*;
@@ -25,14 +29,14 @@ import java.util.TreeSet;
 
 /**
  * Crop / Zoom / Pan of ONE clip, in a window of its own (CyberLink PowerDirector style): the clip's picture with a box that is the part
- * the clip shows; drag the box to pan, drag a corner (or use the wheel) to zoom. The box keeps the clip's frame shape, so the clip's
- * frame on the canvas never changes. It is KEYFRAMABLE: the time bar under the picture has the keyframes of the crop (zoom, pan X, pan
- * Y together); once there is one, every edit at a time writes a keyframe there. Cancel puts everything back; OK is ONE undo step.
+ * the clip shows; drag the box to pan, a corner or a side to resize it, the round knob above it to turn it (the wheel zooms). It snaps
+ * like the preview's handles. With "Maintain aspect ratio" the box keeps its shape; without it any shape can be cut out, and the clip
+ * shows that part undistorted inside its frame on the canvas, which never changes. It is KEYFRAMABLE: the time bar under the picture has
+ * the keyframes of the crop (all its numbers together); once there is one, every edit at a time writes a keyframe there. Cancel puts everything back; OK is ONE undo step.
  * The media file and every other clip of the same file are untouched.
  */
 public final class ClipCropDialog {
-    private static final double MAX_ZOOM = 8;
-    private static final ValueType[] TYPES = {ValueType.CropZoom, ValueType.CropPanX, ValueType.CropPanY};
+    private static final ValueType[] TYPES = {ValueType.CropZoom, ValueType.CropRatio, ValueType.CropRot, ValueType.CropPanX, ValueType.CropPanY};
 
     private final PropertyContext context;
     private final Clip clip;
@@ -48,7 +52,8 @@ public final class ClipCropDialog {
     private ImageView picture;
     private Slider timeSlider, zoomSlider;
     private Canvas keyBar;
-    private TextField xField, yField, zoomField;
+    private TextField xField, yField, zoomField, rotField;
+    private CheckBox keep;
     private Label timeLabel;
     private Button addKey, removeKey;
 
@@ -79,23 +84,38 @@ public final class ClipCropDialog {
         return times;
     }
 
-    /** Writes zoom / pan at the shown time: a keyframe there when the crop is keyframed, else the clip's own values. */
-    private void write(double zoom, double panX, double panY) {
-        float z = (float) Math.max(1, Math.min(MAX_ZOOM, zoom));
-        float px = (float) Math.max(-1, Math.min(1, panX)), py = (float) Math.max(-1, Math.min(1, panY));
-        if (roomX(z) <= 0) px = 0;
-        if (roomY(z) <= 0) py = 0;
-        if (animated()) {
-            int fps = context.getVideoSettings().frameRate;
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropZoom, z, fps);
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropPanX, px, fps);
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropPanY, py, fps);
-        } else {
-            clip.videoProperties.valueCropZoom = z;
-            clip.videoProperties.valueCropPanX = px;
-            clip.videoProperties.valueCropPanY = py;
-        }
+    /** The crop at the shown time, on a picture drawn {@code w} x {@code h}. */
+    private CropBox box(double w, double h) {
+        return CropBox.of(w, h, FrameFill.of(clip), value(ValueType.CropZoom), value(ValueType.CropRatio), value(ValueType.CropRot),
+                value(ValueType.CropPanX), value(ValueType.CropPanY));
+    }
+
+    private CropBox box() { return box(FrameFill.pictureAspect(clip), 1); }
+
+    private static float[] numbers(CropBox b) {
+        return new float[]{(float) b.zoom(), (float) b.ratio(), (float) b.rot, (float) b.panX(), (float) b.panY()};
+    }
+
+    /** Writes the box at the shown time: a keyframe there when the crop is keyframed, else the clip's own values. */
+    private void write(CropBox b) {
+        float[] v = numbers(b);
+        if (animated()) setKeys(v); else setStatic(v);
         context.syncPreview();
+    }
+
+    /** {@code v}: one number for each of {@link #TYPES}. */
+    private void setKeys(float[] v) {
+        for (int i = 0; i < TYPES.length; i++) clip.keyframes.setKey(clip, globalTime(), TYPES[i], v[i], context.getVideoSettings().frameRate);
+    }
+
+    private void setStatic(float[] v) {
+        for (int i = 0; i < TYPES.length; i++) clip.videoProperties.setValue(v[i], TYPES[i]);
+    }
+
+    private float[] shownNumbers() {
+        float[] v = new float[TYPES.length];
+        for (int i = 0; i < v.length; i++) v[i] = value(TYPES[i]);
+        return v;
     }
 
     // ---- window -------------------------------------------------------------------------------------------------------
@@ -151,22 +171,14 @@ public final class ClipCropDialog {
             if (k != null) timeSlider.setValue(k);
         });
         addKey.setOnAction(e -> {
-            float z = value(ValueType.CropZoom), px = value(ValueType.CropPanX), py = value(ValueType.CropPanY);
-            int fps = context.getVideoSettings().frameRate;
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropZoom, z, fps);
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropPanX, px, fps);
-            clip.keyframes.setKey(clip, globalTime(), ValueType.CropPanY, py, fps);
+            setKeys(shownNumbers());
             context.syncPreview();
             refresh(false);
         });
         removeKey.setOnAction(e -> {
-            float z = value(ValueType.CropZoom), px = value(ValueType.CropPanX), py = value(ValueType.CropPanY);
+            float[] shown = shownNumbers();
             for (ValueType t : TYPES) clip.keyframes.removeKey(clip, globalTime(), t);
-            if (!animated()) {   // the last key went: the crop stays as it was there
-                clip.videoProperties.valueCropZoom = z;
-                clip.videoProperties.valueCropPanX = px;
-                clip.videoProperties.valueCropPanY = py;
-            }
+            if (!animated()) setStatic(shown);   // the last key went: the crop stays as it was there
             context.syncPreview();
             refresh(false);
         });
@@ -180,22 +192,28 @@ public final class ClipCropDialog {
         xField = numberField();
         yField = numberField();
         zoomField = numberField();
-        zoomSlider = new Slider(1, MAX_ZOOM, 1);
+        rotField = numberField();
+        zoomSlider = new Slider(1, CropBox.MAX_ZOOM, 1);
         zoomSlider.setPrefWidth(180);
         zoomSlider.valueProperty().addListener((o, a, b) -> {
-            if (!busy) applyNumbers(b.doubleValue(), xPan(), yPan());
+            if (!busy) zoomTo(b.doubleValue());
         });
         xField.setOnAction(e -> applyFields());
         yField.setOnAction(e -> applyFields());
         zoomField.setOnAction(e -> applyFields());
+        rotField.setOnAction(e -> applyFields());
+        rotField.focusedProperty().addListener((o, a, b) -> { if (!b) applyFields(); });
         xField.focusedProperty().addListener((o, a, b) -> { if (!b) applyFields(); });
         yField.focusedProperty().addListener((o, a, b) -> { if (!b) applyFields(); });
         zoomField.focusedProperty().addListener((o, a, b) -> { if (!b) applyFields(); });
-        CheckBox keep = new CheckBox(I18n.t("Maintain aspect ratio"));
-        keep.setSelected(true);
-        keep.setDisable(true);
+        keep = new CheckBox(I18n.t("Maintain aspect ratio"));
+        keep.setSelected(value(ValueType.CropRatio) == 1f);   // a crop that already has a shape of its own opens free
         Button reset = new Button(I18n.t("Reset"));
-        reset.setOnAction(e -> { write(1, 0, 0); refresh(false); });
+        reset.setOnAction(e -> {
+            keep.setSelected(true);
+            write(CropBox.of(FrameFill.pictureAspect(clip), 1, FrameFill.of(clip), 1, 1, 0, 0, 0));
+            refresh(false);
+        });
         Label hint = new Label(I18n.t("Crops this clip only, not the media file. The clip's frame on the canvas stays the same."));
         hint.setWrapText(true);
         hint.setMaxWidth(220);
@@ -207,7 +225,8 @@ public final class ClipCropDialog {
         form.addRow(1, new Label(I18n.t("Position Y")), yField);
         form.addRow(2, new Label(I18n.t("Zoom")), zoomField);
         form.add(zoomSlider, 0, 3, 2, 1);
-        form.add(keep, 0, 4, 2, 1);
+        form.addRow(4, new Label(I18n.t("Rotation")), rotField);
+        form.add(keep, 0, 5, 2, 1);
         VBox side = new VBox(14, form, reset, hint);
         side.setPadding(new Insets(14));
         side.setPrefWidth(250);
@@ -260,44 +279,51 @@ public final class ClipCropDialog {
 
     // ---- reading / writing the controls ---------------------------------------------------------------------------------
 
-    /** The picture is cut to a template's frame: it can be moved inside the frame even without a zoom. */
-    private float[] fill() { return com.vanvatcorporation.doubleclips.FrameFill.of(clip); }
-
-    private double roomX(double z) { return com.vanvatcorporation.doubleclips.FrameFill.room((float) z * fill()[0]); }
-
-    private double roomY(double z) { return com.vanvatcorporation.doubleclips.FrameFill.room((float) z * fill()[1]); }
-
-    private double xPan() { return value(ValueType.CropPanX); }
-
-    private double yPan() { return value(ValueType.CropPanY); }
-
-    private void applyNumbers(double zoom, double panX, double panY) {
-        write(zoom, panX, panY);
+    /** The box at another zoom, with its shape, turn and pan. */
+    private void zoomTo(double zoom) {
+        CropBox b = box();
+        write(zoomed(b, zoom).panned(value(ValueType.CropPanX), value(ValueType.CropPanY)));
         refresh(false);
     }
 
+    private static CropBox zoomed(CropBox b, double zoom) { return b.scaled(b.zoom() / Math.max(0.05, Math.min(CropBox.MAX_ZOOM, zoom))); }
+
+    private String[] shownFields() {
+        return new String[]{String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanX) * 100), String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanY) * 100),
+                String.format(Locale.ROOT, "%.2f", box().zoom()), String.format(Locale.ROOT, "%.1f", value(ValueType.CropRot))};
+    }
+
+    /** Takes over the numbers that were typed: one that still reads as it was shown is left alone (it was rounded for showing). */
     private void applyFields() {
         if (busy) return;
-        double z = parse(zoomField.getText(), value(ValueType.CropZoom));
-        double px = parse(xField.getText(), xPan() * 100) / 100.0, py = parse(yField.getText(), yPan() * 100) / 100.0;
-        applyNumbers(z, px, py);
+        String[] shown = shownFields();
+        boolean x = !xField.getText().equals(shown[0]), y = !yField.getText().equals(shown[1]), z = !zoomField.getText().equals(shown[2]), t = !rotField.getText().equals(shown[3]);
+        if (!x && !y && !z && !t) return;
+        CropBox b = box();
+        if (t) b = b.turned(parse(rotField.getText(), b.rot), false);
+        if (z) b = zoomed(b, parse(zoomField.getText(), b.zoom()));
+        double px = value(ValueType.CropPanX), py = value(ValueType.CropPanY);
+        write(b.panned(x ? parse(xField.getText(), px * 100) / 100 : px, y ? parse(yField.getText(), py * 100) / 100 : py));
+        refresh(false);
     }
 
     private static double parse(String s, double fallback) {
-        try { return Double.parseDouble(s.trim().replace(',', '.').replace("%", "").replace("x", "")); } catch (RuntimeException e) { return fallback; }
+        try { return Double.parseDouble(s.trim().replace(',', '.').replace("%", "").replace("x", "").replace("\u00B0", "")); } catch (RuntimeException e) { return fallback; }
     }
 
     /** Re-reads everything for the shown time. {@code newFrame}: the time moved, so the picture is fetched again. */
     private void refresh(boolean newFrame) {
         busy = true;
         try {
-            float z = value(ValueType.CropZoom);
-            zoomSlider.setValue(Math.max(1, z));
-            zoomField.setText(String.format(Locale.ROOT, "%.2f", z));
-            xField.setText(String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanX) * 100));
-            yField.setText(String.format(Locale.ROOT, "%.0f", value(ValueType.CropPanY) * 100));
-            xField.setDisable(roomX(Math.max(1, z)) <= 0);
-            yField.setDisable(roomY(Math.max(1, z)) <= 0);
+            CropBox b = box();
+            String[] shown = shownFields();
+            zoomSlider.setValue(b.zoom());
+            xField.setText(shown[0]);
+            yField.setText(shown[1]);
+            zoomField.setText(shown[2]);
+            rotField.setText(shown[3]);
+            xField.setDisable(b.roomX() < 1e-5);
+            yField.setDisable(b.roomY() < 1e-5);
             if (Math.abs(timeSlider.getValue() - localTime) > 1e-4) timeSlider.setValue(localTime);
             timeLabel.setText(String.format(Locale.ROOT, "%.2fs / %.2fs", localTime, clip.duration));
             removeKey.setDisable(!keyHere());
@@ -343,23 +369,31 @@ public final class ClipCropDialog {
 
     // ---- the canvas: picture rectangle, the crop box, the mouse ---------------------------------------------------------------
 
+    // the preview's handles (PreviewGizmo): same sizes, same reach
+    private static final double HANDLE = 5.5, HIT = 10, EDGE_HIT = 9, KNOB_OFFSET = 30, SNAP = 7, SIDE_MIN = 40;
+    /** Room around the picture for the knob. */
+    private static final double MARGIN = KNOB_OFFSET + 14;
+    private static final int[][] CORNERS = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}, SIDES = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+
     /** The picture's rectangle inside the canvas: x, y, w, h. */
     private double[] imageRect() {
         double cw = canvas.getWidth(), ch = canvas.getHeight();
         double aspect = frame != null ? frame.getWidth() / frame.getHeight() : (cw / ch);
-        double w = cw - 24, h = w / aspect;
-        if (h > ch - 24) { h = ch - 24; w = h * aspect; }
+        double w = Math.max(20, cw - 2 * MARGIN), h = w / aspect;
+        if (h > ch - 2 * MARGIN) { h = Math.max(20, ch - 2 * MARGIN); w = h * aspect; }
         return new double[]{(cw - w) / 2, (ch - h) / 2, w, h};
     }
 
-    /** The crop box in canvas coordinates: x, y, w, h. */
-    private double[] boxRect() {
+    /** The crop box in the picture's pixels on the canvas: add the corner of {@link #imageRect}. */
+    private CropBox shownBox() {
         double[] r = imageRect();
-        double z = Math.max(1, value(ValueType.CropZoom));
-        double w = r[2] / (z * fill()[0]), h = r[3] / (z * fill()[1]);
-        double cx = r[0] + r[2] * (0.5 + value(ValueType.CropPanX) * roomX(z));
-        double cy = r[1] + r[3] * (0.5 + value(ValueType.CropPanY) * roomY(z));
-        return new double[]{cx - w / 2, cy - h / 2, w, h};
+        return box(r[2], r[3]);
+    }
+
+    private static double[] knob(CropBox b) {
+        double[] top = b.point(0, -1);
+        double a = Math.toRadians(b.rot);
+        return new double[]{top[0] + Math.sin(a) * KNOB_OFFSET, top[1] - Math.cos(a) * KNOB_OFFSET};
     }
 
     private void redraw() {
@@ -369,90 +403,139 @@ public final class ClipCropDialog {
         picture.setFitHeight(r[3]);
         GraphicsContext g = canvas.getGraphicsContext2D();
         g.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        double[] b = boxRect();
+        CropBox b = shownBox();
+        g.save();
+        g.translate(r[0], r[1]);
+        g.beginPath();
+        g.rect(0, 0, r[2], r[3]);
+        for (int i = 0; i < 4; i++) {
+            double[] c = b.point(CORNERS[i][0], CORNERS[i][1]);
+            if (i == 0) g.moveTo(c[0], c[1]); else g.lineTo(c[0], c[1]);
+        }
+        g.closePath();
+        g.setFillRule(javafx.scene.shape.FillRule.EVEN_ODD);
         g.setFill(Color.rgb(0, 0, 0, 0.6));
-        g.fillRect(r[0], r[1], r[2], b[1] - r[1]);
-        g.fillRect(r[0], b[1] + b[3], r[2], r[1] + r[3] - (b[1] + b[3]));
-        g.fillRect(r[0], b[1], b[0] - r[0], b[3]);
-        g.fillRect(b[0] + b[2], b[1], r[0] + r[2] - (b[0] + b[2]), b[3]);
-        g.setStroke(Color.WHITE);
-        g.setLineWidth(1.5);
-        g.strokeRect(b[0], b[1], b[2], b[3]);
+        g.fill();
+
+        g.save();                                                   // in the box's own axes: its middle is 0, 0
+        g.translate(b.cx, b.cy);
+        g.rotate(b.rot);
+        double w = b.w, h = b.h;
         g.setStroke(Color.rgb(255, 255, 255, 0.45));
         g.setLineWidth(1);
-        g.strokeLine(b[0] + b[2] / 3, b[1], b[0] + b[2] / 3, b[1] + b[3]);
-        g.strokeLine(b[0] + 2 * b[2] / 3, b[1], b[0] + 2 * b[2] / 3, b[1] + b[3]);
-        g.strokeLine(b[0], b[1] + b[3] / 3, b[0] + b[2], b[1] + b[3] / 3);
-        g.strokeLine(b[0], b[1] + 2 * b[3] / 3, b[0] + b[2], b[1] + 2 * b[3] / 3);
+        for (int i = -1; i <= 1; i += 2) {
+            g.strokeLine(i * w / 6, -h / 2, i * w / 6, h / 2);
+            g.strokeLine(-w / 2, i * h / 6, w / 2, i * h / 6);
+        }
+        g.setStroke(Color.WHITE);
+        g.setLineWidth(1.5);
+        g.setLineDashes(6, 4);
+        g.strokeRect(-w / 2, -h / 2, w, h);
+        g.setLineDashes((double[]) null);
+        g.setLineWidth(1.2);
+        g.strokeLine(0, -h / 2, 0, -h / 2 - KNOB_OFFSET);
+        g.restore();
+
+        if (!Double.isNaN(guideX)) guide(g, guideX, 0, guideX, r[3]);
+        if (!Double.isNaN(guideY)) guide(g, 0, guideY, r[2], guideY);
+
         g.setFill(Color.WHITE);
-        double s = 9;
-        for (double[] c : corners(b)) g.fillRect(c[0] - s / 2, c[1] - s / 2, s, s);
+        g.setStroke(Color.web("#00000066"));
+        g.setLineWidth(1);
+        for (int[] c : CORNERS) dot(g, b.point(c[0], c[1]), HANDLE);
+        dot(g, knob(b), HANDLE + 1);
+        for (int[] c : SIDES) {
+            if ((c[0] == 0 ? w : h) < SIDE_MIN) continue;
+            double[] p = b.point(c[0], c[1]);
+            g.save();
+            g.translate(p[0], p[1]);
+            g.rotate(b.rot + (c[0] == 0 ? 0 : 90));
+            g.fillRoundRect(-7, -3, 14, 6, 6, 6);
+            g.strokeRoundRect(-7, -3, 14, 6, 6, 6);
+            g.restore();
+        }
+        g.restore();
     }
 
-    private static double[][] corners(double[] b) {
-        return new double[][]{{b[0], b[1]}, {b[0] + b[2], b[1]}, {b[0], b[1] + b[3]}, {b[0] + b[2], b[1] + b[3]}};
+    private static void guide(GraphicsContext g, double x1, double y1, double x2, double y2) {
+        g.setStroke(Color.web("#ff3d9a"));
+        g.setLineWidth(1);
+        g.strokeLine(x1, y1, x2, y2);
     }
 
-    private int dragMode;          // 0 none, 1 move, 2 resize
-    private double grabDx, grabDy; // move: pointer offset from the box centre
-    private double anchorX, anchorY; // resize: the fixed (opposite) corner
-    private double sx, sy;          // resize: +1 / -1, the corner's side
+    private static void dot(GraphicsContext g, double[] at, double radius) {
+        g.fillOval(at[0] - radius, at[1] - radius, 2 * radius, 2 * radius);
+        g.strokeOval(at[0] - radius, at[1] - radius, 2 * radius, 2 * radius);
+    }
 
-    /** The pan (-1 ... 1) that puts the box's middle there. */
-    private static double pan(double middle, double start, double length, double room) {
-        return room <= 0 ? 0 : ((middle - start) / length - 0.5) / room;
+    private enum Drag { NONE, MOVE, RESIZE, TURN }
+
+    private Drag drag = Drag.NONE;
+    private CropBox pressed;                 // the box when the drag began: every move starts from it again
+    private double pressX, pressY;           // where, on the picture
+    private double grabX, grabY;             // from the pointer to the middle of the grabbed handle
+    private int[] handle;                    // RESIZE: which corner or side
+    private double guideX = Double.NaN, guideY = Double.NaN;
+
+    /** What the pointer is on, set in {@link #handle} for a corner or side. */
+    private Drag hit(CropBox b, double x, double y) {
+        double[] k = knob(b);
+        if (Math.hypot(x - k[0], y - k[1]) <= HIT + 1) return Drag.TURN;
+        for (int[] c : CORNERS) if (near(b, c, x, y, HIT)) return Drag.RESIZE;
+        for (int[] c : SIDES) if ((c[0] == 0 ? b.w : b.h) >= SIDE_MIN && near(b, c, x, y, EDGE_HIT)) return Drag.RESIZE;
+        return b.contains(x, y) ? Drag.MOVE : Drag.NONE;
+    }
+
+    private boolean near(CropBox b, int[] c, double x, double y, double reach) {
+        double[] p = b.point(c[0], c[1]);
+        if (Math.hypot(x - p[0], y - p[1]) > reach) return false;
+        handle = c;
+        return true;
+    }
+
+    /** The setting "Snap to guides", off while Ctrl or Cmd is held: as in the preview. */
+    private static boolean snaps(javafx.scene.input.MouseEvent e) {
+        return AppSettings.getInstance().isSnapToGuides() && !e.isControlDown() && !e.isMetaDown();
     }
 
     private void installMouse() {
+        canvas.setOnMouseMoved(e -> {
+            double[] r = imageRect();
+            Drag d = hit(shownBox(), e.getX() - r[0], e.getY() - r[1]);
+            canvas.setCursor(d == Drag.TURN ? Cursor.HAND : d == Drag.RESIZE ? Cursor.CROSSHAIR : d == Drag.MOVE ? Cursor.MOVE : Cursor.DEFAULT);
+        });
         canvas.setOnMousePressed(e -> {
-            double[] b = boxRect();
-            double[][] cs = corners(b);
-            dragMode = 0;
-            for (int i = 0; i < 4; i++) {
-                if (Math.hypot(e.getX() - cs[i][0], e.getY() - cs[i][1]) <= 12) {
-                    dragMode = 2;
-                    double[] opp = cs[3 - i];
-                    anchorX = opp[0];
-                    anchorY = opp[1];
-                    sx = i % 2 == 0 ? -1 : 1;
-                    sy = i < 2 ? -1 : 1;
-                    break;
-                }
-            }
-            if (dragMode == 0 && e.getX() >= b[0] && e.getX() <= b[0] + b[2] && e.getY() >= b[1] && e.getY() <= b[1] + b[3]) {
-                dragMode = 1;
-                grabDx = e.getX() - (b[0] + b[2] / 2);
-                grabDy = e.getY() - (b[1] + b[3] / 2);
+            double[] r = imageRect();
+            pressed = shownBox();
+            pressX = e.getX() - r[0];
+            pressY = e.getY() - r[1];
+            drag = hit(pressed, pressX, pressY);
+            if (drag == Drag.RESIZE) {
+                double[] p = pressed.point(handle[0], handle[1]);
+                grabX = p[0] - pressX;
+                grabY = p[1] - pressY;
             }
         });
         canvas.setOnMouseDragged(e -> {
-            if (dragMode == 0) return;
+            if (drag == Drag.NONE) return;
             double[] r = imageRect();
-            double z = Math.max(1, value(ValueType.CropZoom));
-            if (dragMode == 1) {
-                if (roomX(z) <= 0 && roomY(z) <= 0) return;
-                double w = r[2] / (z * fill()[0]), h = r[3] / (z * fill()[1]);
-                double cx = Math.max(r[0] + w / 2, Math.min(r[0] + r[2] - w / 2, e.getX() - grabDx));
-                double cy = Math.max(r[1] + h / 2, Math.min(r[1] + r[3] - h / 2, e.getY() - grabDy));
-                write(z, pan(cx, r[0], r[2], roomX(z)), pan(cy, r[1], r[3], roomY(z)));
-            } else {
-                double full = r[2] / fill()[0];                                  // the box's width without a zoom
-                double w = Math.max(full / MAX_ZOOM, Math.min(full, Math.abs(e.getX() - anchorX)));
-                double nz = Math.max(1, Math.min(MAX_ZOOM, full / w));
-                double nw = full / nz, nh = r[3] / (nz * fill()[1]);
-                double cx = anchorX + sx * nw / 2, cy = anchorY + sy * nh / 2;   // the box grows away from the fixed corner
-                cx = Math.max(r[0] + nw / 2, Math.min(r[0] + r[2] - nw / 2, cx));
-                cy = Math.max(r[1] + nh / 2, Math.min(r[1] + r[3] - nh / 2, cy));
-                write(nz, pan(cx, r[0], r[2], roomX(nz)), pan(cy, r[1], r[3], roomY(nz)));
-            }
+            double x = e.getX() - r[0], y = e.getY() - r[1], snap = snaps(e) ? SNAP : 0;
+            CropBox b;
+            if (drag == Drag.MOVE) b = pressed.moved(x - pressX, y - pressY, snap);
+            else if (drag == Drag.RESIZE) b = pressed.resized(handle[0], handle[1], x + grabX, y + grabY, keep.isSelected(), snap);
+            else b = pressed.turned(pressed.rot + Math.toDegrees(Math.atan2(y - pressed.cy, x - pressed.cx) - Math.atan2(pressY - pressed.cy, pressX - pressed.cx)), snap > 0);
+            guideX = b.guideX;
+            guideY = b.guideY;
+            write(b);
             refresh(false);
         });
-        canvas.setOnMouseReleased(e -> dragMode = 0);
+        canvas.setOnMouseReleased(e -> {
+            drag = Drag.NONE;
+            guideX = guideY = Double.NaN;
+            redraw();
+        });
         canvas.setOnScroll(e -> {
-            double z = Math.max(1, value(ValueType.CropZoom));
-            double nz = Math.max(1, Math.min(MAX_ZOOM, z * (e.getDeltaY() > 0 ? 1.08 : 1 / 1.08)));
-            write(nz, xPan(), yPan());
-            refresh(false);
+            if (e.getDeltaY() != 0 && drag == Drag.NONE) zoomTo(box().zoom() * (e.getDeltaY() > 0 ? 1.08 : 1 / 1.08));
         });
     }
 

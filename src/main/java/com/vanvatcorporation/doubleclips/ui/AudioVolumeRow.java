@@ -74,7 +74,15 @@ final class AudioVolumeRow {
             keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
-        HBox row = new HBox(8, field, keyButton);
+        Button reset = CollapsibleSection.resetButton(false, () -> peers.each(clip, c -> commitValue(c, "1")));
+        Runnable canReset = () -> {
+            float time = shownTime();
+            reset.setDisable(peers.of(clip).stream().allMatch(c -> Math.abs(valueAt(c, time) - 1f) < 1e-4f || VolumeCurve.isAnimated(c) && !playheadInside(c, time)));
+        };
+        canReset.run();
+        context.addPropertyUpdater(canReset);
+
+        HBox row = new HBox(4, field, reset, keyButton);
         row.setAlignment(Pos.CENTER_LEFT);
         if (PropertyRanges.isAdvanced()) return new VBox(4, label, row);
 
@@ -90,7 +98,7 @@ final class AudioVolumeRow {
         };
         follow.run();
         context.addPropertyUpdater(follow);
-        return new VBox(new HBox(8, slider, keyButton));
+        return new VBox(new HBox(4, slider, reset, keyButton));
     }
 
     private String text(Clip clip, float time) { return peers.text(clip, c -> number(valueAt(c, time))); }

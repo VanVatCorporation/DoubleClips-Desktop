@@ -95,12 +95,12 @@ public class TemplateRenderSelfTest {
         TemplateRetarget.retarget(a, 1920, 1080, false);
         check("frame: the template's size, place and keyframes stay", a.width == 1080 && a.height == 1920 && a.videoProperties.valuePosX == 100
                 && a.videoProperties.valuePosY == -50 && a.keyframes.keyframes.get(0).value.valuePosX == 50, a.width + "x" + a.height);
-        float[] w = FrameFill.window(FrameFill.of(a), 1f, 0f, 0f);
+        float[] w = CropBox.of(FrameFill.pictureAspect(a), 1, FrameFill.of(a), 1, 1, 0, 0, 0).window();
         check("frame: a landscape picture in a portrait frame is cut left and right, in the middle",
-                near(w[0], (1920.0 / 1080) / (1080.0 / 1920), 1e-4) && w[1] == 1f && w[2] == 0f && w[3] == 0f, java.util.Arrays.toString(w));
-        w = FrameFill.window(FrameFill.of(a), 2f, 1f, -1f);
+                near(1 / w[0], (1920.0 / 1080) / (1080.0 / 1920), 1e-4) && w[3] == 1f && w[4] == 0f && w[5] == 0f, java.util.Arrays.toString(w));
+        w = CropBox.of(FrameFill.pictureAspect(a), 1, FrameFill.of(a), 2, 1, 0, 1, -1).window();
         check("frame: the clip's own zoom and pan work on top and stop at the picture's edges",
-                near(0.5 + w[2] + 0.5 / w[0], 1, 1e-5) && near(0.5 + w[3] - 0.5 / w[1], 0, 1e-5) && w[1] == 2f, java.util.Arrays.toString(w));
+                near(0.5 + w[4] + 0.5 * w[0], 1, 1e-5) && near(0.5 + w[5] - 0.5 * w[3], 0, 1e-5) && near(w[3], 0.5, 1e-6), java.util.Arrays.toString(w));
         Clip copy = new Clip(a);
         check("frame: a copy (split, duplicate) keeps the cut", copy.mediaWidth == 1920 && copy.mediaHeight == 1080, "");
         ProjectLibrary.repoint(a, "new.png", new ProjectLibrary.Probe(ProjectLibrary.Kind.IMAGE, 0, 500, 700, false));
