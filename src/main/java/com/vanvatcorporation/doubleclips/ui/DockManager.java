@@ -454,6 +454,12 @@ public final class DockManager {
         saveLayout();
     }
 
+    /** Is {@code window} one of the panels popped out of the editor? */
+    public boolean isFloating(javafx.stage.Window window) {
+        for (DockPanel p : panels) if (p.stage != null && p.stage == window) return true;
+        return false;
+    }
+
     /** Closes the floating windows (the editor is closing); their panels die with it. The layout is saved first. */
     public void shutdown() {
         if (closed) return;

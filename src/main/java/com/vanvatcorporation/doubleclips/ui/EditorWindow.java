@@ -383,19 +383,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         StackPane root = new StackPane(mainContent);
 
-        MenuBar menuBar = new MenuBar();
-        menuBar.setUseSystemMenuBar(true);
-        Menu appMenu = new Menu(I18n.t("File"));
-        MenuItem settingsItem = new MenuItem(I18n.t("Preferences..."));
-        settingsItem.setOnAction(ev -> {
-            final com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[] overlayRef = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[1];
-            overlayRef[0] = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay(v -> {
-                root.getChildren().remove(overlayRef[0]);
-            });
-            root.getChildren().add(overlayRef[0]);
-        });
-        appMenu.getItems().add(settingsItem);
-        menuBar.getMenus().add(appMenu);
+        menus = new AppMenus(this, w -> dock != null && dock.isFloating(w), root);
+        menuBar = buildMenuBar();
 
         mainContent.setTop(new VBox(menuBar, buildTopBar()));
         mainContent.setCenter(centerRow);
@@ -483,6 +472,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             }
         };
         scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, shortcutFilter);
+        menus.alsoInWindow(scene, zoomInItem, () -> requestZoomFactor(1.4));
+        menus.alsoInWindow(scene, zoomOutItem, () -> requestZoomFactor(1 / 1.4));
 
         // Media, preview and properties are dockable panels: drag a panel's grip to move it or pop it out into its
         // own window (floating windows get the same shortcuts). Hover a docked panel's edge to resize it.
@@ -513,6 +504,112 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             refreshTrackHeaders();
             refreshTimelineUI();
         }
+    }
+
+    private AppMenus menus;
+    private MenuBar menuBar;
+    private MenuItem zoomInItem, zoomOutItem;
+
+    /** File, Edit, Insert, Clip, Playback, View (AppMenus adds Window and Help). */
+    private MenuBar buildMenuBar() {
+        AppSettings s = AppSettings.getInstance();
+        java.util.function.BooleanSupplier any = () -> !selectedClips.isEmpty(), one = () -> selectedClips.size() == 1;
+        java.util.function.BooleanSupplier pictures = () -> !pictureClips().isEmpty();
+        Menu file = AppMenus.menu("File",
+                menus.item("Import media...", "Shortcut+I", () -> handleImportMedia(mediaGrid)),
+                menus.item("Import clip...", null, this::importClipsFromFile),
+                menus.item("Export clip...", null, any, this::exportClipsToFile),
+                AppMenus.line(),
+                menus.item("Save", "Shortcut+S", () -> { saveProjectNow(); showToast(I18n.t("Project saved")); }),
+                menus.item("Versions...", null, () -> com.vanvatcorporation.doubleclips.vcs.VersionsWindow.show(this, this)),
+                menus.item("Share and edit together...", null, () -> com.vanvatcorporation.doubleclips.live.ShareWindow.show(this, this)),
+                AppMenus.line(),
+                menus.item("Video settings...", null, this::openVideoSettings),
+                menus.item("Export video...", "Shortcut+E", this::openExport));
+        file.getItems().addAll(menus.settingsItems());
+        file.getItems().addAll(AppMenus.line(), menus.item("Close project", "Shortcut+W", this::closeWindow));
+
+        MenuItem undo = menus.editItem("Undo", s.getUndoKeybind(), () -> historyManager.canUndoProperty().get(), TextInputControl::undo, historyManager::undo);
+        MenuItem redo = menus.editItem("Redo", s.getRedoKeybind(), () -> historyManager.canRedoProperty().get(), TextInputControl::redo, historyManager::redo);
+        MenuItem cut = menus.editItem("Cut", s.getCutKeybind(), any, TextInputControl::cut, this::handleCut);
+        MenuItem copy = menus.editItem("Copy", s.getCopyKeybind(), any, TextInputControl::copy, this::handleCopy);
+        MenuItem paste = menus.editItem("Paste", s.getPasteKeybind(), null, TextInputControl::paste, this::handlePaste);
+        MenuItem delete = menus.editItem("Delete", s.getDeleteKeybind(), null, AppMenus::deleteText, this::handleDelete);
+        MenuItem selectAll = menus.editItem("Select all", s.getSelectAllKeybind(), null, TextInputControl::selectAll, this::selectAllClips);
+        Menu edit = AppMenus.menu("Edit", undo, redo, AppMenus.line(), cut, copy, paste, delete, AppMenus.line(),
+                menus.item("Copy keyframes", null, () -> selectedClips.size() == 1 && KeyframeClipboard.canCopy(selectedClip), this::handleCopyKeyframes),
+                menus.item("Paste keyframes", null, () -> !selectedClips.isEmpty() && keyframesOnClipboard() != null, this::handlePasteKeyframes),
+                AppMenus.line(), selectAll,
+                menus.editItem("Deselect all", null, any, TextInputControl::deselect, this::deselectAll));
+
+        Menu insert = AppMenus.menu("Insert",
+                menus.item("Text", null, this::handleAddText),
+                menus.item("Track", null, () -> addNewTrack("New Track")),
+                menus.item("Keyframe", null, any, this::handleAddKeyframe),
+                AppMenus.line(),
+                menus.item("Assets...", null, this::openAssets));
+
+        MenuItem group = menus.item("Group", null, () -> selectedClips.size() > 1, this::handleGroup);
+        MenuItem ungroup = menus.item("Ungroup", null, () -> !ClipGrouping.planUngroup(orderedSelection(), timeline.getAllClips(), gc -> gc.groupId).isEmpty(), this::handleUngroup);
+        Menu clip = AppMenus.menu("Clip",
+                menus.item("Split at playhead", "Shortcut+B", this::handleSplit),
+                menus.item("Join clips", null, () -> selectedClips.size() == 2, this::handleJoinSelection),
+                AppMenus.line(), group, ungroup, AppMenus.line(),
+                menus.item("Crop / Zoom / Pan...", null, () -> selectedClip != null && pictureClips().contains(selectedClip), () -> editClipCrop(selectedClip)),
+                menus.item("Motion tracking...", null, () -> selectedClips.size() == 1 && com.vanvatcorporation.doubleclips.MotionTrackApply.canFollow(selectedClip), () -> editMotionTracking(selectedClip)),
+                menus.item("Freeze frame", null, () -> selectedClips.size() == 1 && FreezeFrameCommand.canFreeze(selectedClip, currentTime), this::handleFreezeFrame),
+                menus.item("Reverse", null, () -> selectedClips.size() == 1 && selectedClip != null && selectedClip.type == ClipType.VIDEO, this::handleToggleReverse),
+                menus.item("Mirror left / right", null, pictures, () -> handleMirror(true)),
+                menus.item("Mirror top / bottom", null, pictures, () -> handleMirror(false)),
+                menus.item("Rotate 90\u00B0", null, pictures, this::handleRotate90),
+                AppMenus.line(),
+                menus.item("Detach audio from video", null, () -> selectedClips.size() == 1 && com.vanvatcorporation.doubleclips.history.DetachAudioCommand.canDetach(selectedClip), this::handleDetachAudio));
+
+        MenuItem play = menus.item("Play or pause", null, this::triggerPlayAction);
+        MenuItem back = menus.item("Previous frame", null, () -> stepFrame(-1));
+        MenuItem next = menus.item("Next frame", null, () -> stepFrame(1));
+        Menu playback = AppMenus.menu("Playback", play, AppMenus.line(), back, next,
+                menus.item("Go to start", null, () -> seekFromTransport(0f)),
+                menus.item("Go to end", null, () -> seekFromTransport(timeline.duration)));
+
+        zoomInItem = menus.item("Zoom in", "Shortcut+Equals", () -> requestZoomFactor(1.4));
+        zoomOutItem = menus.item("Zoom out", "Shortcut+Minus", () -> requestZoomFactor(1 / 1.4));
+        Menu view = AppMenus.menu("View", zoomInItem, zoomOutItem);
+
+        // Shortcuts are the user's (Settings): the menus follow a change.
+        followKeybind(s.undoKeybindProperty(), undo);
+        followKeybind(s.redoKeybindProperty(), redo);
+        followKeybind(s.toggleCutProperty(), cut);
+        followKeybind(s.toggleCopyProperty(), copy);
+        followKeybind(s.togglePasteProperty(), paste);
+        followKeybind(s.deleteKeybindProperty(), delete);
+        followKeybind(s.selectAllKeybindProperty(), selectAll);
+        followKeybind(s.groupKeybindProperty(), group);
+        followKeybind(s.ungroupKeybindProperty(), ungroup);
+        followKeybind(s.togglePlayKeybindProperty(), play);
+        followKeybind(s.prevFrameKeybindProperty(), back);
+        followKeybind(s.nextFrameKeybindProperty(), next);
+        return menus.bar(file, edit, insert, clip, playback, view);
+    }
+
+    /** Weak: the settings outlive this window. */
+    private void followKeybind(javafx.beans.property.StringProperty keybind, MenuItem item) {
+        AppMenus.accelerator(item, keybind.get());
+        javafx.beans.value.ChangeListener<String> follow = (o, was, now) -> AppMenus.accelerator(item, now);
+        item.getProperties().put("doubleclips.keybind", follow);      // lives as long as the item
+        keybind.addListener(new javafx.beans.value.WeakChangeListener<>(follow));
+    }
+
+    /** Media this project points at that is gone can't be exported: offers to link it first (the same dialog as on opening). */
+    private void openExport() {
+        if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
+            LinkMediaDialog.showIfNeeded(this, project.getProjectPath(), this::afterMediaRelinked);
+            if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
+                showToast(I18n.t("Some media is lost: link it before exporting"));
+                return;
+            }
+        }
+        ExportWindow.show(this, project, timeline, videoSettings);
     }
 
     @Override public Clip getSelectedClip() { return selectedClip; }
@@ -690,8 +787,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         edgeScrollTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
-                if ((edgeScrollVelocity == 0 && edgeScrollVelocityY == 0) || (activeDrag.ghost == null && !marqueeActive && !rulerScrubbing)) {
+                if ((edgeScrollVelocity == 0 && edgeScrollVelocityY == 0) || (activeDrag.ghost == null && !marqueeActive && !rulerScrubbing && trimFollow == null)) {
                     stop();
+                    return;
+                }
+
+                if (trimFollow != null) {
+                    scrollForTrim();
                     return;
                 }
 
@@ -723,6 +825,41 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 else updateActiveDragGhost(lastDragSceneX, lastDragSceneY);
             }
         };
+    }
+
+    /** A trim handle is being dragged: trims to a place of the window, see {@link ClipNode.TrimScroller}. */
+    private java.util.function.DoubleUnaryOperator trimFollow;
+
+    private final ClipNode.TrimScroller trimScroller = new ClipNode.TrimScroller() {
+        @Override public void trimming(double sceneX, double sceneY, java.util.function.DoubleUnaryOperator follow) {
+            trimFollow = follow;
+            checkRulerEdgeScroll(sceneX);   // sideways only, and at full speed with the mouse past the edge
+        }
+        @Override public void trimEnded() {
+            trimFollow = null;
+            edgeScrollVelocity = 0;
+            edgeScrollTimer.stop();
+        }
+    };
+
+    /** One step of the edge scroll under a trim handle. It stops where the clip can't be trimmed further. */
+    private void scrollForTrim() {
+        double edge = trimFollow.applyAsDouble(lastDragSceneX);
+        double mouse = tracksPane.sceneToLocal(lastDragSceneX, 0).getX();
+        double viewport = tracksScrollPane.getViewportBounds().getWidth();
+        double before = tracksScrollPane.getHvalue() * Math.max(0, tracksPane.getWidth() - viewport);
+        if (edgeScrollVelocity > 0 ? mouse - edge > 40 : edge - mouse > 40) return;
+
+        double width = Math.max(tracksPane.getWidth(), tracksPane.getPrefWidth());
+        if (edgeScrollVelocity > 0 && width < edge + 1000) {        // the same space after the last clip as refreshTimelineUI leaves
+            width = edge + 2000;
+            buildRuler(width);
+            tracksPane.setPrefWidth(width);
+        }
+        double max = width - viewport;
+        if (max <= 0) return;
+        tracksScrollPane.setHvalue(Math.max(0, Math.min(max, before + edgeScrollVelocity)) / max);
+        trimFollow.applyAsDouble(lastDragSceneX);
     }
 
     private void updateActiveDragGhost(double sceneX, double sceneY) {
@@ -817,6 +954,11 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         phantomBands.clear();
     }
 
+    /** Settings > Editing > "Edge scroll speed": 1 = normal. */
+    private static double edgeScrollFactor() {
+        return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getEdgeScrollSpeed() / 100.0;
+    }
+
     private void checkEdgeScroll(double sceneX, double sceneY) {
         lastDragSceneX = sceneX;
         lastDragSceneY = sceneY;
@@ -835,7 +977,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         double vh = tracksScrollPane.getViewportBounds().getHeight();
 
         double threshold = 60.0;
-        double maxSpeed = 12.0; // pixels per frame
+        double chosen = edgeScrollFactor();
+        double maxSpeed = 12.0 * chosen; // pixels per frame
 
         if (vx < threshold && vx > -threshold) { // Mouse is near left edge
             double intensity = (threshold - Math.max(0, vx)) / threshold;
@@ -850,7 +993,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         // Vertical: lets a group be dragged down to the blank rows below the last track
         // (or back up) when the track list is taller than the viewport.
         double thresholdY = 40.0;
-        double maxSpeedY = 10.0;
+        double maxSpeedY = 10.0 * chosen;
         if (vy < thresholdY && vy > -thresholdY) {
             edgeScrollVelocityY = -maxSpeedY * (thresholdY - Math.max(0, vy)) / thresholdY;
         } else if (vy > vh - thresholdY && vy < vh + thresholdY) {
@@ -872,7 +1015,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         double vx = tracksScrollPane.sceneToLocal(sceneX, 0).getX();
         double vw = tracksScrollPane.getViewportBounds().getWidth();
         double threshold = 60.0;
-        double maxSpeed = 14.0; // pixels per frame
+        double maxSpeed = 14.0 * edgeScrollFactor(); // pixels per frame
 
         if (vx < threshold) {                       // near, or beyond, the left edge
             edgeScrollVelocity = -maxSpeed * Math.min(1.0, (threshold - vx) / threshold);
@@ -1097,7 +1240,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     private String sanitizeKeybind(String keybind) {
         if (keybind == null) return "";
-        return keybind.replace("Cmd+", "Meta+").replace("Ctrl+", "Control+");
+        return keybind.replace("Cmd+", "Meta+").replace("Control+", "Ctrl+");   // "Ctrl" is the name KeyCombination knows
     }
 
     private ProcessingBadge processingBadge;
@@ -1523,17 +1666,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         exportBtn.getStyleClass().add("export-button");
         exportBtn.setPickOnBounds(false);   // its shadow must not take clicks meant for the account chip
         exportBtn.setGraphic(new FontIcon(MaterialDesignU.UPLOAD));
-        exportBtn.setOnAction(e -> {
-            // Media this project points at that is gone can't be exported: offer to link it first (the same dialog as on opening).
-            if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
-                LinkMediaDialog.showIfNeeded(this, project.getProjectPath(), this::afterMediaRelinked);
-                if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
-                    showToast(I18n.t("Some media is lost: link it before exporting"));
-                    return;
-                }
-            }
-            ExportWindow.show(this, project, timeline, videoSettings);
-        });
+        exportBtn.setOnAction(e -> openExport());
 
         // Account chip beside Export: avatar + name (or a crossed-out globe when signed out); click = quick actions
         AccountChip accountChip = new AccountChip();
@@ -4693,6 +4826,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             updatePropertiesPane();
         });
         node.setTrimSnapper(this::snapTrimEdge);
+        node.setTrimScroller(trimScroller);
         node.setOnTrimFinished((c, os, ns, od, nd, ost, nst, oet, net) -> {
             if (os == ns && od == nd && ost == nst && oet == net) return;
             historyManager.execute(new TrimClipCommand(timeline, c,

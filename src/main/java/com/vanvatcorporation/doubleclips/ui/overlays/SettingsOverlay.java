@@ -166,7 +166,27 @@ public class SettingsOverlay extends StackPane {
         speedupField.setOnAction(e -> commitSpeedup.run());
         speedupField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitSpeedup.run(); });
         speedupRow.getChildren().addAll(speedupField, new Label("x"));
-        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow, new Separator(), speedupRow);
+        // How fast the timeline scrolls while a clip or a trim handle is held at its edge
+        HBox edgeRow = createSettingRow(I18n.t("Edge scroll speed"),
+                I18n.t("How fast the timeline scrolls while a clip, a trim handle or a selection is held at its edge. 100% = normal"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignG.GESTURE_SWIPE_HORIZONTAL));
+        javafx.scene.control.Slider edgeSlider = new javafx.scene.control.Slider(
+                AppSettings.MIN_EDGE_SCROLL_SPEED, AppSettings.MAX_EDGE_SCROLL_SPEED, settings.getEdgeScrollSpeed());
+        edgeSlider.setId("edge-scroll-speed");
+        edgeSlider.setMajorTickUnit(25);
+        edgeSlider.setMinorTickCount(0);
+        edgeSlider.setBlockIncrement(25);
+        edgeSlider.setSnapToTicks(true);
+        edgeSlider.setPrefWidth(110);
+        edgeSlider.setMinWidth(Region.USE_PREF_SIZE);
+        Label edgeValue = new Label(settings.getEdgeScrollSpeed() + "%");
+        edgeValue.setMinWidth(44);
+        edgeSlider.valueProperty().addListener((obs, was, now) -> {
+            settings.setEdgeScrollSpeed(now.intValue());
+            edgeValue.setText(settings.getEdgeScrollSpeed() + "%");
+        });
+        edgeRow.getChildren().addAll(edgeSlider, edgeValue);
+        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(), edgeRow);
 
         VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
         com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);

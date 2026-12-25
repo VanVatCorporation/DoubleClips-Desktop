@@ -734,26 +734,6 @@
     -fx-icon-color: -color-fg-muted;
 }
 
-/* "Export as Template" button (amber accent) */
-.export-template-button {
-    -fx-background-color: #FF9F0A;
-    -fx-text-fill: white;
-    -fx-font-weight: bold;
-    -fx-background-radius: 8;
-    -fx-border-radius: 8;
-    -fx-padding: 6 16;
-    -fx-cursor: hand;
-}
-
-.export-template-button:hover {
-    -fx-background-color: #e08800;
-}
-
-.export-template-button .ikonli-font-icon {
-    -fx-icon-color: white;
-}
-
-.export-template-button:disabled,
 .export-button:disabled {
     -fx-opacity: 0.45;
 }

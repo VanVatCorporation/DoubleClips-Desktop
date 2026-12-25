@@ -2,6 +2,7 @@ package com.vanvatcorporation.doubleclips.ui;
 
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.ExportEstimate;
+import com.vanvatcorporation.doubleclips.ExportFormat;
 import javafx.scene.layout.GridPane;
 
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
@@ -82,11 +83,21 @@ public class ExportWindow extends Stage {
     private final CheckBox   scrollLockCheckBox = new CheckBox(I18n.t("Scroll Lock"));
 
     // ── Action buttons ────────────────────────────────────────────────────────
-    private final Button exportButton           = new Button(I18n.t("Export"));
-    private final Button exportAsTemplateButton = new Button(I18n.t("Export as Template"));
+    private final Button exportButton = new Button(I18n.t("Export"));
+    /** Ticked: the export becomes a template instead of a file (its preview is always an .mp4). Not remembered. */
+    private final CheckBox exportAsTemplateCheckBox = new CheckBox(I18n.t("Export as Template"));
 
     // ── State ─────────────────────────────────────────────────────────────────
     private boolean isExporting = false;
+    /** The window's content, and the login over it. */
+    private final StackPane windowRoot = new StackPane();
+
+    // ── File format ───────────────────────────────────────────────────────────
+    private final ComboBox<ExportFormat> formatBox = new ComboBox<>();
+    private final ComboBox<ExportFormat.GifSize> gifSizeBox = new ComboBox<>();
+
+    private ExportFormat chosenFormat() { return ExportFormat.of(settings.exportFormat); }
+    private ExportFormat.GifSize gifSize() { return ExportFormat.GifSize.of(settings.exportGifSize); }
 
     // ─────────────────────────────────────────────────────────────────────────
     //  Factory / Show
@@ -124,7 +135,8 @@ public class ExportWindow extends Stage {
         root.getChildren().add(buildTopBar());
 
         // ── Render engine choice ──────────────────────────────────────────
-        root.getChildren().add(buildRenderEngineRow());
+        engineRow = buildRenderEngineRow();
+        root.getChildren().add(engineRow);
 
         // ── Scrollable body ────────────────────────────────────────────────
         ScrollPane scroll = new ScrollPane();
@@ -137,7 +149,7 @@ public class ExportWindow extends Stage {
 
         // The FFmpeg command only means something to the FFmpeg engine: with OpenGL chosen the whole card is gone.
         var advanced = buildSection(I18n.t("Advanced"), buildAdvancedPane());
-        advanced.visibleProperty().bind(ffmpegEngineRadio.selectedProperty());
+        advanced.visibleProperty().bind(ffmpegEngineRadio.selectedProperty().and(soundOnly.not()));
         advanced.managedProperty().bind(advanced.visibleProperty());
 
         body.getChildren().addAll(
@@ -153,7 +165,8 @@ public class ExportWindow extends Stage {
         refreshOutputSummary();
         focusedProperty().addListener((obs, was, focused) -> { if (focused) refreshOutputSummary(); });
 
-        Scene scene = new Scene(root);
+        windowRoot.getChildren().add(root);
+        Scene scene = new Scene(windowRoot);
         scene.getStylesheets().add(
                 DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
         setScene(scene);
@@ -187,16 +200,21 @@ public class ExportWindow extends Stage {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        // Export as Template
-        exportAsTemplateButton.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
-        exportAsTemplateButton.getStyleClass().add("export-template-button");
-        exportAsTemplateButton.setOnAction(e -> {
-            if(AuthRepository.getInstance().getCurrentUser() == null) {
-                new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
+        // Export
+        exportButton.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
+        exportButton.getStyleClass().add("export-button");
+        exportButton.setOnAction(e -> {
+            if (!exportAsTemplateCheckBox.isSelected()) {
+                exportClipViaChosenEngine(false);
+                return;
+            }
+            // Refused before the long render, not after it.
+            if (AuthRepository.getInstance().getCurrentUser() == null) {
+                askToLogIn();
                 return;
             }
             try {
-                packageTemplate();              // refused before the long render, not after it
+                packageTemplate();
             } catch (com.vanvatcorporation.doubleclips.TemplatePackager.PackageException refused) {
                 new AlertDialog.Builder().setTitle(I18n.t("Export as Template")).setMessage(I18n.t(refused.getMessage())).create().show();
                 return;
@@ -204,19 +222,33 @@ public class ExportWindow extends Stage {
             exportClipViaChosenEngine(true);
         });
 
-        // Export
-        exportButton.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
-        exportButton.getStyleClass().add("export-button");
-        exportButton.setOnAction(e -> exportClipViaChosenEngine(false));
-
-        bar.getChildren().addAll(backBtn, settingsBtn, title, spacer,
-                exportAsTemplateButton, exportButton);
+        bar.getChildren().addAll(backBtn, settingsBtn, title, spacer, exportButton);
         return bar;
+    }
+
+    /** A template is posted to an account: offers the login, over this window. */
+    private void askToLogIn() {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        alert.initOwner(this);
+        alert.setTitle(I18n.t("Login required"));
+        alert.setHeaderText(null);
+        alert.setContentText(I18n.t("You need an account to post a template. Log in, then export again."));
+        ButtonType logIn = new ButtonType(I18n.t("Log in"));
+        alert.getButtonTypes().setAll(logIn, ButtonType.CANCEL);
+        alert.showAndWait().filter(choice -> choice == logIn).ifPresent(choice -> {
+            var login = new com.vanvatcorporation.doubleclips.ui.overlays.LoginOverlay[1];
+            login[0] = new com.vanvatcorporation.doubleclips.ui.overlays.LoginOverlay(v -> windowRoot.getChildren().remove(login[0]));
+            windowRoot.getChildren().add(login[0]);
+        });
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     //  Render engine row
     // ─────────────────────────────────────────────────────────────────────────
+
+    private HBox engineRow;
+    /** The chosen format has no picture: nothing about rendering applies. */
+    private final javafx.beans.property.BooleanProperty soundOnly = new javafx.beans.property.SimpleBooleanProperty();
 
     private HBox buildRenderEngineRow() {
         HBox row = new HBox(16);
@@ -253,6 +285,11 @@ public class ExportWindow extends Stage {
      * gets implemented.
      */
     private void exportClipViaChosenEngine(boolean exportAsTemplate) {
+        // A template's preview is always an .mp4, whatever the project exports to.
+        if (!exportAsTemplate && chosenFormat().isAudioOnly()) {
+            exportSoundOnly(chosenFormat());
+            return;
+        }
         if (!settings.isOpenGlRenderEngine()) {
             // FFmpeg plays every feature except a few animation channels (scale / rotation / temperature
             // animations, or animations that aren't installed) - tell the user before they wait for an export.
@@ -337,7 +374,8 @@ public class ExportWindow extends Stage {
 
         String videoOnlyPath = IOHelper.CombinePath(project.getProjectPath(), "opengl_video_only_tmp.mp4");
         String audioOnlyPath = IOHelper.CombinePath(project.getProjectPath(), "opengl_audio_only_tmp.m4a");
-        String finalPath = IOHelper.CombinePath(project.getProjectPath(), Constants.DEFAULT_EXPORT_CLIP_FILENAME);
+        final ExportFormat format = exportAsTemplate ? ExportFormat.MP4 : chosenFormat();
+        String finalPath = format.fileIn(project.getProjectPath()).getPath();
 
         // Closing the window is the only cancel this screen has: without this the
         // worker process would keep rendering (and holding the GPU) with nobody watching.
@@ -415,7 +453,7 @@ public class ExportWindow extends Stage {
                     return;
                 }
 
-                audioDecode = com.vanvatcorporation.doubleclips.ExportAudioSources.prepareAsync(timeline, project,
+                if (format.hasSound()) audioDecode = com.vanvatcorporation.doubleclips.ExportAudioSources.prepareAsync(timeline, project,
                         () -> gl.isCancelled() || audioUnwanted.get(),
                         msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
                 Platform.runLater(() -> taskStatusLabel.setText(I18n.t("Compositing video (OpenGL)…")));
@@ -425,6 +463,19 @@ public class ExportWindow extends Stage {
                 if (gl.isCancelled()) {
                     cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
                     Platform.runLater(this::cancelOpenGlExport);
+                    return;
+                }
+
+                if (format.isGif()) {
+                    makeGif(videoOnlyPath, finalPath,
+                            () -> {
+                                cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
+                                Platform.runLater(() -> finishOpenGlExportSuccess(finalPath, false));
+                            },
+                            () -> {
+                                cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
+                                Platform.runLater(this::failOpenGlExport);
+                            });
                     return;
                 }
 
@@ -452,7 +503,7 @@ public class ExportWindow extends Stage {
                     Platform.runLater(this::cancelOpenGlExport);
                     return;
                 }
-                if (!mixed) {
+                if (!mixed && format == ExportFormat.MP4) {
                     // Nothing to mix - this timeline has no audio at all.
                     Files.move(Path.of(videoOnlyPath), Path.of(finalPath), StandardCopyOption.REPLACE_EXISTING);
                     cleanupOpenGlTemp(null, audioOnlyPath, reversedClipPaths);
@@ -465,7 +516,7 @@ public class ExportWindow extends Stage {
                     taskStatusLabel.setText(I18n.t("Finalizing…"));
                     appendLog("OpenGL: muxing...");
                 });
-                String muxCmd = OpenGLEditNative.buildMuxEncodeCommand(videoOnlyPath, mixWav.getPath(), finalPath);
+                String muxCmd = format.muxCommand(videoOnlyPath, mixed ? mixWav.getPath() : null, finalPath, settings.getFrameRate());
                 FFmpegEdit.runAnyCommand(muxCmd, "OpenGL export — mux",
                         () -> {
                             mixWav.delete();
@@ -474,6 +525,7 @@ public class ExportWindow extends Stage {
                         },
                         () -> {
                             mixWav.delete();
+                            new File(finalPath).delete();
                             cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
                             Platform.runLater(this::failOpenGlExport);
                         },
@@ -512,6 +564,113 @@ public class ExportWindow extends Stage {
                 }
             }
         });
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  The other formats
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** The last step's ffmpeg output: its log, and its progress against the length of the project. */
+    private void runFinalStep(String command, String taskName, Runnable onDone, Runnable onFail) {
+        Platform.runLater(() -> {
+            taskProgressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+            taskStatusLabel.setText(I18n.t("Finalizing…"));
+        });
+        FFmpegEdit.runAnyCommand(command, taskName, onDone, onFail,
+                log -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(log); }),
+                stats -> Platform.runLater(() -> {
+                    double seconds = timeline.duration;
+                    if (isExporting && seconds > 0 && stats.getTimeInMs() > 0)
+                        taskProgressBar.setProgress(Math.min(1, stats.getTimeInMs() / 1000.0 / seconds));
+                    showRemainingTasks();
+                }));
+    }
+
+    private void showRemainingTasks() {
+        if (!isExporting || FFmpegEdit.queue.totalQueue == 0) return;
+        globalProgressBar.setProgress((double) FFmpegEdit.queue.queueDone / FFmpegEdit.queue.totalQueue);
+        globalStatusLabel.setText(String.format("Remaining Task: %d/%d", FFmpegEdit.queue.queueDone, FFmpegEdit.queue.totalQueue));
+    }
+
+    /** A rendered video into a GIF: its 256 colors first, then the pictures. The callbacks run on the ffmpeg thread. */
+    private void makeGif(String video, String gif, Runnable onDone, Runnable onFail) {
+        final String palette = IOHelper.CombinePath(project.getProjectPath(), "export_gif_palette_tmp.png");
+        final int width = settings.getRenderVideoWidth(false), height = settings.getRenderVideoHeight(false), fps = settings.getFrameRate();
+        final ExportFormat.GifSize size = gifSize();
+        final Runnable failed = () -> {
+            new File(palette).delete();
+            new File(gif).delete();
+            onFail.run();
+        };
+        runFinalStep(ExportFormat.gifPaletteCommand(video, palette, size, width, height, fps), "GIF colors",
+                // queued from inside the first task, so the two count as one run of remaining tasks
+                () -> runFinalStep(ExportFormat.gifCommand(video, palette, gif, size, width, height, fps), "GIF",
+                        () -> {
+                            new File(palette).delete();
+                            onDone.run();
+                        }, failed),
+                failed);
+    }
+
+    /** MP3 / M4A / WAV: the project's sound, mixed as in the preview. No picture is rendered, so the engine doesn't matter. */
+    private void exportSoundOnly(ExportFormat format) {
+        if (isExporting) return;
+        startExportRendering();
+        appendLog("\n>>> STARTING SOUND EXPORT <<<");
+        final File out = format.fileIn(project.getProjectPath());
+        final File mix = new File(project.getProjectPath(), "export_sound_only_tmp.wav");
+        final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        setOnCloseRequest(e -> closed.set(true));
+
+        Thread worker = new Thread(() -> {
+            com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources = null;
+            try {
+                java.util.function.Consumer<String> log = msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); });
+                Platform.runLater(() -> taskStatusLabel.setText(I18n.t("Mixing audio…")));
+                sources = com.vanvatcorporation.doubleclips.ExportAudioSources.prepare(timeline, project, closed::get, log);
+                boolean mixed = !closed.get() && !sources.paths.isEmpty()
+                        && com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.renderMix(timeline, sources.paths, timeline.duration, mix,
+                                fraction -> Platform.runLater(() -> taskProgressBar.setProgress(fraction)), closed::get, log);
+                if (closed.get()) {
+                    mix.delete();
+                    Platform.runLater(this::cancelOpenGlExport);
+                    return;
+                }
+                if (!mixed) {
+                    mix.delete();
+                    Platform.runLater(() -> {
+                        failOpenGlExport();
+                        new AlertDialog.Builder().setTitle(I18n.t("Export")).setMessage(I18n.t("This project has no sound to export.")).create().show();
+                    });
+                    return;
+                }
+                if (format == ExportFormat.WAV) {       // the mix is that file already
+                    Files.move(mix.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    Platform.runLater(() -> finishOpenGlExportSuccess(out.getPath(), false));
+                    return;
+                }
+                runFinalStep(format.audioCommand(mix.getPath(), out.getPath()), "Sound",
+                        () -> {
+                            mix.delete();
+                            Platform.runLater(() -> finishOpenGlExportSuccess(out.getPath(), false));
+                        },
+                        () -> {
+                            mix.delete();
+                            out.delete();
+                            Platform.runLater(this::failOpenGlExport);
+                        });
+            } catch (Exception e) {
+                mix.delete();
+                Platform.runLater(() -> {
+                    appendLog("Sound export failed: " + e.getMessage());
+                    failOpenGlExport();
+                });
+            } finally {
+                com.vanvatcorporation.doubleclips.ExportAudioSources.cleanup(sources);
+            }
+        }, "export-sound");
         worker.setDaemon(true);
         worker.start();
     }
@@ -604,10 +763,11 @@ public class ExportWindow extends Stage {
             appendLog("\n>>> EXPORT FINISHED SUCCESSFULLY <<<");
             appendLog("Location: " + finalPath);
 
+            String ext = finalPath.substring(finalPath.lastIndexOf('.') + 1);
             FileChooser fc = new FileChooser();
-            fc.setTitle(I18n.t("Save Exported Video"));
-            fc.setInitialFileName(project.getProjectTitle() + "_export.mp4");
-            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("MP4 Video", "*.mp4"));
+            fc.setTitle(I18n.t(ExportFormat.of(ext).isVideo() ? "Save Exported Video" : "Save Exported File"));
+            fc.setInitialFileName(project.getProjectTitle() + "_export." + ext);
+            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(ext.toUpperCase(java.util.Locale.ROOT), "*." + ext));
             File userDest = fc.showSaveDialog(this);
 
             String shownPath = finalPath;
@@ -624,7 +784,7 @@ public class ExportWindow extends Stage {
             alert.initOwner(this);
             alert.setTitle(I18n.t("Export Complete"));
             alert.setHeaderText(I18n.t("Success!"));
-            alert.setContentText("Your video has been exported to:\n" + shownPath);
+            alert.setContentText(I18n.t("Exported to:") + "\n" + shownPath);
             alert.showAndWait();
         }
 
@@ -702,33 +862,81 @@ public class ExportWindow extends Stage {
     private final Label outputDuration = new Label();
     private final Label outputEstimate = new Label();
     private final Label outputEstimateNote = new Label();
+    private final GridPane outputGrid = new GridPane();
+
+    /** Only the rows that mean something for the chosen format. */
+    private void showOutputRows(ExportFormat format) {
+        outputGrid.getChildren().clear();
+        int row = 0;
+        row = addOutputRow(outputGrid, row, new Label(I18n.t("Format")),
+                exportAsTemplateCheckBox.isSelected() ? new Label(format.label) : formatBox);
+        if (format.isGif()) row = addOutputRow(outputGrid, row, new Label(I18n.t("Size")), gifSizeBox);
+        if (format.isVideo()) {
+            row = addOutputRow(outputGrid, row, new Label(I18n.t("Resolution")), outputResolution);
+            row = addOutputRow(outputGrid, row, new Label(I18n.t("Frame rate")), outputFrameRate);
+            row = addOutputRow(outputGrid, row, outputQualityName, outputQuality);
+        }
+        row = addOutputRow(outputGrid, row, new Label(I18n.t("Duration")), outputDuration);
+        addOutputRow(outputGrid, row, new Label(I18n.t("Estimated size")), outputEstimate);
+    }
 
     /** The numbers the export will use and the estimated size of the file (like the iOS export screen). */
     private javafx.scene.Node buildOutputPane() {
-        GridPane grid = new GridPane();
+        GridPane grid = outputGrid;
         grid.setHgap(24);
         grid.setVgap(8);
-        int row = 0;
-        row = addOutputRow(grid, row, new Label(I18n.t("Resolution")), outputResolution);
-        row = addOutputRow(grid, row, new Label(I18n.t("Frame rate")), outputFrameRate);
-        row = addOutputRow(grid, row, outputQualityName, outputQuality);
-        row = addOutputRow(grid, row, new Label(I18n.t("Duration")), outputDuration);
-        row = addOutputRow(grid, row, new Label(I18n.t("Format")), new Label("MP4 \u00B7 H.264 + AAC"));
-        Label estimateName = new Label(I18n.t("Estimated size"));
         outputEstimate.setStyle("-fx-font-weight: bold;");
-        addOutputRow(grid, row, estimateName, outputEstimate);
+
+        formatBox.getItems().setAll(ExportFormat.values());
+        formatBox.setValue(chosenFormat());
+        formatBox.setVisibleRowCount(ExportFormat.values().length);
+        formatBox.valueProperty().addListener((obs, was, now) -> {
+            if (now == null) return;
+            settings.exportFormat = now.ext;
+            ProjectRepository.getInstance().saveVideoSettings(project, settings);
+            refreshOutputSummary();
+        });
+        gifSizeBox.getItems().setAll(ExportFormat.GifSize.values());
+        gifSizeBox.setValue(gifSize());
+        gifSizeBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(ExportFormat.GifSize size) {
+                if (size == null) return "";
+                String name = switch (size) {
+                    case SMALL -> "Small";
+                    case MEDIUM -> "Medium";
+                    case LARGE -> "Large";
+                    case FULL -> "Full size";
+                };
+                return I18n.t(name) + " \u00B7 " + size.describe(settings.videoWidth, settings.videoHeight, settings.frameRate);
+            }
+            @Override public ExportFormat.GifSize fromString(String s) { return null; }
+        });
+        gifSizeBox.valueProperty().addListener((obs, was, now) -> {
+            if (now == null) return;
+            settings.exportGifSize = now.id;
+            ProjectRepository.getInstance().saveVideoSettings(project, settings);
+            refreshOutputSummary();
+        });
 
         outputEstimateNote.setWrapText(true);
         outputEstimateNote.getStyleClass().add("text-muted");
         outputEstimateNote.setStyle("-fx-font-size: 11px;");
-        return new VBox(8, grid, outputEstimateNote);
+        exportAsTemplateCheckBox.selectedProperty().addListener((obs, was, now) -> refreshOutputSummary());
+        return new VBox(8, grid, exportAsTemplateCheckBox, outputEstimateNote);
     }
 
-    private static int addOutputRow(GridPane grid, int row, Label name, Label value) {
-        name.getStyleClass().add("text-muted");
+    private static int addOutputRow(GridPane grid, int row, Label name, javafx.scene.Node value) {
+        if (!name.getStyleClass().contains("text-muted")) name.getStyleClass().add("text-muted");
         grid.add(name, 0, row);
         grid.add(value, 1, row);
         return row + 1;
+    }
+
+    private final class GifSizeCell extends ListCell<ExportFormat.GifSize> {
+        @Override protected void updateItem(ExportFormat.GifSize size, boolean empty) {
+            super.updateItem(size, empty);
+            setText(empty || size == null ? "" : gifSizeBox.getConverter().toString(size));
+        }
     }
 
     /** Re-reads the video settings and the timeline length: called when the window opens, regains focus or the settings change. */
@@ -746,11 +954,23 @@ public class ExportWindow extends Stage {
         outputQualityName.setText(I18n.t(hardware ? "Bitrate (HW)" : "Quality (CRF)"));
         outputQuality.setText(hardware ? settings.getBitrate() + " Mbps" : String.valueOf(settings.getCRF()));
         outputDuration.setText(ExportEstimate.formatDuration(timeline.duration));
-        outputEstimate.setText("\u2248 " + ExportEstimate.formatBytes(estimate.bytes));
-        outputEstimateNote.setText(estimate.isRough()
-                ? I18n.t("The encoder chooses the bitrate, so this depends on the content.") : "");
-        outputEstimateNote.setManaged(estimate.isRough());
-        outputEstimateNote.setVisible(estimate.isRough());
+        boolean asTemplate = exportAsTemplateCheckBox.isSelected();
+        ExportFormat format = asTemplate ? ExportFormat.MP4 : chosenFormat();
+        outputEstimate.setText("\u2248 " + ExportEstimate.formatBytes(format.estimateBytes(estimate.bytes, timeline.duration, gifSize(),
+                settings.videoWidth, settings.videoHeight, settings.frameRate)));
+        String note = asTemplate ? "Renders an .mp4 preview, then opens the window to post it. Needs an account."
+                : format.isGif() ? "A GIF has no sound and 256 colors, and gets big quickly: its size depends on the content."
+                : format.isAudioOnly() ? "Only the sound is exported, no picture is rendered."
+                : estimate.isRough() ? "The encoder chooses the bitrate, so this depends on the content." : "";
+        outputEstimateNote.setText(note.isEmpty() ? "" : I18n.t(note));
+        outputEstimateNote.setManaged(!note.isEmpty());
+        outputEstimateNote.setVisible(!note.isEmpty());
+        showOutputRows(format);
+        soundOnly.set(format.isAudioOnly());
+        if (engineRow != null) engineRow.setDisable(format.isAudioOnly());      // nothing is rendered
+        // the sizes in the list follow the project's
+        gifSizeBox.setButtonCell(new GifSizeCell());
+        gifSizeBox.setCellFactory(list -> new GifSizeCell());
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -877,6 +1097,28 @@ public class ExportWindow extends Stage {
     //  Export
     // ─────────────────────────────────────────────────────────────────────────
 
+    /** The FFmpeg engine always renders export.mp4; another format is made from it as one more task. */
+    private void finishFfmpegRender(boolean asTemplate) {
+        final ExportFormat format = asTemplate ? ExportFormat.MP4 : chosenFormat();
+        final File mp4 = ExportFormat.MP4.fileIn(project.getProjectPath());
+        if (format == ExportFormat.MP4) {
+            Platform.runLater(() -> finishOpenGlExportSuccess(mp4.getPath(), asTemplate));
+            return;
+        }
+        final File out = format.fileIn(project.getProjectPath());
+        Runnable done = () -> {
+            mp4.delete();
+            Platform.runLater(() -> finishOpenGlExportSuccess(out.getPath(), false));
+        };
+        Runnable failed = () -> {
+            mp4.delete();
+            out.delete();
+            Platform.runLater(this::failOpenGlExport);
+        };
+        if (format.isGif()) makeGif(mp4.getPath(), out.getPath(), done, failed);
+        else runFinalStep(format.remuxCommand(mp4.getPath(), out.getPath(), settings.getFrameRate()), format.ext.toUpperCase(java.util.Locale.ROOT), done, failed);
+    }
+
     private void exportClip(boolean asTemplate) {
         if (isExporting) return;
 
@@ -905,53 +1147,8 @@ public class ExportWindow extends Stage {
                     cmdEach,
                     "Exporting — " + project.getProjectTitle(),
                     (i == cmdAfterSplit.length - 1 ?
-                            // onSuccess
-                            () -> Platform.runLater(() -> {
-
-                                if (asTemplate) {
-                                    finishTemplateExport();
-                                }
-                                else {
-
-                                    // Intermediate file in project folder
-                                    File intermediateFile = new File(project.getProjectPath(), Constants.DEFAULT_EXPORT_CLIP_FILENAME);
-
-                                    // Ask for output file location
-                                    FileChooser fc = new FileChooser();
-                                    fc.setTitle(I18n.t("Save Exported Video"));
-                                    fc.setInitialFileName(project.getProjectTitle() + "_export.mp4");
-                                    fc.getExtensionFilters().add(
-                                            new FileChooser.ExtensionFilter("MP4 Video", "*.mp4"));
-                                    File userDest = fc.showSaveDialog(this);
-
-                                    String finalPath = intermediateFile.getAbsolutePath();
-
-                                    if (userDest != null) {
-                                        try {
-                                            Files.move(intermediateFile.toPath(), userDest.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                                            finalPath = userDest.getAbsolutePath();
-                                        } catch (IOException e) {
-                                            appendLog("Error moving file to destination: " + e.getMessage());
-                                            // Fallback to intermediate path if move fails
-                                        }
-                                    }
-
-                                    finishExportRendering();
-                                    notifyExportSucceeded();
-                                    taskStatusLabel.setText(I18n.t("Export Completed! ✓"));
-                                    taskProgressBar.setProgress(1.0);
-                                    appendLog("\n>>> EXPORT FINISHED SUCCESSFULLY <<<");
-                                    appendLog("Location: " + finalPath);
-
-                                    Alert alert = new Alert(Alert.AlertType.INFORMATION);
-                                    alert.initOwner(this);
-                                    alert.setTitle(I18n.t("Export Complete"));
-                                    alert.setHeaderText(I18n.t("Success!"));
-                                    alert.setContentText("Your video has been exported to:\n" + finalPath);
-                                    alert.showAndWait();
-                                }
-
-                            }) : () -> {}),
+                            // onSuccess (on the ffmpeg thread, so what it queues still belongs to this run)
+                            () -> finishFfmpegRender(asTemplate) : () -> {}),
 
                     // onFail
                     () -> Platform.runLater(() -> {
@@ -1013,7 +1210,9 @@ public class ExportWindow extends Stage {
     private void startExportRendering() {
         isExporting = true;
         exportButton.setDisable(true);
-        exportAsTemplateButton.setDisable(true);
+        exportAsTemplateCheckBox.setDisable(true);
+        formatBox.setDisable(true);         // read again when the render is done: it can't change under a running export
+        gifSizeBox.setDisable(true);
         taskProgressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         taskStatusLabel.setText(I18n.t("Preparing export…"));
         globalStatusLabel.setText(I18n.t("Running…"));
@@ -1031,7 +1230,9 @@ public class ExportWindow extends Stage {
     private void finishExportRendering() {
         isExporting = false;
         exportButton.setDisable(false);
-        exportAsTemplateButton.setDisable(false);
+        exportAsTemplateCheckBox.setDisable(false);
+        formatBox.setDisable(false);
+        gifSizeBox.setDisable(false);
         globalStatusLabel.setText(I18n.t("Done"));
     }
 

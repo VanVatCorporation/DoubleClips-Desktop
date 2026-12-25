@@ -91,6 +91,18 @@ public class ClipNode extends Pane {
     public interface TrimSnapper { float snapEdge(Clip clip, float edgeTime); }
     private TrimSnapper trimSnapper;
 
+    /** Scrolls the timeline while a trim handle is held near its edge. {@code follow} trims again to where the mouse is, after a scroll. */
+    public interface TrimScroller {
+        /** @param follow trims to a place of the window and returns where the edge ended up, in pixels from time 0 */
+        void trimming(double sceneX, double sceneY, java.util.function.DoubleUnaryOperator follow);
+        void trimEnded();
+    }
+    private TrimScroller trimScroller;
+    public void setTrimScroller(TrimScroller scroller) { this.trimScroller = scroller; }
+
+    /** A place of the window along the timeline's content: it keeps counting while the timeline scrolls under the mouse. */
+    private double contentX(double sceneX) { return getParent() == null ? sceneX : getParent().sceneToLocal(sceneX, 0).getX(); }
+
     private final Rectangle leftHandle;
     private final Rectangle rightHandle;
 
@@ -415,7 +427,7 @@ public class ClipNode extends Pane {
 
         // --- Left Handle Drag ---
         leftHandle.setOnMousePressed(e -> {
-            dragStartX[0] = e.getSceneX();
+            dragStartX[0] = contentX(e.getSceneX());
             initialStartTime[0] = clip.startTime;
             initialDuration[0] = clip.duration;
             initialStartTrim[0] = clip.startClipTrim;
@@ -425,8 +437,9 @@ public class ClipNode extends Pane {
             e.consume();
         });
 
-        leftHandle.setOnMouseDragged(e -> {
-            double deltaX = e.getSceneX() - dragStartX[0];
+        final boolean[] freely = new boolean[1];     // Alt: no snapping
+        final java.util.function.DoubleUnaryOperator trimLeft = sceneX -> {
+            double deltaX = contentX(sceneX) - dragStartX[0];
             float deltaTime = (float) (deltaX / pixelsPerSecond);
 
             // Clamp delta so we don't trim before 0 or after originalDuration
@@ -436,7 +449,7 @@ public class ClipNode extends Pane {
             // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
             // (hold Alt to place it freely).
             float proposedDelta = deltaTime;
-            if (trimSnapper != null && !e.isAltDown()) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
+            if (trimSnapper != null && !freely[0]) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
             // The clip never starts before 0 on the timeline.
             proposedDelta = Math.max(-initialStartTime[0], proposedDelta);
             // Limit by minimum duration
@@ -467,10 +480,17 @@ public class ClipNode extends Pane {
 
             // Visual update
             updateVisuals(pixelsPerSecond);
+            return clip.startTime * pixelsPerSecond;
+        };
+        leftHandle.setOnMouseDragged(e -> {
+            freely[0] = e.isAltDown();
+            trimLeft.applyAsDouble(e.getSceneX());
+            if (trimScroller != null) trimScroller.trimming(e.getSceneX(), e.getSceneY(), trimLeft);
             e.consume();
         });
 
         leftHandle.setOnMouseReleased(e -> {
+            if (trimScroller != null) trimScroller.trimEnded();
             if (onTrimFinished != null) {
                 onTrimFinished.onTrimFinished(clip,
                         initialStartTime[0], clip.startTime,
@@ -483,7 +503,7 @@ public class ClipNode extends Pane {
 
         // --- Right Handle Drag ---
         rightHandle.setOnMousePressed(e -> {
-            dragStartX[0] = e.getSceneX();
+            dragStartX[0] = contentX(e.getSceneX());
             initialStartTime[0] = clip.startTime;
             initialDuration[0] = clip.duration;
             initialStartTrim[0] = clip.startClipTrim;
@@ -493,15 +513,15 @@ public class ClipNode extends Pane {
             e.consume();
         });
 
-        rightHandle.setOnMouseDragged(e -> {
-            double deltaX = e.getSceneX() - dragStartX[0];
+        final java.util.function.DoubleUnaryOperator trimRight = sceneX -> {
+            double deltaX = contentX(sceneX) - dragStartX[0];
             float deltaTime = (float) (deltaX / pixelsPerSecond);
 
             float minDuration = 0.1f;
             float proposedDelta = deltaTime;
             // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
             // (hold Alt to place it freely).
-            if (trimSnapper != null && !e.isAltDown()) {
+            if (trimSnapper != null && !freely[0]) {
                 float end = initialStartTime[0] + initialDuration[0];
                 proposedDelta = trimSnapper.snapEdge(clip, end + deltaTime) - end;
             }
@@ -532,10 +552,17 @@ public class ClipNode extends Pane {
 
             // Visual update
             updateVisuals(pixelsPerSecond);
+            return (clip.startTime + clip.duration) * pixelsPerSecond;
+        };
+        rightHandle.setOnMouseDragged(e -> {
+            freely[0] = e.isAltDown();
+            trimRight.applyAsDouble(e.getSceneX());
+            if (trimScroller != null) trimScroller.trimming(e.getSceneX(), e.getSceneY(), trimRight);
             e.consume();
         });
 
         rightHandle.setOnMouseReleased(e -> {
+            if (trimScroller != null) trimScroller.trimEnded();
             if (onTrimFinished != null) {
                 onTrimFinished.onTrimFinished(clip,
                         initialStartTime[0], clip.startTime,

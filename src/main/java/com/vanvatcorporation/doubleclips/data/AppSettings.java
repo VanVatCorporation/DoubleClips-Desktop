@@ -96,6 +96,8 @@ public class AppSettings {
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
         previewQuality.addListener((obs, oldVal, newVal) -> prefs.put("preview_quality", normalQuality(newVal)));
         defaultClipDuration.addListener((obs, oldVal, newVal) -> prefs.putFloat("default_clip_duration", newVal.floatValue()));
+        edgeScrollSpeed.set(clampEdgeScrollSpeed(prefs.getInt("edge_scroll_speed", DEFAULT_EDGE_SCROLL_SPEED)));
+        edgeScrollSpeed.addListener((obs, oldVal, newVal) -> prefs.putInt("edge_scroll_speed", newVal.intValue()));
         fastSpeedup.addListener((obs, oldVal, newVal) -> prefs.putFloat("fast_speedup", newVal.floatValue()));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
@@ -204,6 +206,16 @@ public class AppSettings {
     public float getDefaultClipDuration() { return defaultClipDuration.get(); }
     public void setDefaultClipDuration(float value) { defaultClipDuration.set(clampDuration(value)); }
     public javafx.beans.property.FloatProperty defaultClipDurationProperty() { return defaultClipDuration; }
+
+    /** How fast the timeline scrolls while something is held at its edge, in percent of the normal speed. */
+    public static final int DEFAULT_EDGE_SCROLL_SPEED = 100, MIN_EDGE_SCROLL_SPEED = 25, MAX_EDGE_SCROLL_SPEED = 300;
+    private final javafx.beans.property.IntegerProperty edgeScrollSpeed = new javafx.beans.property.SimpleIntegerProperty(DEFAULT_EDGE_SCROLL_SPEED);
+    public int getEdgeScrollSpeed() { return edgeScrollSpeed.get(); }
+    public void setEdgeScrollSpeed(int percent) { edgeScrollSpeed.set(clampEdgeScrollSpeed(percent)); }
+    /** To the nearest step the slider offers. */
+    public static int clampEdgeScrollSpeed(int percent) {
+        return Math.max(MIN_EDGE_SCROLL_SPEED, Math.min(MAX_EDGE_SCROLL_SPEED, Math.round(percent / 25f) * 25));
+    }
 
     public float getFastSpeedup() { return fastSpeedup.get(); }
     public void setFastSpeedup(float value) { fastSpeedup.set(clampFastSpeedup(value)); }

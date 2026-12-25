@@ -32,6 +32,11 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     // ones included: their saved "ffmpeg" was only the old default, not a choice).
     @Expose public boolean renderEngineChosen;
 
+    /** The file an export ends in ({@link com.vanvatcorporation.doubleclips.ExportFormat}); null in older projects = MP4. The phones use the same key. */
+    @Expose public String exportFormat;
+    /** How big an exported GIF gets ({@link com.vanvatcorporation.doubleclips.ExportFormat.GifSize}). */
+    @Expose public String exportGifSize;
+
     public int outputWidth;
     public int outputHeight;
 

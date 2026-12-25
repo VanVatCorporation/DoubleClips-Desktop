@@ -274,21 +274,6 @@ public class DoubleClipsDesktop extends Application {
     private Region createMainLayout() {
         BorderPane root = new BorderPane();
         
-        javafx.scene.control.MenuBar menuBar = new javafx.scene.control.MenuBar();
-        menuBar.setUseSystemMenuBar(true);
-        javafx.scene.control.Menu appMenu = new javafx.scene.control.Menu(I18n.t("File"));
-        javafx.scene.control.MenuItem settingsItem = new javafx.scene.control.MenuItem(I18n.t("Preferences..."));
-        settingsItem.setOnAction(ev -> {
-            final com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[] overlayRef = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[1];
-            overlayRef[0] = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay(v -> {
-                hideOverlay(overlayRef[0]);
-            });
-            showOverlay(overlayRef[0]);
-        });
-        appMenu.getItems().add(settingsItem);
-        menuBar.getMenus().add(appMenu);
-        root.setTop(menuBar);
-
         // 1. Sidebar Construction
         VBox sidebar = new VBox(8);
         sidebar.getStyleClass().add("sidebar");
@@ -319,11 +304,23 @@ public class DoubleClipsDesktop extends Application {
         contentArea = new StackPane();
         contentArea.getChildren().setAll(getOrCreatePane("Home"));
 
+        com.vanvatcorporation.doubleclips.ui.AppMenus menus = new com.vanvatcorporation.doubleclips.ui.AppMenus(primaryStage, w -> false, rootLayer);
+        javafx.scene.control.Menu file = com.vanvatcorporation.doubleclips.ui.AppMenus.menu("File", menus.item("New project...", "Shortcut+N", this::showCreateProject));
+        file.getItems().addAll(menus.settingsItems());
+        file.getItems().addAll(com.vanvatcorporation.doubleclips.ui.AppMenus.line(), menus.item("Close window", "Shortcut+W",
+                () -> primaryStage.fireEvent(new javafx.stage.WindowEvent(primaryStage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST))));
+        root.setTop(menus.bar(file, menus.textEditMenu(), com.vanvatcorporation.doubleclips.ui.AppMenus.menu("View",
+                menus.item("Home", "Shortcut+1", homeBtn::fire),
+                menus.item("Template", "Shortcut+2", templateBtn::fire),
+                menus.item("Assets", "Shortcut+3", assetsBtn::fire),
+                menus.item("Storage", "Shortcut+4", storageBtn::fire),
+                menus.item("Profile", "Shortcut+5", profileBtn::fire))));
+
         root.setLeft(sidebar);
         root.setCenter(contentArea);
 
         // 3. Navigation Switch Logic
-        startCreatingBtn.setOnAction(e -> showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay()));
+        startCreatingBtn.setOnAction(e -> showCreateProject());
         
         homeBtn.setOnAction(e -> switchPane("Home"));
         templateBtn.setOnAction(e -> switchPane("Template"));
@@ -332,6 +329,11 @@ public class DoubleClipsDesktop extends Application {
         profileBtn.setOnAction(e -> switchPane("Profile"));
 
         return root;
+    }
+
+    private void showCreateProject() {
+        for (Node n : rootLayer.getChildren()) if (n instanceof com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay) return;
+        showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay());
     }
 
     private void switchPane(String key) {
