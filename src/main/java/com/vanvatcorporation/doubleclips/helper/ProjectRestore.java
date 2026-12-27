@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.helper;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -36,8 +38,8 @@ public final class ProjectRestore {
     }
 
     public static Result restore(File zip, File projectsDir, String propertiesFileName, Progress progress, AtomicBoolean cancel) throws IOException {
-        if (!zip.isFile()) throw new IOException("The downloaded file is missing.");
-        if (!projectsDir.isDirectory() && !projectsDir.mkdirs()) throw new IOException("The projects folder cannot be created.");
+        if (!zip.isFile()) throw new IOException(I18n.t("The downloaded file is missing."));
+        if (!projectsDir.isDirectory() && !projectsDir.mkdirs()) throw new IOException(I18n.t("The projects folder cannot be created."));
 
         // Same file system as the projects folder, so the final move is a rename.
         Path parent = projectsDir.toPath().toAbsolutePath().getParent();
@@ -48,7 +50,7 @@ public final class ProjectRestore {
             extract(zip, tmp, total, progress, cancel);
 
             File[] top = tmp.toFile().listFiles(f -> !f.getName().equals("__MACOSX"));
-            if (top == null || top.length == 0) throw new IOException("The ZIP is empty.");
+            if (top == null || top.length == 0) throw new IOException(I18n.t("The ZIP is empty."));
 
             File source;
             String baseName;
@@ -103,12 +105,12 @@ public final class ProjectRestore {
             ZipEntry entry;
             byte[] buf = new byte[64 * 1024];
             while ((entry = zis.getNextEntry()) != null) {
-                if (cancel != null && cancel.get()) throw new CancellationException("Restore stopped.");
+                if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Restore stopped."));
                 String name = entry.getName();
                 if (skipped(name)) { zis.closeEntry(); continue; }
                 Path target = root.resolve(name).normalize();
                 if (!target.startsWith(root) || target.equals(root)) {
-                    throw new IOException("The ZIP holds an unsafe path (\"" + name + "\") and was not restored.");
+                    throw new IOException(I18n.f("The ZIP holds an unsafe path (\"%s\") and was not restored.", name));
                 }
                 if (entry.isDirectory()) {
                     Files.createDirectories(target);
@@ -117,7 +119,7 @@ public final class ProjectRestore {
                     try (OutputStream out = Files.newOutputStream(target)) {
                         int n;
                         while ((n = zis.read(buf)) > 0) {
-                            if (cancel != null && cancel.get()) throw new CancellationException("Restore stopped.");
+                            if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Restore stopped."));
                             out.write(buf, 0, n);
                             done += n;
                             if (progress != null) progress.onProgress(Math.min(1.0, (double) done / total), name);

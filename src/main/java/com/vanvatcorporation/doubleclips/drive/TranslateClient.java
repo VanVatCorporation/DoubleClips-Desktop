@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -134,7 +136,7 @@ public final class TranslateClient {
         }
         JsonObject usage = DriveJson.obj(o, "usage");
         if (usage != null) r.chargedCredits = DriveJson.dbl(usage, "chargedCredits", 0);
-        if (r.items.size() != texts.size()) throw new DriveError(200, "bad_answer", "The server's answer is not what was expected.");
+        if (r.items.size() != texts.size()) throw new DriveError(200, "bad_answer", I18n.t("The server's answer is not what was expected."));
         return r;
     }
 
@@ -144,7 +146,7 @@ public final class TranslateClient {
 
     private HttpRequest.Builder builder(String path) throws DriveError {
         String token = tokenProvider.get();
-        if (token == null || token.isEmpty()) throw new DriveError(401, "no_session", "You are not signed in.");
+        if (token == null || token.isEmpty()) throw new DriveError(401, "no_session", I18n.t("You are not signed in."));
         return HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(30)).header("Authorization", "Bearer " + token);
     }
 
@@ -160,9 +162,9 @@ public final class TranslateClient {
         if (!fresh.isEmpty() && onFresh != null) onFresh.accept(fresh);
         if (status >= 200 && status < 300) return res.body();
 
-        String message = status == 401 ? "Your session expired. Please sign in again."
-                : status == 429 ? "You do not have enough compute quota left for this."
-                : "The translation service answered HTTP " + status + ".";
+        String message = status == 401 ? I18n.t("Your session expired. Please sign in again.")
+                : status == 429 ? I18n.t("You do not have enough compute quota left for this.")
+                : I18n.f("The translation service answered HTTP %s.", status);
         JsonObject o = tryObject(res.body());
         if (o != null) {
             String m = DriveJson.str(o, "message");
@@ -196,7 +198,7 @@ public final class TranslateClient {
 
     private static JsonObject parse(byte[] body) throws IOException {
         JsonObject o = tryObject(body);
-        if (o == null) throw new IOException("The translation service sent an answer that is not JSON.");
+        if (o == null) throw new IOException(I18n.t("The translation service sent an answer that is not JSON."));
         return o;
     }
 }

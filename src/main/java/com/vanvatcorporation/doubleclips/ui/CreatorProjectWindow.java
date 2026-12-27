@@ -384,7 +384,7 @@ public final class CreatorProjectWindow {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Export bundle"));
         chooser.setInitialFileName(safeId() + ".zip");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("OpenEditz package bundle (.zip)", "*.zip"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("OpenEditz package bundle (.zip)"), "*.zip"));
         File out = chooser.showSaveDialog(stage);
         if (out == null) return;
         try {
@@ -400,7 +400,7 @@ public final class CreatorProjectWindow {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Export package"));
         chooser.setInitialFileName(safeId() + ".json");
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Package (.json)", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("Package (.json)"), "*.json"));
         File out = chooser.showSaveDialog(stage);
         if (out == null) return;
         try {

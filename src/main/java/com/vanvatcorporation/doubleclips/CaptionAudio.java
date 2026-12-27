@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
@@ -26,7 +28,7 @@ public final class CaptionAudio {
 
     /** The range has nothing to hear (no audio clip in it). */
     public static final class NoAudioException extends IOException {
-        public NoAudioException() { super("There is no audio in that part of the timeline."); }
+        public NoAudioException() { super(I18n.t("There is no audio in that part of the timeline.")); }
     }
 
     /** A copy of the timeline's track layout holding only {@code keep}, so the export's mix of it hears only those clips. */
@@ -62,14 +64,14 @@ public final class CaptionAudio {
         File out = new File(IOHelper.CombinePath(project.getProjectPath(), "captions_audio_" + System.currentTimeMillis() + ".m4a"));
         try {
             sources = ExportAudioSources.prepare(timeline, project, stop, sink);
-            if (stop.getAsBoolean()) throw new java.io.InterruptedIOException("Interrupted");
+            if (stop.getAsBoolean()) throw new java.io.InterruptedIOException(I18n.t("Interrupted"));
             if (sources.paths.isEmpty()) throw new NoAudioException();
 
             // Only as far as the range reaches: the mix starts at 0 and the cut below drops what is before rangeStart.
             double mixSeconds = rangeEnd > 0 ? rangeEnd : timeline.duration;
             if (mixSeconds <= Math.max(0, rangeStart)) throw new NoAudioException();
             boolean mixed = AudioEngine.renderMix(timeline, sources.paths, mixSeconds, mixWav, null, stop, sink);
-            if (!mixed) throw new java.io.InterruptedIOException("Interrupted");
+            if (!mixed) throw new java.io.InterruptedIOException(I18n.t("Interrupted"));
 
             double length = Math.max(0.1, rangeEnd - rangeStart);
             String cmd = String.format(Locale.US, "-y -i \"%s\" -ss %.3f -t %.3f -vn -ac 1 -ar 16000 -c:a aac -b:a 48k \"%s\"",
@@ -87,20 +89,20 @@ public final class CaptionAudio {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 out.delete();
-                throw new java.io.InterruptedIOException("Interrupted");
+                throw new java.io.InterruptedIOException(I18n.t("Interrupted"));
             } catch (ExecutionException e) {
                 out.delete();
                 throw new IOException("Could not prepare the audio.", e);
             }
             if (!ok || !out.isFile() || out.length() == 0) {
                 out.delete();
-                throw new IOException("Could not prepare the audio of the timeline.");
+                throw new IOException(I18n.t("Could not prepare the audio of the timeline."));
             }
             return out;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             out.delete();
-            throw new java.io.InterruptedIOException("Interrupted");
+            throw new java.io.InterruptedIOException(I18n.t("Interrupted"));
         } finally {
             ExportAudioSources.cleanup(sources);
             mixWav.delete();

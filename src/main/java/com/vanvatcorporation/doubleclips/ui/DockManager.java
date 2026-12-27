@@ -408,7 +408,7 @@ public final class DockManager {
 
         Stage st = new Stage(StageStyle.UTILITY);
         if (!MAC) st.initOwner(mainStage); // on macOS an owner would pin the window to the editor's screen, see MAC
-        st.setTitle(p.title);
+        st.setTitle(I18n.t(p.title));
         Scene sc = new Scene(p, w, h);
         if (mainStage.getScene() != null) sc.getStylesheets().addAll(mainStage.getScene().getStylesheets());
         sc.addEventFilter(KeyEvent.KEY_PRESSED, keyFilter);

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui.renderer;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.MotionTrackApply;
 import com.vanvatcorporation.doubleclips.Perspective;
 import com.vanvatcorporation.doubleclips.constants.Constants;
@@ -338,12 +340,12 @@ public final class PreviewGizmo {
 
         if (mode != Mode.NONE && live != null) {
             if (mode == Mode.PIVOT) {
-                info.setText(String.format("Pivot X: %.2f | Pivot Y: %.2f", live.valuePivotX, live.valuePivotY));
+                info.setText(I18n.f("Pivot X: %.2f | Pivot Y: %.2f", live.valuePivotX, live.valuePivotY));
             } else if (mode == Mode.CORNERS) {
                 int corner = draggedHandle < 4 ? draggedHandle : draggedHandle - H_TOP;
                 float[] c = live.perspective();
-                info.setText(String.format("Perspective X: %.2f | Y: %.2f", c[corner * 2], c[corner * 2 + 1]));
-            } else info.setText(String.format("Pos X: %.0f | Pos Y: %.0f%nScale X: %.2f | Scale Y: %.2f | Rot: %.1f",
+                info.setText(I18n.f("Perspective X: %.2f | Y: %.2f", c[corner * 2], c[corner * 2 + 1]));
+            } else info.setText(I18n.f("Pos X: %.0f | Pos Y: %.0f%nScale X: %.2f | Scale Y: %.2f | Rot: %.1f",
                     live.valuePosX, live.valuePosY, live.valueScaleX, live.valueScaleY, live.valueRot));
             info.applyCss();
             info.autosize();

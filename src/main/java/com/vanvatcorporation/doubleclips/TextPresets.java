@@ -73,7 +73,7 @@ public final class TextPresets {
 
     /** The look of a package's text animation as a preset (white when it has none; not finished with {@code withAndroidFields} yet). */
     public static TextStyleData ofPackage(SharedPackage.TextAnimation t) {
-        TextStyleData d = look(t.id, t.name, t.colorHex != null ? t.colorHex : "#FFFFFF",
+        TextStyleData d = look(t.id, t.title(), t.colorHex != null ? t.colorHex : "#FFFFFF",
                 t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f);
         d.author = t.author;
         return d;
@@ -144,6 +144,6 @@ public final class TextPresets {
 
     /** What the style picker shows for a clip's style: the preset's name while the values still match it, else "Custom". */
     public static String labelOf(TextStyleData clipStyle) {
-        return clipStyle.name != null && !clipStyle.name.isEmpty() ? clipStyle.name : "Custom";
+        return clipStyle.name != null && !clipStyle.name.isEmpty() ? clipStyle.name : com.vanvatcorporation.doubleclips.i18n.I18n.t("Custom");
     }
 }

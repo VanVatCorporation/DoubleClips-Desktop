@@ -57,6 +57,11 @@ public final class McpSettings {
     public BooleanProperty mediaAccessProperty() { return mediaAccess; }
     public boolean mediaAccess() { return mediaAccess.get(); }
 
+    /** Files the user picked for an AI: it may use these even without media access. Forgotten when the app closes. */
+    private final java.util.Set<String> picked = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    void letUse(String projectPath, String file) { picked.add(projectPath + "\n" + file); }
+    boolean mayUse(String projectPath, String file) { return mediaAccess() || picked.contains(projectPath + "\n" + file); }
+
     /** The longest side, in pixels, of a frame picture sent to an AI app: 384, 512, 768 or 1024. */
     public int frameSize() {
         int v = prefs.getInt("mcp_frame_size", 768);

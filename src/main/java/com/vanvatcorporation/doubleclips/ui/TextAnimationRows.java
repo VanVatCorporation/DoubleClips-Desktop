@@ -67,7 +67,7 @@ final class TextAnimationRows extends VBox {
         Label label = new Label(I18n.t(titleOf(d)));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Button open = new Button((mixed(d, 0) ? ClipPeers.MIXED : slot == null ? I18n.t("None") : current == null ? slot.type + " (not installed)" : current.name) + "  \u25BE");
+        Button open = new Button((mixed(d, 0) ? ClipPeers.MIXED : slot == null ? I18n.t("None") : current == null ? slot.type + " (not installed)" : current.title()) + "  \u25BE");
         open.setMaxWidth(Double.MAX_VALUE);
         open.setAlignment(Pos.CENTER_LEFT);
         open.setOnAction(e -> openTiles(d));
@@ -97,7 +97,7 @@ final class TextAnimationRows extends VBox {
     private void openTiles(ClipAnimation.Direction d) {
         List<TileGridDialog.Tile> all = new ArrayList<>();
         all.add(tile(d, AnimationChoices.NONE, I18n.t("None"), null));
-        for (SharedPackage.TextAnimation t : SharedPackage.textAnimations(d)) all.add(tile(d, t.id, t.name, t.author));
+        for (SharedPackage.TextAnimation t : SharedPackage.textAnimations(d)) all.add(tile(d, t.id, t.title(), t.author));
         AnimationClip slot = slots.apply(d);
         TileGridDialog.show(getScene() == null ? null : getScene().getWindow(), I18n.t(titleOf(d)),
                 List.of(new TileGridDialog.Section(titleOf(d), all)), mixed(d, 0) ? ClipPeers.MIXED : slot == null ? AnimationChoices.NONE : slot.type, new TileGridDialog.Listener() {

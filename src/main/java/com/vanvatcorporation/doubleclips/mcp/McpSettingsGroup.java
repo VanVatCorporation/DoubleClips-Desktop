@@ -69,7 +69,7 @@ public final class McpSettingsGroup extends VBox {
         HBox statusRow = new HBox(8, statusDot, statusText);
         statusRow.setAlignment(Pos.CENTER_LEFT);
 
-        details.getChildren().addAll(statusRow, connectBlock(), new Separator(), permissionsBlock(), new Separator(), allowedBlock());
+        details.getChildren().addAll(statusRow, connectBlock(), new Separator(), permissionsBlock(), new Separator(), new McpStylesBlock(), new Separator(), allowedBlock());
         details.visibleProperty().bind(settings.enabledProperty());
         details.managedProperty().bind(settings.enabledProperty());
 
@@ -163,7 +163,8 @@ public final class McpSettingsGroup extends VBox {
                         I18n.t("Lets the AI look at the preview picture, so it sees how the video looks, not only the clip list. It uses more of the AI's tokens, and the picture is sent to that AI app."), frames),
                 sizeRow,
                 permissionRow(I18n.t("Let AI see your media files"),
-                        I18n.t("Lets the AI list media on this computer and add it to the timeline. Off by default."), media));
+                        I18n.t("Lets the AI list media on this computer and add it to the timeline. Off by default."), media),
+                muted(I18n.t("Every sensitive action (importing, exporting, moving files, captions, translation) asks you first.")));
     }
 
     private static HBox permissionRow(String title, String description, ToggleSwitch toggle) {
@@ -238,7 +239,7 @@ public final class McpSettingsGroup extends VBox {
         return new VBox(4, l, row);
     }
 
-    private static Button iconButton(org.kordamp.ikonli.Ikon icon, String tip) {
+    static Button iconButton(org.kordamp.ikonli.Ikon icon, String tip) {
         Button b = new Button();
         b.setGraphic(new FontIcon(icon));
         b.getStyleClass().add("button-transparent");
@@ -255,7 +256,7 @@ public final class McpSettingsGroup extends VBox {
         back.play();
     }
 
-    private static Label muted(String text) {
+    static Label muted(String text) {
         Label l = new Label(text);
         l.getStyleClass().add("text-muted");
         l.setStyle("-fx-font-size: 12px;");

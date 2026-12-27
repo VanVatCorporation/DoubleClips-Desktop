@@ -141,6 +141,36 @@ public class SettingsOverlay extends StackPane {
         durationField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitDuration.run(); });
         Label secondsLabel = new Label(I18n.t("s"));
         durationRow.getChildren().addAll(durationField, secondsLabel);
+        // Auto-save, and how long nothing must happen before it (only shown while it is on)
+        HBox autoSaveRow = createSettingRow(I18n.t("Auto-save"),
+                I18n.t("Saves the project by itself. Off: it is saved when you press Save, export it or close it"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignC.CONTENT_SAVE_OUTLINE));
+        ToggleSwitch autoSaveSwitch = new ToggleSwitch();
+        autoSaveSwitch.setId("auto-save");
+        autoSaveSwitch.selectedProperty().bindBidirectional(settings.autoSaveProperty());
+        autoSaveRow.getChildren().add(autoSaveSwitch);
+        HBox idleRow = createSettingRow(I18n.t("Save after"),
+                I18n.t("Seconds without an edit before it saves. Any edit, click or key starts the wait over; playing the timeline doesn't"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignT.TIMER_SAND));
+        TextField idleField = new TextField(formatSeconds(settings.getAutoSaveSeconds()));
+        idleField.setId("auto-save-seconds");
+        idleField.setPrefWidth(90);
+        idleField.setMinWidth(Region.USE_PREF_SIZE);
+        Runnable commitIdle = () -> {
+            try {
+                float v = Float.parseFloat(idleField.getText().trim().replace(',', '.'));
+                if (v > 0f && !Float.isInfinite(v)) settings.setAutoSaveSeconds(v);
+            } catch (NumberFormatException ignored) { }
+            idleField.setText(formatSeconds(settings.getAutoSaveSeconds()));   // shows what was kept
+        };
+        idleField.setOnAction(e -> commitIdle.run());
+        idleField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitIdle.run(); });
+        idleRow.getChildren().addAll(idleField, new Label(I18n.t("s")));
+        VBox idleBox = new VBox(editingGroup.getSpacing(), new Separator(), idleRow);
+        idleBox.visibleProperty().bind(autoSaveSwitch.selectedProperty());
+        idleBox.managedProperty().bind(idleBox.visibleProperty());
+        VBox autoSaveBox = new VBox(autoSaveRow, idleBox);
+        VBox.setMargin(idleBox, new javafx.geometry.Insets(editingGroup.getSpacing(), 0, 0, 0));
         // Import: what a NEW project does with the media it imports (each project has its own switch in the editor's preview options).
         HBox importRow = createSettingRow(I18n.t("Copy imported media into new projects"),
                 I18n.t("On: a copy goes into the project's Clips folder. Off: the project only points at the original file (a moved or deleted file then has to be linked again)"),
@@ -186,13 +216,14 @@ public class SettingsOverlay extends StackPane {
             edgeValue.setText(settings.getEdgeScrollSpeed() + "%");
         });
         edgeRow.getChildren().addAll(edgeSlider, edgeValue);
-        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(), edgeRow);
+        editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(), edgeRow);
 
         VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
         com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);
 
         // --- KEYBOARD SHORTCUTS ---
         VBox shortcutsGroup = createGroup(I18n.t("KEYBOARD SHORTCUTS"));
+        HBox saveRow = createKeybindRow(I18n.t("Save"), I18n.t("Shortcut to save the project"), settings.saveKeybindProperty());
         HBox undoRow = createKeybindRow(I18n.t("Undo"), I18n.t("Shortcut to revert last action"), settings.undoKeybindProperty());
         HBox redoRow = createKeybindRow(I18n.t("Redo"), I18n.t("Shortcut to re-apply reverted action"), settings.redoKeybindProperty());
         HBox deleteRow = createKeybindRow(I18n.t("Delete Clip/Track"), I18n.t("Shortcut to delete selected items"), settings.deleteKeybindProperty());
@@ -206,6 +237,7 @@ public class SettingsOverlay extends StackPane {
         HBox prevFrameRow = createKeybindRow(I18n.t("Previous frame"), I18n.t("Shortcut to move the playhead one frame back"), settings.prevFrameKeybindProperty());
         HBox nextFrameRow = createKeybindRow(I18n.t("Next frame"), I18n.t("Shortcut to move the playhead one frame on"), settings.nextFrameKeybindProperty());
         shortcutsGroup.getChildren().addAll(
+                saveRow, new Separator(),
                 undoRow, new Separator(),
                 redoRow, new Separator(),
                 deleteRow, new Separator(),
@@ -335,7 +367,7 @@ public class SettingsOverlay extends StackPane {
                 boolean on = com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive.client.me().previewThumbnails;
                 javafx.application.Platform.runLater(() -> { sw.setSelected(on); sw.setDisable(false); attachThumbnailsListener(sw); });
             } catch (Exception e) {
-                javafx.application.Platform.runLater(() -> sw.setTooltip(new Tooltip("Couldn't load this setting: " + e.getMessage())));
+                javafx.application.Platform.runLater(() -> sw.setTooltip(new Tooltip(I18n.f("Couldn't load this setting: %s", e.getMessage()))));
             }
         }, "drive-settings-load");
         loader.setDaemon(true);
@@ -350,7 +382,7 @@ public class SettingsOverlay extends StackPane {
                 } catch (Exception e) {
                     javafx.application.Platform.runLater(() -> {      // the server refused: roll back
                         sw.setSelected(was);
-                        new Alert(Alert.AlertType.ERROR, e.getMessage() == null ? "Couldn't save the setting." : e.getMessage()).showAndWait();
+                        new Alert(Alert.AlertType.ERROR, e.getMessage() == null ? I18n.t("Couldn't save the setting.") : e.getMessage()).showAndWait();
                     });
                 }
             }, "drive-settings-save");
@@ -463,7 +495,7 @@ public class SettingsOverlay extends StackPane {
                     // Two actions on one shortcut would make one of them unreachable: refuse and say which.
                     String clash = findConflict(combo, bindProperty);
                     if (clash != null) {
-                        keyBtn.setText("Used by " + clash);
+                        keyBtn.setText(I18n.f("Used by %s", clash));
                         javafx.animation.PauseTransition back = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(1.6));
                         back.setOnFinished(ev -> keyBtn.setText(formatForDisplay(bindProperty.get())));
                         back.play();

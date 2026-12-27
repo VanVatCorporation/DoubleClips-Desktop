@@ -488,8 +488,8 @@ public final class CaptionsPanel extends VBox {
         List<TileGridDialog.Tile> myTiles = new ArrayList<>();
         for (TextStyleData d : mine) myTiles.add(tileOf.apply(d));
         List<TileGridDialog.Section> sections = new ArrayList<>();
-        sections.add(new TileGridDialog.Section("Styles", builtInTiles));
-        if (!myTiles.isEmpty()) sections.add(new TileGridDialog.Section("My styles", myTiles));
+        sections.add(new TileGridDialog.Section(I18n.t("Styles"), builtInTiles));
+        if (!myTiles.isEmpty()) sections.add(new TileGridDialog.Section(I18n.t("My styles"), myTiles));
 
         TileGridDialog.show(host.window(), I18n.t("Text style"), sections, chosenPreset.id, new TileGridDialog.Listener() {
             @Override public void onPick(TileGridDialog.Tile tile) {
@@ -537,22 +537,71 @@ public final class CaptionsPanel extends VBox {
         setStatus(I18n.t("Canceling\u2026"), false);
     }
 
+    /** What one run listens to and makes. */
+    public static final class Job {
+        /** Spoken language and the one to translate to (codes); null = detect it / don't translate. */
+        public String language, translateTo;
+        public boolean bothLines, replaceOld;
+        /** 0 = by sentence. */
+        public int wordsPerClip;
+        /** Empty = the whole timeline. */
+        public final List<Clip> sound = new ArrayList<>();
+        /** A text clip the captions look like; null = the text style chosen in the panel. */
+        public Clip look;
+    }
+
+    /** Hears how a run ended (FX thread): "done", "cancelled" or "failed", what the panel says about it, the captions, the credits spent. */
+    public interface Ended { void ended(String outcome, String message, List<Clip> captions, double charged); }
+
+    private Ended onEnded;
+
+    public SttClient client() { return stt; }
+    public boolean isRunning() { return running; }
+    public String runStatus() { return status.getText() + (progress.getProgress() > 0 ? " " + Math.round(progress.getProgress() * 100) + "%" : ""); }
+    public void cancelRun() { if (running) requestCancel(); }
+
+    /** {start, end} of what the job listens to; {-1, -1} = nothing. */
+    public double[] rangeOf(Job job) {
+        if (!job.sound.isEmpty()) return CaptionAudio.rangeOf(job.sound);
+        float end = host.timeline().duration;
+        return end > 0 ? new double[]{0, end} : new double[]{-1, -1};
+    }
+
+    /** What the job costs, about, in credits. */
+    public static double estimate(Job job, double seconds, SttClient.Me m) {
+        return SttPricing.estimate(seconds, m.creditsPerAudioMinute, m.minBilledSeconds, m.autoDetectSurchargeCredits, m.wordTimestampsMultiplier,
+                job.language == null, job.wordsPerClip > 0 && job.translateTo == null, m.translateCreditsPerAudioMinute, job.translateTo != null);
+    }
+
     private void generate() {
+        Job job = new Job();
+        job.language = languageCode();
+        job.translateTo = translateCode();
+        job.wordsPerClip = wordsPerClip();
+        job.bothLines = job.translateTo != null && keepOriginal.isSelected();
+        job.replaceOld = deleteOld.isSelected();
+        job.sound.addAll(audioPick.picks());
+        job.look = lookPick.picks().isEmpty() ? null : lookPick.picks().get(0);
+        run(job, null);
+    }
+
+    /** Starts a run: the panel shows it, the user can cancel it there. {@code ended} may be null. */
+    public void run(Job wanted, Ended ended) {
         if (running) return;
-        double[] r = currentRange();
+        double[] r = rangeOf(wanted);
         if (r[1] < 0) return;
+        onEnded = ended;
         final double rangeStart = r[0], rangeEnd = r[1];
-        final String code = languageCode();
-        final String target = translateCode();                    // null = no translation
-        final int perClip = wordsPerClip();
-        final boolean bothLines = target != null && keepOriginal.isSelected();
-        final boolean replaceOld = deleteOld.isSelected();
+        final String code = wanted.language;
+        final String target = wanted.translateTo;                    // null = no translation
+        final int perClip = wanted.wordsPerClip;
+        final boolean bothLines = wanted.bothLines;
+        final boolean replaceOld = wanted.replaceOld;
         final Timeline source = host.timeline();
-        final List<Clip> chosen = audioPick.picks();
+        final List<Clip> chosen = wanted.sound;
         final Timeline mix = chosen.isEmpty() ? source : CaptionAudio.onlyClips(source, identitySet(chosen));
-        // The look is fixed NOW, so editing the clip while the job runs changes nothing.
-        final List<Clip> look = lookPick.picks();
-        final Clip lookClip = look.isEmpty() ? null : new Clip(look.get(0));
+        // The look is fixed NOW, so editing the clip while the wanted runs changes nothing.
+        final Clip lookClip = wanted.look == null ? null : new Clip(wanted.look);
         final TextStyleData lookPreset = chosenPreset;
         final VideoSettings settings = host.videoSettings();
         final ProjectData project = host.project();
@@ -714,6 +763,7 @@ public final class CaptionsPanel extends VBox {
         ui(() -> {
             String message;
             boolean error = false;
+            List<Clip> made = new ArrayList<>();
             if (canceled) {
                 message = I18n.t("Canceled. The part that was not processed is refunded.");
             } else if (failure != null) {
@@ -750,6 +800,7 @@ public final class CaptionsPanel extends VBox {
                         clips.add(makeClip(spec, spec.text, group, lookClip, lookPreset));
                     }
                     host.placeCaptions(clips, replaceOld);
+                    made.addAll(clips);
                     message = String.format(I18n.t("%d captions added"), clips.size())
                             + (detected != null && !detected.isEmpty() ? " \u2022 " + detected : "")
                             + (useTranslation ? " \u2192 " + target : "")
@@ -772,6 +823,9 @@ public final class CaptionsPanel extends VBox {
             setStatus(message, error);
             loadMe();
             refreshState();
+            Ended told = onEnded;
+            onEnded = null;
+            if (told != null) told.ended(canceled ? "cancelled" : error && made.isEmpty() ? "failed" : "done", message, made, charged);
         });
     }
 

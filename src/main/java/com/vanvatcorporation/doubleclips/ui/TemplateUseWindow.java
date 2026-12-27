@@ -103,18 +103,18 @@ public final class TemplateUseWindow extends Stage {
     private final Label sectionHint = new Label();
     private final FlowPane tiles = new FlowPane(16, 14);
     private final HBox importingRow = new HBox(8);
-    private final Button backBtn = AppUi.button("Back to groups", MaterialDesignC.CHEVRON_LEFT, false);
-    private final Button nextBtn = AppUi.button("Next: check every clip", null, true);
-    private final Button exportBtn = AppUi.button("Export", null, true);
+    private final Button backBtn = AppUi.button(I18n.t("Back to groups"), MaterialDesignC.CHEVRON_LEFT, false);
+    private final Button nextBtn = AppUi.button(I18n.t("Next: check every clip"), null, true);
+    private final Button exportBtn = AppUi.button(I18n.t("Export"), null, true);
     /** Opens the filled template in the editor as a project (only when the author lets viewers edit it). */
-    private final Button editBtn = AppUi.button("Edit", null, false);
+    private final Button editBtn = AppUi.button(I18n.t("Edit"), null, false);
 
     private TemplateUseWindow(TemplateData data) {
         this.data = data;
         this.model = new TemplateUseModel(data.getTemplateClipCount(), this::appendLog);
 
         // ---- header
-        Label title = new Label(data.getTemplateTitle() == null || data.getTemplateTitle().isEmpty() ? "Use template" : data.getTemplateTitle());
+        Label title = new Label(data.getTemplateTitle() == null || data.getTemplateTitle().isEmpty() ? I18n.t("Use template") : data.getTemplateTitle());
         title.getStyleClass().add("storage-dialog-title");
         subtitle.getStyleClass().add("storage-subtitle");
         Region spacer = new Region();
@@ -160,7 +160,7 @@ public final class TemplateUseWindow extends Stage {
         logArea.setEditable(false);
         logArea.setWrapText(true);
         logArea.setPrefRowCount(7);
-        TitledPane logPane = new TitledPane("Log", logArea);
+        TitledPane logPane = new TitledPane(I18n.t("Log"), logArea);
         logPane.setExpanded(false);
 
         VBox content = new VBox(16, banner, card, contentCard, logPane);
@@ -199,7 +199,7 @@ public final class TemplateUseWindow extends Stage {
 
     private void loadTimeline() {
         if (data.getTemplateTimelineLink().isEmpty()) {
-            timelineProblem = "This template has no timeline (it is an older template), so it can only be rendered with FFmpeg.";
+            timelineProblem = I18n.t("This template has no timeline (it is an older template), so it can only be rendered with FFmpeg.");
             render();
             return;
         }
@@ -214,7 +214,7 @@ public final class TemplateUseWindow extends Stage {
                 });
             } catch (IOException | RuntimeException e) {
                 Platform.runLater(() -> {
-                    timelineProblem = "The template's timeline couldn't be loaded: " + e.getMessage();
+                    timelineProblem = I18n.f("The template's timeline couldn't be loaded: %s", e.getMessage());
                     appendLog(timelineProblem);
                     render();
                 });
@@ -263,14 +263,14 @@ public final class TemplateUseWindow extends Stage {
 
         double seconds = info == null ? 0 : info.duration;
         subtitle.setText(info == null && timelineProblem == null ? "Loading the template\u2026"
-                : String.format(Locale.ROOT, "%d replaceable clip%s \u00b7 %.1fs", model.slots.size(), model.slots.size() == 1 ? "" : "s", seconds));
+                : I18n.f(model.slots.size() == 1 ? "%d replaceable clip \u00b7 %.1fs" : "%d replaceable clips \u00b7 %.1fs", model.slots.size(), seconds));
 
         backBtn.setVisible(!groupsStage && model.hasGroups());
         backBtn.setManaged(backBtn.isVisible());
         exportBtn.setVisible(!groupsStage);
         exportBtn.setManaged(!groupsStage);
         exportBtn.setDisable(busy || info == null || timelineProblem != null);
-        exportBtn.setText(preparing ? "Preparing\u2026" : "Export");
+        exportBtn.setText(I18n.t(preparing ? "Preparing\u2026" : "Export"));
         editBtn.setVisible(!groupsStage && data.isEditable());
         editBtn.setManaged(editBtn.isVisible());
         editBtn.setDisable(busy || info == null || timelineProblem != null);
@@ -282,20 +282,18 @@ public final class TemplateUseWindow extends Stage {
         renderContent(groupsStage, busy);
         tiles.getChildren().clear();
         if (model.slots.isEmpty()) {
-            sectionTitle.setText(timelineProblem != null ? "Nothing to fill" : "Loading\u2026");
-            sectionHint.setText(timelineProblem != null ? "" : "The clips of this template appear here in a moment.");
+            sectionTitle.setText(I18n.t(timelineProblem != null ? "Nothing to fill" : "Loading\u2026"));
+            sectionHint.setText(I18n.t(timelineProblem != null ? "" : "The clips of this template appear here in a moment."));
             return;
         }
         if (groupsStage) {
             sectionTitle.setText(I18n.t("Choose your media"));
-            sectionHint.setText("Clips with the same coloured dot use the same media: choose it once. You can give single clips their own media on the next step. "
-                    + "Select several files at once to fill the next tiles in a row.");
+            sectionHint.setText(I18n.t("Clips with the same coloured dot use the same media: choose it once. You can give single clips their own media on the next step. Select several files at once to fill the next tiles in a row."));
             List<TemplateUseModel.Entry> entries = model.entries();
             for (int i = 0; i < entries.size(); i++) tiles.getChildren().add(entryTile(i, entries.get(i)));
         } else {
             sectionTitle.setText(I18n.t("Clips"));
-            sectionHint.setText("Click a clip to choose other media for it (select several files to fill the next clips). "
-                    + "Right-click a clip for Properties and Remove. The pencil trims a video.");
+            sectionHint.setText(I18n.t("Click a clip to choose other media for it (select several files to fill the next clips). Right-click a clip for Properties and Remove. The pencil trims a video."));
             for (int i = 0; i < model.slots.size(); i++) tiles.getChildren().add(clipTile(i));
         }
     }
@@ -309,7 +307,7 @@ public final class TemplateUseWindow extends Stage {
         if (!show) return;
         contentCard.setDisable(busy || importing);
         if (!content.texts.isEmpty()) {
-            contentCard.getChildren().add(contentTitle("Text"));
+            contentCard.getChildren().add(contentTitle(I18n.t("Text")));
             for (TemplateContent.Text t : content.texts) {
                 String when = TemplateContentDialogs.time(t.start) + " \u2013 " + TemplateContentDialogs.time(t.start + t.duration);
                 contentCard.getChildren().add(contentRow(t.number, t.isRemoved() ? I18n.t("Removed") : t.text.trim().replace('\n', ' '), when, t.isChanged(),
@@ -317,7 +315,7 @@ public final class TemplateUseWindow extends Stage {
             }
         }
         if (!content.sounds.isEmpty()) {
-            contentCard.getChildren().add(contentTitle("Sound"));
+            contentCard.getChildren().add(contentTitle(I18n.t("Sound")));
             for (TemplateContent.Sound s : content.sounds) {
                 String part = TemplateContentDialogs.time(s.windowStart) + " \u2013 " + TemplateContentDialogs.time(s.playsUntil());
                 if (s.isShort() && s.fix != null) part += ", " + I18n.t(s.fix == TemplateContent.SoundFix.LOOP ? "repeats" : "then silence");
@@ -454,8 +452,8 @@ public final class TemplateUseWindow extends Stage {
 
         if (slot.isFilled()) {
             Label length = new Label(slot.kind == TemplateUseModel.Kind.VIDEO
-                    ? String.format(Locale.ROOT, "%.1fs", slot.trimmedLength())
-                    : (slot.targetDuration > 0 ? String.format(Locale.ROOT, "%.1fs", slot.targetDuration) : "photo"));
+                    ? I18n.f("%.1fs", slot.trimmedLength())
+                    : (slot.targetDuration > 0 ? I18n.f("%.1fs", slot.targetDuration) : I18n.t("photo")));
             length.getStyleClass().add("tpl-pill");
             StackPane.setAlignment(length, Pos.BOTTOM_LEFT);
             StackPane.setMargin(length, new Insets(0, 0, 8, 8));
@@ -557,13 +555,13 @@ public final class TemplateUseWindow extends Stage {
     private void choose(int index, boolean tileMode) {
         if (importing) return;
         FileChooser chooser = new FileChooser();
-        chooser.setTitle(tileMode ? "Choose media for tile " + (index + 1) : "Choose media for clip " + (index + 1));
+        chooser.setTitle(tileMode ? I18n.f("Choose media for tile %s", index + 1) : I18n.f("Choose media for clip %s", index + 1));
         Set<String> all = new TreeSet<>(VIDEO_EXT);
         all.addAll(IMAGE_EXT);
         chooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Photos and videos", patterns(all)),
-                new FileChooser.ExtensionFilter("Videos", patterns(VIDEO_EXT)),
-                new FileChooser.ExtensionFilter("Photos", patterns(IMAGE_EXT)));
+                new FileChooser.ExtensionFilter(I18n.t("Photos and videos"), patterns(all)),
+                new FileChooser.ExtensionFilter(I18n.t("Videos"), patterns(VIDEO_EXT)),
+                new FileChooser.ExtensionFilter(I18n.t("Photos"), patterns(IMAGE_EXT)));
         List<File> picked = chooser.showOpenMultipleDialog(this);
         if (picked == null || picked.isEmpty()) return;
 
@@ -577,7 +575,7 @@ public final class TemplateUseWindow extends Stage {
                 try {
                     answers.put(f, readMedia(f));
                 } catch (IOException | RuntimeException e) {
-                    answers.put(f, new IOException(e.getMessage() == null ? "unreadable" : e.getMessage()));
+                    answers.put(f, new IOException(e.getMessage() == null ? I18n.t("unreadable") : e.getMessage()));
                 }
             }
             TemplateUseModel.MediaReader reader = f -> {
@@ -606,14 +604,14 @@ public final class TemplateUseWindow extends Stage {
     /** What a picked file is: a video (with its length), a photo, or a reason it can't be used. Blocking (ffmpeg for a video). */
     private static TemplateUseModel.Media readMedia(File file) throws IOException {
         String ext = extensionOf(file);
-        if (!file.isFile()) throw new IOException("the file is missing");
-        if (IMAGE_EXT.contains(ext)) return new TemplateUseModel.Media(false, 0, ext.toUpperCase(Locale.ROOT) + " image");
+        if (!file.isFile()) throw new IOException(I18n.t("the file is missing"));
+        if (IMAGE_EXT.contains(ext)) return new TemplateUseModel.Media(false, 0, ext.toUpperCase(Locale.ROOT) + " " + I18n.t("image"));
         if (VIDEO_EXT.contains(ext)) {
             MediaHelper.MediaInfo m = MediaHelper.probeMediaInfo(file.getPath());
-            if (!m.hasVideo) throw new IOException("it has no video in it");
-            return new TemplateUseModel.Media(true, m.duration, ext.toUpperCase(Locale.ROOT) + " video");
+            if (!m.hasVideo) throw new IOException(I18n.t("it has no video in it"));
+            return new TemplateUseModel.Media(true, m.duration, ext.toUpperCase(Locale.ROOT) + " " + I18n.t("video"));
         }
-        throw new IOException("a ." + ext + " file is not a photo or video DoubleClips can use");
+        throw new IOException(I18n.f("a .%s file is not a photo or video DoubleClips can use", ext));
     }
 
     // ================================================================================== export
@@ -629,12 +627,12 @@ public final class TemplateUseWindow extends Stage {
     private void startExport(boolean asProject) {
         if (preparing || activeExport != null) return;
         if (timelineProblem != null || info == null) {
-            alert(Alert.AlertType.INFORMATION, I18n.t("The template isn't ready"), timelineProblem != null ? timelineProblem : "Its timeline is still loading.");
+            alert(Alert.AlertType.INFORMATION, I18n.t("The template isn't ready"), timelineProblem != null ? timelineProblem : I18n.t("Its timeline is still loading."));
             return;
         }
         List<Integer> missing = model.missing();
         if (!missing.isEmpty()) {
-            alert(Alert.AlertType.INFORMATION, I18n.t("Every clip needs media"), "Still empty: clip " + missing.toString().replaceAll("[\\[\\]]", "") + ".");
+            alert(Alert.AlertType.INFORMATION, I18n.t("Every clip needs media"), I18n.f("Still empty: clip %s.", missing.toString().replaceAll("[\\[\\]]", "")));
             return;
         }
 
@@ -656,7 +654,7 @@ public final class TemplateUseWindow extends Stage {
                 Platform.runLater(() -> prepareFailed(e.getMessage()));
             } catch (RuntimeException e) {
                 e.printStackTrace();
-                Platform.runLater(() -> prepareFailed("Something went wrong while preparing the template: " + e));
+                Platform.runLater(() -> prepareFailed(I18n.f("Something went wrong while preparing the template: %s", e)));
             }
         }, "TemplateUsePrepare");
         t.setDaemon(true);

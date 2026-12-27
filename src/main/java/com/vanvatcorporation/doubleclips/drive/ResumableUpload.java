@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -37,7 +39,7 @@ public final class ResumableUpload {
             long offset = session.received;
             int attempts = 0;
             while (offset < size) {
-                if (cancel != null && cancel.get()) throw new CancellationException("Upload stopped.");
+                if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Upload stopped."));
                 int length = (int) Math.min(buf.length, size - offset);
                 raf.seek(offset);
                 raf.readFully(buf, 0, length);
@@ -52,14 +54,14 @@ public final class ResumableUpload {
                 } catch (DriveError e) {
                     throw e;                       // a real answer (quota, forbidden, daily limit ...)
                 } catch (IOException e) {
-                    if (cancel != null && cancel.get()) throw new CancellationException("Upload stopped.");
+                    if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Upload stopped."));
                     if (++attempts > MAX_ATTEMPTS) throw e;
                     try { Thread.sleep(attempts * 800L); }
                     catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw new java.io.InterruptedIOException("Interrupted"); }
                     offset = client.uploadReceived(session.uploadId);
                 }
             }
-            if (cancel != null && cancel.get()) throw new CancellationException("Upload stopped.");
+            if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Upload stopped."));
             return client.completeUpload(session.uploadId);
         } catch (IOException | RuntimeException e) {
             client.cancelUpload(session.uploadId);

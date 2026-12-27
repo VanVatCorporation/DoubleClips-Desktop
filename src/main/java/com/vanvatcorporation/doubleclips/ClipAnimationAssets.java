@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.storage.StorageHelper;
 
 import java.io.ByteArrayOutputStream;
@@ -209,7 +211,7 @@ public final class ClipAnimationAssets {
         try (InputStream in = new FileInputStream(zipFile)) {
             return ClipAnimationPacks.install(packsDir(), in);
         } catch (IOException e) {
-            throw new ClipAnimationPacks.PackException("Couldn't read that file: " + e.getMessage());
+            throw new ClipAnimationPacks.PackException(I18n.f("Couldn't read that file: %s", e.getMessage()));
         }
     }
 

@@ -294,7 +294,7 @@ final class ClipPresetsPanel {
     private void export(ClipPresetLibrary.Entry entry) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Export to a file..."));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         chooser.setInitialFileName(ClipPresetLibrary.fileName(entry.preset.name));
         File file = chooser.showSaveDialog(host.window());
         if (file == null) return;
@@ -309,7 +309,7 @@ final class ClipPresetsPanel {
     void importFiles() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Import presets"));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         List<File> files = chooser.showOpenMultipleDialog(host.window());
         if (files == null) return;
         for (File f : files) {

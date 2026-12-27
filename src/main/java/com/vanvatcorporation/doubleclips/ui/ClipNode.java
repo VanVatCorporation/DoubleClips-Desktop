@@ -677,7 +677,7 @@ public class ClipNode extends Pane {
             knot.getStyleClass().add("keyframe-knot");
             // Which properties this keyframe belongs to ("All", or e.g. "Pos X, Scale Y").
             javafx.scene.control.Tooltip.install(knot, new javafx.scene.control.Tooltip(
-                    String.format("Keyframe at %.2fs - %s", kf.getLocalTime(), kf.channelSummary())));
+                    I18n.f("Keyframe at %.2fs - %s", kf.getLocalTime(), kf.channelSummary())));
 
             // Tag so we can identify and remove these later
             knot.setUserData(kf);
@@ -796,7 +796,7 @@ public class ClipNode extends Pane {
                     what.append(p == null ? raw : p.titleFor(mask.shape));
                 }
                 javafx.scene.control.Tooltip.install(knot, new javafx.scene.control.Tooltip(
-                        String.format("Mask %d keyframe at %.2fs - %s", maskIndex + 1, key.time, what)));
+                        I18n.f("Mask %d keyframe at %.2fs - %s", maskIndex + 1, key.time, what)));
                 knot.setLayoutX(key.time * pixelsPerSecond - size / 2.0);
                 knot.setLayoutY(Math.max(0, h - 14) - size / 2.0);
 

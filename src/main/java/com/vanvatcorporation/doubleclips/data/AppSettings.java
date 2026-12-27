@@ -42,6 +42,12 @@ public class AppSettings {
     public static final float DEFAULT_FAST_SPEEDUP = 30f;
     private final javafx.beans.property.FloatProperty fastSpeedup = new javafx.beans.property.SimpleFloatProperty();
 
+    /** Auto-save: the project is written once nothing was done for {@link #getAutoSaveSeconds} after an edit (see AutoSaver). */
+    public static final float DEFAULT_AUTO_SAVE_SECONDS = 3f, MIN_AUTO_SAVE_SECONDS = 1f, MAX_AUTO_SAVE_SECONDS = 600f;
+    private final BooleanProperty autoSave = new SimpleBooleanProperty(true);
+    private final javafx.beans.property.FloatProperty autoSaveSeconds = new javafx.beans.property.SimpleFloatProperty();
+
+    private final StringProperty saveKeybind = new SimpleStringProperty();
     private final StringProperty deleteKeybind = new SimpleStringProperty();
     private final StringProperty selectAllKeybind = new SimpleStringProperty();
     private final StringProperty undoKeybind = new SimpleStringProperty();
@@ -71,6 +77,9 @@ public class AppSettings {
         previewQuality.set(normalQuality(prefs.get("preview_quality", "high")));
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
         fastSpeedup.set(clampFastSpeedup(prefs.getFloat("fast_speedup", DEFAULT_FAST_SPEEDUP)));
+        autoSave.set(prefs.getBoolean("auto_save", true));
+        autoSaveSeconds.set(clampAutoSaveSeconds(prefs.getFloat("auto_save_seconds", DEFAULT_AUTO_SAVE_SECONDS)));
+        saveKeybind.set(prefs.get("save_keybind", "Shortcut+S"));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
         selectAllKeybind.set(prefs.get("select_all_keybind", "Shortcut+A"));
         undoKeybind.set(prefs.get("undo_keybind", "Shortcut+Z"));
@@ -99,6 +108,9 @@ public class AppSettings {
         edgeScrollSpeed.set(clampEdgeScrollSpeed(prefs.getInt("edge_scroll_speed", DEFAULT_EDGE_SCROLL_SPEED)));
         edgeScrollSpeed.addListener((obs, oldVal, newVal) -> prefs.putInt("edge_scroll_speed", newVal.intValue()));
         fastSpeedup.addListener((obs, oldVal, newVal) -> prefs.putFloat("fast_speedup", newVal.floatValue()));
+        autoSave.addListener((obs, oldVal, newVal) -> prefs.putBoolean("auto_save", newVal));
+        autoSaveSeconds.addListener((obs, oldVal, newVal) -> prefs.putFloat("auto_save_seconds", newVal.floatValue()));
+        saveKeybind.addListener((obs, oldVal, newVal) -> prefs.put("save_keybind", newVal));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
         undoKeybind.addListener((obs, oldVal, newVal) -> prefs.put("undo_keybind", newVal));
@@ -231,6 +243,18 @@ public class AppSettings {
     public String getSelectAllKeybind() { return selectAllKeybind.get(); }
     public void setSelectAllKeybind(String value) { selectAllKeybind.set(value); }
     public StringProperty selectAllKeybindProperty() { return selectAllKeybind; }
+
+    public boolean isAutoSave() { return autoSave.get(); }
+    public BooleanProperty autoSaveProperty() { return autoSave; }
+    public float getAutoSaveSeconds() { return autoSaveSeconds.get(); }
+    public void setAutoSaveSeconds(float value) { autoSaveSeconds.set(clampAutoSaveSeconds(value)); }
+    public javafx.beans.property.FloatProperty autoSaveSecondsProperty() { return autoSaveSeconds; }
+    public static float clampAutoSaveSeconds(float v) {
+        return Float.isNaN(v) ? DEFAULT_AUTO_SAVE_SECONDS : Math.max(MIN_AUTO_SAVE_SECONDS, Math.min(MAX_AUTO_SAVE_SECONDS, v));
+    }
+
+    public String getSaveKeybind() { return saveKeybind.get(); }
+    public StringProperty saveKeybindProperty() { return saveKeybind; }
 
     public String getUndoKeybind() { return undoKeybind.get(); }
     public void setUndoKeybind(String value) { undoKeybind.set(value); }

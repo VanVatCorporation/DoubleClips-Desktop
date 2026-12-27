@@ -179,7 +179,7 @@ public final class TemplateCustomGroupWindow extends Stage {
 
         Label number = new Label(String.valueOf(item.number));
         number.getStyleClass().add("tpl-pill");
-        Label length = new Label(String.format(Locale.ROOT, "%.1fs", item.duration));
+        Label length = new Label(I18n.f("%.1fs", item.duration));
         length.getStyleClass().add("tpl-pill");
         FontIcon check = new FontIcon(isSelected ? MaterialDesignC.CHECK_CIRCLE : MaterialDesignC.CIRCLE_OUTLINE);
         check.setIconSize(20);

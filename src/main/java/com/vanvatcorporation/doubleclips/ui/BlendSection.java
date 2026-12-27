@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode;
 import com.vanvatcorporation.doubleclips.data.editing.ClipType;
@@ -40,7 +42,7 @@ final class BlendSection {
             ImageView picture = new ImageView(pictureOf(mode));
             picture.setFitWidth(TILE_W);
             picture.setFitHeight(TILE_H);
-            Label caption = new Label(mode.title);
+            Label caption = new Label(I18n.t(mode.title));
             caption.setStyle("-fx-font-size: 10px; -fx-text-fill: " + (on ? "white" : "#b8b8c0") + ";"
                     + (on ? " -fx-font-weight: bold;" : ""));
             VBox tile = new VBox(4, picture, caption);
@@ -51,8 +53,7 @@ final class BlendSection {
             tile.setOnMouseClicked(e -> peers.each(clip, c -> choose(c, mode)));
             grid.getChildren().add(tile);
         }
-        Label note = new Label("A blend mode mixes the clip with whatever is drawn below it, on lower tracks. "
-                + "A clip with nothing below it is shown normally. Opacity still applies.");
+        Label note = new Label(I18n.t("A blend mode mixes the clip with whatever is drawn below it, on lower tracks. A clip with nothing below it is shown normally. Opacity still applies."));
         note.setWrapText(true);
         note.setStyle("-fx-font-size: 10px; -fx-text-fill: #8a8a92;");
         return new VBox(8, grid, note);

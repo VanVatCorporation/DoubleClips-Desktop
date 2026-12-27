@@ -271,7 +271,7 @@ final class SpeedSection {
                 g.strokeOval(x - r, y - r, 2 * r, 2 * r);
             }
             duration.setText(String.format(Locale.US, I18n.t("Duration %.1fs → %.1fs"), footage, curve.playedSeconds(footage)));
-            value.setText(picked >= 0 && picked < curve.count() ? String.format(Locale.US, "%.1fx", curve.y(picked)) : "");
+            value.setText(picked >= 0 && picked < curve.count() ? I18n.f("%.1fx", curve.y(picked)) : "");
             remove.setDisable(picked <= 0 || picked >= curve.count() - 1);
         }
     }

@@ -84,13 +84,13 @@ final class ProcessingBadge extends VBox {
             chevron.setText(expanded ? "\u25B4" : "\u25BE");
             if (expanded) {
                 for (ClipProcessingTracker.Job job : running) {
-                    Label row = new Label(clipName(job) + " \u00B7 " + job.feature + "  " + ClipProcessingTracker.percent(job.progress()));
+                    Label row = new Label(clipName(job) + " \u00B7 " + I18n.t(job.feature) + "  " + ClipProcessingTracker.percent(job.progress()));
                     row.setStyle("-fx-text-fill: #D5D7DD; -fx-font-size: 11px;");
                     list.getChildren().add(row);
                 }
             }
         } else if (done != null) {
-            title.setText(done.feature + " applied");
+            title.setText(I18n.f("%s applied", I18n.t(done.feature)));
             expanded = false;
             hideDone.playFromStart(); // looks again when the message has been shown long enough
         } else {

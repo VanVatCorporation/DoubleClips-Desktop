@@ -50,6 +50,8 @@ public class DoubleClipsDesktop extends Application {
     public void start(Stage stage) {
         instance = this;
         this.primaryStage = stage;
+        com.vanvatcorporation.doubleclips.manager.FreezeWatch.start(javafx.application.Platform::runLater, Thread.currentThread());
+        TextLayoutEngine.startGraphics();   // before anything works in the background
         com.vanvatcorporation.doubleclips.mcp.McpServer.get().install();   // starts only if the user turned MCP on in Settings
 
 
@@ -90,7 +92,7 @@ public class DoubleClipsDesktop extends Application {
         scene.getStylesheets().add(styleSheet);
 
         stage.setScene(scene);
-        stage.setTitle("DoubleClips Desktop");
+        stage.setTitle(I18n.t("DoubleClips Desktop"));
 
         stage.setOnCloseRequest(event -> {
             if (isGlobalProcessing) {
@@ -115,6 +117,7 @@ public class DoubleClipsDesktop extends Application {
             // Build and show the real layout
             rootLayer.getChildren().setAll(createMainLayout());
             AppLinks.setOpener(this::openLink);     // "Open in OpenEditz" on the web
+            EditorPreload.start();
             
             // Large assets like icons can be loaded last
             try {
@@ -159,6 +162,7 @@ public class DoubleClipsDesktop extends Application {
      */
     @Override
     public void stop() {
+        com.vanvatcorporation.doubleclips.ui.EditorWindow.saveOpenEditors();
         AppShutdown.shutdownAndExit(0);
     }
 
@@ -169,9 +173,47 @@ public class DoubleClipsDesktop extends Application {
 
     public void openEditor(com.vanvatcorporation.doubleclips.data.ProjectData project) {
         if (project.isCreator()) { openCreator(project); return; }
-        primaryStage.hide();
-        com.vanvatcorporation.doubleclips.ui.EditorWindow editor = new com.vanvatcorporation.doubleclips.ui.EditorWindow(project);
-        editor.show();
+        openEditor(project, null);
+    }
+
+    private boolean opening;
+
+    /**
+     * Opens a project. Its files are read in the background and the main window stays, saying so, until the editor is there.
+     * @param opened gets the editor once it shows, or null
+     */
+    public void openEditor(com.vanvatcorporation.doubleclips.data.ProjectData project, java.util.function.Consumer<com.vanvatcorporation.doubleclips.ui.EditorWindow> opened) {
+        if (opening) return;    // a second click while the first project opens
+        opening = true;
+        Label text = new Label(I18n.f("Opening %s…", project.getProjectTitle()));
+        text.setStyle("-fx-font-size: 16px; -fx-text-fill: white;");
+        StackPane cover = new StackPane(text);
+        cover.setStyle("-fx-background-color: rgba(0,0,0,0.6);");
+        showOverlay(cover);
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            var files = com.vanvatcorporation.doubleclips.data.ProjectRepository.getInstance();
+            return java.util.Map.entry(files.loadTimeline(project), files.loadVideoSettings(project));
+        }, work -> { Thread t = new Thread(work, "project-reader"); t.setDaemon(true); t.start(); })
+        .whenComplete((read, failure) -> javafx.application.Platform.runLater(() -> new javafx.animation.AnimationTimer() {
+            private int frames;
+            @Override public void handle(long now) {
+                if (++frames < 3) return;       // the cover is on screen: making the editor keeps the window busy for a moment
+                stop();
+                try {
+                    if (failure != null) throw new IllegalStateException(failure);
+                    var editor = new com.vanvatcorporation.doubleclips.ui.EditorWindow(project, read.getKey(), read.getValue());
+                    editor.show();
+                    primaryStage.hide();
+                    if (opened != null) opened.accept(editor);
+                } catch (RuntimeException e) {
+                    com.vanvatcorporation.doubleclips.manager.LoggingManager.LogExceptionToNoteOverlay(null, e);
+                    if (primaryStage.isShowing()) couldNotOpen("The project couldn't be opened", String.valueOf(e.getMessage()));
+                } finally {
+                    opening = false;
+                    hideOverlay(cover);
+                }
+            }
+        }.start()));
     }
 
     public void closeEditor(Stage editorStage) {

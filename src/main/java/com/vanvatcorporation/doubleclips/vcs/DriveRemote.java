@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.drive.DriveError;
 import com.vanvatcorporation.doubleclips.drive.DriveNode;
 import com.vanvatcorporation.doubleclips.drive.OpenEditzClient;
@@ -51,7 +53,7 @@ public final class DriveRemote implements RemoteStorage {
         if (linkedId != null) {
             linked = folders.get("");
             if (linked == null) linked = client.project(linkedId);
-            if (linked == null && shared) throw new DriveError(404, "not_shared", "This project is no longer shared with you.");
+            if (linked == null && shared) throw new DriveError(404, "not_shared", I18n.t("This project is no longer shared with you."));
         }
         if (linked != null) {
             folders.put("", linked);
@@ -111,7 +113,7 @@ public final class DriveRemote implements RemoteStorage {
 
     @Override public void readTo(String path, File dest) throws IOException {
         DriveNode n = fileNode(path);
-        if (n == null) throw new DriveError(404, "not_found", "Not found in the remote: " + path);
+        if (n == null) throw new DriveError(404, "not_found", I18n.f("Not found in the remote: %s", path));
         client.downloadTo(n, dest, null, null);
     }
 
@@ -127,10 +129,10 @@ public final class DriveRemote implements RemoteStorage {
         DriveNode dir = folder(dirOf(path), true);
         DriveNode existing = null;
         for (DriveNode n : client.list(dir)) if (!n.isFolder && n.name.equals(leafOf(path))) { existing = n; break; }
-        if ("none".equals(ifMatchSha256) && existing != null) throw new PreconditionFailed(leafOf(path) + " already exists in the remote.");
+        if ("none".equals(ifMatchSha256) && existing != null) throw new PreconditionFailed(I18n.f("%s already exists in the remote.", leafOf(path)));
         if (ifMatchSha256 != null && !"none".equals(ifMatchSha256)) {
             if (existing == null || existing.sha256 == null || !existing.sha256.equalsIgnoreCase(ifMatchSha256)) {
-                throw new PreconditionFailed(leafOf(path) + " changed in the remote since you read it.");
+                throw new PreconditionFailed(I18n.f("%s changed in the remote since you read it.", leafOf(path)));
             }
         }
         try {

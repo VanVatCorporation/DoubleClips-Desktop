@@ -63,7 +63,7 @@ public class TemplateExportWindow extends Stage {
         this.data = data;
         this.settings = VideoSettings.createDefault();
         
-        setTitle("Export Template: " + data.getTemplateTitle());
+        setTitle(I18n.f("Export Template: %s", data.getTemplateTitle()));
         initOwner(DoubleClipsDesktop.getInstance().getPrimaryStage());
         initModality(Modality.NONE);
 
@@ -203,9 +203,9 @@ public class TemplateExportWindow extends Stage {
 
     private void handleClipClick(ClipReplacementComponent component) {
         FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Select Media for Clip #" + (clipReplacementList.indexOf(component.getData()) + 1));
+        fileChooser.setTitle(I18n.f("Select Media for Clip #%s", clipReplacementList.indexOf(component.getData()) + 1));
         fileChooser.getExtensionFilters().addAll(
-            new FileChooser.ExtensionFilter("Media Files", "*.mp4", "*.mov", "*.mkv", "*.png", "*.jpg", "*.jpeg")
+            new FileChooser.ExtensionFilter(I18n.t("Media Files"), "*.mp4", "*.mov", "*.mkv", "*.png", "*.jpg", "*.jpeg")
         );
         File file = fileChooser.showOpenDialog(this);
         if (file != null) {
@@ -337,7 +337,7 @@ public class TemplateExportWindow extends Stage {
         
         com.vanvatcorporation.doubleclips.FFmpegEdit.runAnyCommand(
             cmd, 
-            "Template Export: " + data.getTemplateTitle(),
+            I18n.f("Template Export: %s", data.getTemplateTitle()),
             () -> Platform.runLater(() -> {
                 exportButton.setDisable(false);
                 taskStatusLabel.setText(I18n.t("Export Completed!"));
@@ -363,7 +363,7 @@ public class TemplateExportWindow extends Stage {
                 if (duration > 0) {
                     double progress = (stats.getTimeInMs() / 1000.0) / duration;
                     taskProgressBar.setProgress(Math.min(1.0, progress));
-                    taskStatusLabel.setText("Exporting: " + (int)(Math.min(1.0, progress) * 100) + "% (" + stats.getTime() + ")");
+                    taskStatusLabel.setText(I18n.f("Exporting: %s%% (%s)", (int)(Math.min(1.0, progress) * 100), stats.getTime()));
                 }
             })
         );

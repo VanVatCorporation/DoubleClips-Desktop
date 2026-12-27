@@ -99,7 +99,7 @@ public class StoragePane extends VBox {
     private final ProgressBar quotaBar = new ProgressBar(0);
     private final Label quotaLabel = new Label();
     private final VBox usageBox = new VBox(10);
-    private final Label planLabel = new Label();
+    private final com.vanvatcorporation.doubleclips.ui.components.PlanLogo planLogo = new com.vanvatcorporation.doubleclips.ui.components.PlanLogo(18);
     private final VBox uploadRows = new VBox(8);
     private final VBox uploadsBox = new VBox(8);
     private final Label messageLabel = new Label();
@@ -120,10 +120,10 @@ public class StoragePane extends VBox {
         subtitle.getStyleClass().add("storage-subtitle");
         VBox titles = new VBox(4, title, subtitle);
 
-        Button backupBtn = AppUi.button("Back up a project", MaterialDesignF.FOLDER_UPLOAD, true);
-        Button uploadBtn = AppUi.button("Upload files", MaterialDesignU.UPLOAD_OUTLINE, false);
-        Button folderBtn = AppUi.button("New folder", MaterialDesignF.FOLDER_OUTLINE, false);
-        Button refreshBtn = AppUi.button("Refresh", MaterialDesignR.REFRESH, false);
+        Button backupBtn = AppUi.button(I18n.t("Back up a project"), MaterialDesignF.FOLDER_UPLOAD, true);
+        Button uploadBtn = AppUi.button(I18n.t("Upload files"), MaterialDesignU.UPLOAD_OUTLINE, false);
+        Button folderBtn = AppUi.button(I18n.t("New folder"), MaterialDesignF.FOLDER_OUTLINE, false);
+        Button refreshBtn = AppUi.button(I18n.t("Refresh"), MaterialDesignR.REFRESH, false);
         for (Button b : new Button[]{backupBtn, uploadBtn, folderBtn, refreshBtn}) b.disableProperty().bind(signedIn.not());
         backupBtn.setOnAction(e -> BackupProjectWindow.show(owner(), this::reload));
         uploadBtn.setOnAction(e -> chooseFilesToUpload());
@@ -157,8 +157,7 @@ public class StoragePane extends VBox {
         quotaBar.getStyleClass().add("storage-bar");
         quotaBar.setMaxWidth(Double.MAX_VALUE);
         // Minimalist: only the storage bar shows; the arrow slides the plan, daily limits and upgrade link open.
-        planLabel.getStyleClass().add("storage-meta");
-        VBox quotaDetails = new VBox(10, planLabel, usageBox, QuotaUi.moreResourcesLink());
+        VBox quotaDetails = new VBox(10, planLogo, usageBox, QuotaUi.moreResourcesLink());
         javafx.scene.control.Button quotaArrow = QuotaUi.collapseArrow(quotaDetails);
         VBox quotaCard = new VBox(10, new HBox(8, quotaTitle, quotaSpacer, quotaLabel, quotaArrow), quotaBar, quotaDetails);
         quotaCard.getStyleClass().add("storage-card");
@@ -169,7 +168,7 @@ public class StoragePane extends VBox {
         // ---- uploads
         Label uploadsTitle = new Label(I18n.t("Uploads"));
         uploadsTitle.getStyleClass().add("storage-section-title");
-        Button clearUploads = AppUi.button("Clear finished", null, false);
+        Button clearUploads = AppUi.button(I18n.t("Clear finished"), null, false);
         clearUploads.setOnAction(e -> {
             uploadRows.getChildren().removeIf(n -> Boolean.TRUE.equals(n.getProperties().get("finished")));
             refreshUploadsVisibility();
@@ -309,18 +308,15 @@ public class StoragePane extends VBox {
         }
         QuotaUi.applyTone(quotaBar, me.usedBytes, me.quotaBytes);
         quotaLabel.setText(ProjectBackup.formatBytes(me.usedBytes) + " of " + ProjectBackup.formatBytes(me.quotaBytes));
-        planLabel.setText(me.planName == null ? "" : "Plan: " + me.planName);
-        planLabel.setManaged(me.planName != null);
-        planLabel.setVisible(me.planName != null);
+        if (me.planName != null) planLogo.set(me.planKey, me.planName);
+        planLogo.setManaged(me.planName != null);
+        planLogo.setVisible(me.planName != null);
 
         if (me.hasUsage) {
-            usageBox.getChildren().add(QuotaUi.usageRow("Today: \u2191 " + ProjectBackup.formatBytes(me.uploadedBytes) + " / "
-                    + ProjectBackup.formatBytes(me.uploadLimit), me.uploadedBytes, me.uploadLimit));
-            usageBox.getChildren().add(QuotaUi.usageRow("Today: \u2193 " + ProjectBackup.formatBytes(me.downloadedBytes) + " / "
-                    + ProjectBackup.formatBytes(me.downloadLimit), me.downloadedBytes, me.downloadLimit));
+            usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: \u2191 %s / %s", ProjectBackup.formatBytes(me.uploadedBytes), ProjectBackup.formatBytes(me.uploadLimit)), me.uploadedBytes, me.uploadLimit));
+            usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: \u2193 %s / %s", ProjectBackup.formatBytes(me.downloadedBytes), ProjectBackup.formatBytes(me.downloadLimit)), me.downloadedBytes, me.downloadLimit));
             if (me.hasCompute) {
-                usageBox.getChildren().add(QuotaUi.usageRow("Today: compute " + QuotaUi.credits(me.computeUsed) + " / "
-                        + QuotaUi.credits(me.computeLimit) + " credits", me.computeUsed, me.computeLimit));
+                usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: compute %s / %s credits", QuotaUi.credits(me.computeUsed), QuotaUi.credits(me.computeLimit)), me.computeUsed, me.computeLimit));
             }
         }
     }
@@ -382,17 +378,17 @@ public class StoragePane extends VBox {
     private void rename(DriveNode node) {
         TextInputDialog d = new TextInputDialog(node.name);
         d.setTitle(I18n.t("Rename"));
-        d.setHeaderText("Rename \u201c" + node.name + "\u201d");
+        d.setHeaderText(I18n.f("Rename \u201c%s\u201d", node.name));
         if (owner() != null) d.initOwner(owner());
         d.showAndWait().map(String::trim).filter(n -> !n.isEmpty() && !n.equals(node.name)).ifPresent(name ->
                 background(() -> oe.rename(node, name), renamed -> reload(), this::handle));
     }
 
     private void delete(DriveNode node) {
-        ButtonType del = new ButtonType("Delete", ButtonBar.ButtonData.OK_DONE);
-        Alert a = new Alert(Alert.AlertType.CONFIRMATION, "This frees the space right away and cannot be undone.", del, ButtonType.CANCEL);
+        ButtonType del = new ButtonType(I18n.t("Delete"), ButtonBar.ButtonData.OK_DONE);
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION, I18n.t("This frees the space right away and cannot be undone."), del, ButtonType.CANCEL);
         a.setTitle(I18n.t("Delete"));
-        a.setHeaderText("Delete \u201c" + node.name + "\u201d for good?");
+        a.setHeaderText(I18n.f("Delete \u201c%s\u201d for good?", node.name));
         if (owner() != null) a.initOwner(owner());
         a.showAndWait().filter(b -> b == del).ifPresent(b ->
                 background(() -> { oe.delete(node); return Boolean.TRUE; }, ok -> reload(), this::handle));
@@ -418,8 +414,7 @@ public class StoragePane extends VBox {
         if (termsPending()) { showTerms(); return; }
         final long size = file.length();
         if (me != null && size > me.freeBytes()) {
-            QuotaUi.blocked(owner(), "Not enough space", "Not enough space for \u201c" + file.getName() + "\u201d: "
-                    + ProjectBackup.formatBytes(me.freeBytes()) + " left of " + ProjectBackup.formatBytes(me.quotaBytes) + ".");
+            QuotaUi.blocked(owner(), I18n.t("Not enough space"), I18n.f("Not enough space for \u201c%s\u201d: %s left of %s.", file.getName(), ProjectBackup.formatBytes(me.freeBytes()), ProjectBackup.formatBytes(me.quotaBytes)));
             return;
         }
         final DriveNode folder = currentFolder();
@@ -434,7 +429,7 @@ public class StoragePane extends VBox {
         ProgressBar bar = new ProgressBar(0);
         bar.getStyleClass().add("storage-bar");
         bar.setMaxWidth(Double.MAX_VALUE);
-        Button stop = AppUi.button("Stop", MaterialDesignC.CLOSE, false);
+        Button stop = AppUi.button(I18n.t("Stop"), MaterialDesignC.CLOSE, false);
         stop.setOnAction(e -> { cancel.set(true); stop.setDisable(true); status.setText(I18n.t("Stopping\u2026")); });
 
         VBox texts = new VBox(6, name, bar, status);
@@ -495,15 +490,15 @@ public class StoragePane extends VBox {
     private void restore(DriveNode node) {
         if (termsPending()) { showTerms(); return; }
         if (!confirmDownload(node)) return;
-        TransferProgressWindow w = new TransferProgressWindow(owner(), "Restore project");
+        TransferProgressWindow w = new TransferProgressWindow(owner(), I18n.t("Restore project"));
         w.show();
-        w.post("Downloading \u201c" + node.name + "\u201d\u2026", 0);
+        w.post(I18n.f("Downloading \u201c%s\u201d\u2026", node.name), 0);
         background(() -> {
-            File zip = oe.download(node, got -> w.post("Downloading \u201c" + node.name + "\u201d\u2026" + percent(got, node.size), fraction(got, node.size)), w.cancelFlag());
+            File zip = oe.download(node, got -> w.post(I18n.f("Downloading \u201c%s\u201d\u2026%s", node.name, percent(got, node.size)), fraction(got, node.size)), w.cancelFlag());
             try {
-                w.post("Restoring\u2026", -1);
+                w.post(I18n.t("Restoring\u2026"), -1);
                 return ProjectRestore.restore(zip, Constants.getProjectsDirectory(), Constants.DEFAULT_PROJECT_PROPERTIES_FILENAME,
-                        (f, entry) -> w.post(String.format("Restoring\u2026 %.0f%%", f * 100), f), w.cancelFlag());
+                        (f, entry) -> w.post(I18n.f("Restoring\u2026 %.0f%%", f * 100), f), w.cancelFlag());
             } finally {
                 //noinspection ResultOfMethodCallIgnored
                 zip.delete();
@@ -512,8 +507,7 @@ public class StoragePane extends VBox {
             w.close();
             ProjectRepository.getInstance().refreshProjects();
             reload();                                     // the download spent part of today's allowance
-            showMessage("Restored as \u201c" + result.folder.getName() + "\u201d; it is in your projects now."
-                    + (result.hasProperties ? "" : " This ZIP has no project information in it, so it may not be listed as a project."), false);
+            showMessage(I18n.f(result.hasProperties ? "Restored as \u201c%s\u201d; it is in your projects now." : "Restored as \u201c%s\u201d; it is in your projects now. This ZIP has no project information in it, so it may not be listed as a project.", result.folder.getName()), false);
         }, err -> {
             w.close();
             if (!(err instanceof CancellationException)) handle(err);
@@ -529,16 +523,16 @@ public class StoragePane extends VBox {
         File dest = chooser.showSaveDialog(owner());
         if (dest == null) return;
 
-        TransferProgressWindow w = new TransferProgressWindow(owner(), "Download");
+        TransferProgressWindow w = new TransferProgressWindow(owner(), I18n.t("Download"));
         w.show();
-        w.post("Downloading \u201c" + node.name + "\u201d\u2026", 0);
+        w.post(I18n.f("Downloading \u201c%s\u201d\u2026", node.name), 0);
         background(() -> {
-            oe.downloadTo(node, dest, got -> w.post("Downloading \u201c" + node.name + "\u201d\u2026" + percent(got, node.size), fraction(got, node.size)), w.cancelFlag());
+            oe.downloadTo(node, dest, got -> w.post(I18n.f("Downloading \u201c%s\u201d\u2026%s", node.name, percent(got, node.size)), fraction(got, node.size)), w.cancelFlag());
             return dest;
         }, saved -> {
             w.close();
             reload();
-            showMessage("Saved to " + saved.getAbsolutePath(), false);
+            showMessage(I18n.f("Saved to %s", saved.getAbsolutePath()), false);
         }, err -> {
             w.close();
             if (!(err instanceof CancellationException)) handle(err);
@@ -566,7 +560,7 @@ public class StoragePane extends VBox {
         err.printStackTrace();
         updateView();
         if (err instanceof DriveError && ((DriveError) err).isQuotaLimit()) {
-            QuotaUi.blocked(owner(), "Limit reached", DriveError.describe(err));   // explains it and offers the upgrade
+            QuotaUi.blocked(owner(), I18n.t("Limit reached"), DriveError.describe(err));   // explains it and offers the upgrade
             return;
         }
         showMessage(DriveError.describe(err), true);

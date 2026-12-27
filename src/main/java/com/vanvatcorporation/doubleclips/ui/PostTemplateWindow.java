@@ -102,7 +102,7 @@ public class PostTemplateWindow extends Stage {
         this.projectPath = projectPath;
         this.projectTimelineJson = projectTimelineJson;
 
-        setTitle("Upload Template — " + defaultTitle);
+        setTitle(I18n.f("Upload Template — %s", defaultTitle));
         if (owner != null) {
             initOwner(owner);
         }
@@ -501,7 +501,7 @@ public class PostTemplateWindow extends Stage {
                     public void onProgress(int progress) {
                         Platform.runLater(() -> {
                             progressBar.setProgress(progress / 100.0);
-                            progressLabel.setText("Uploading... " + progress + "%");
+                            progressLabel.setText(I18n.f("Uploading... %s%%", progress));
                         });
                     }
 
@@ -511,13 +511,13 @@ public class PostTemplateWindow extends Stage {
                         Platform.runLater(() -> {           // called on the network thread
                             setProcessing(false);
                             if (!success) {
-                                progressLabel.setText("Failed to upload: " + result);
+                                progressLabel.setText(I18n.f("Failed to upload: %s", result));
                                 progressLabel.setStyle("-fx-text-fill: red;");
                                 return;
                             }
                             try {
                                 JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-                                successTemplateIdText.setText("Template ID: " + json.get("templateId").getAsString());
+                                successTemplateIdText.setText(I18n.f("Template ID: %s", json.get("templateId").getAsString()));
                                 goToStep(step3, step4); // Move to Step 4
                             } catch (RuntimeException e) {
                                 progressLabel.setText(I18n.t("Uploaded successfully, but couldn't parse response."));

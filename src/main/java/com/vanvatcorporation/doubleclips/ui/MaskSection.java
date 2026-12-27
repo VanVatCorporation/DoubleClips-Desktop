@@ -98,7 +98,7 @@ final class MaskSection {
         FlowPane row = new FlowPane(6, 6);
         for (int i = 0; i < masks.size(); i++) {
             final int index = i;
-            ToggleButton tab = new ToggleButton("Mask" + (i + 1) + " " + peers.text(clip, c -> has(c, index) ? c.masks.get(index).shape.title : null));
+            ToggleButton tab = new ToggleButton(I18n.t("Mask") + " " + (i + 1) + " " + peers.text(clip, c -> has(c, index) ? I18n.t(c.masks.get(index).shape.title) : null));
             tab.setSelected(i == selected);
             styleChip(tab, i == selected);
             tab.setOnAction(e -> { selected = index; canvasEdit = true; context.updatePropertiesPane(); });
@@ -153,7 +153,7 @@ final class MaskSection {
         FlowPane grid = new FlowPane(8, 8);
         ClipMask.Shape current = masks.isEmpty() || peers.mixed(clip, c -> has(c, selected) ? c.masks.get(selected).shape : "") ? null : masks.get(selected).shape;
         for (ClipMask.Shape shape : ClipMask.Shape.values()) {
-            VBox tile = new VBox(4, new StackPane(icon(shape)), caption(shape.title));
+            VBox tile = new VBox(4, new StackPane(icon(shape)), caption(I18n.t(shape.title)));
             tile.setAlignment(Pos.CENTER);
             tile.setPadding(new Insets(8, 6, 6, 6));
             tile.setPrefSize(74, 70);

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonObject;
 import com.vanvatcorporation.doubleclips.MediaLinks;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
@@ -109,7 +111,7 @@ public final class ProjectSync {
     // ---- both sides to the same version ----------------------------------------------------------------
 
     /** The project was closed while a job was running. */
-    public static final class ClosedException extends IOException { ClosedException() { super("The project was closed."); } }
+    public static final class ClosedException extends IOException { ClosedException() { super(I18n.t("The project was closed.")); } }
 
     /** Runs {@code work} on the UI thread and waits for it (from a worker thread). The live project is only touched in here. */
     public static <T> T onFx(McpEditor editor, Callable<T> work) throws IOException {

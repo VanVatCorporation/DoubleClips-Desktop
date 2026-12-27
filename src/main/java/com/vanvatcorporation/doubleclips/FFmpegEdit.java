@@ -35,6 +35,8 @@
 
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.*;
 import com.vanvatcorporation.doubleclips.constants.Constants;
@@ -1187,50 +1189,48 @@ public class FFmpegEdit {
                     // (An id xfade also has keeps using xfade, see FXCommandEmitter: nothing to warn about.)
                     if (dataDriven != null && !FXCommandEmitter.FXRegistry.transitionFXMap.containsKey(
                             FXCommandEmitter.FXRegistry.normalizeTransitionStyle(clip.endTransition.effect.style))) {
-                        found.add("The '" + dataDriven.getName() + "' transition style (OpenGL only: FFmpeg just cuts from one clip to the next)");
+                        found.add(I18n.f("The '%s' transition style (OpenGL only: FFmpeg just cuts from one clip to the next)", dataDriven.getName()));
                     }
                 }
                 if (clip.type == ClipType.EFFECT && clip.effect != null && EffectCatalog.find(clip.effect.style) != null) {
                     // The FFmpeg filter graph never draws effect clips; only the OpenGL export does (as an adjustment layer).
-                    found.add("The effect \"" + EffectCatalog.find(clip.effect.style).title + "\" is skipped (only the OpenGL export draws effect clips)");
+                    found.add(I18n.f("The effect \"%s\" is skipped (only the OpenGL export draws effect clips)", EffectCatalog.find(clip.effect.style).title));
                 }
                 if (clip.hasChromaKeys() && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE)) {
                     // The keying (shadow, feather and clean up edge included) is drawn by the OpenGL shader only.
-                    found.add("The chroma key" + (clip.chromaKeys.size() > 1 ? "s are" : " is") + " skipped (only the OpenGL export removes the background colour)");
+                    found.add(I18n.t(clip.chromaKeys.size() > 1 ? "The chroma keys are skipped (only the OpenGL export removes the background colour)" : "The chroma key is skipped (only the OpenGL export removes the background colour)"));
                 }
                 if (clip.clipEffect != null && clip.type != ClipType.AUDIO && clip.type != ClipType.EFFECT
                         && EffectCatalog.find(clip.clipEffect.style) != null) {
                     // A clip's own effect needs the clip on a layer of its own, which the FFmpeg filter graph doesn't do.
-                    found.add("The clip effect \"" + EffectCatalog.find(clip.clipEffect.style).title + "\" is skipped (only the OpenGL export draws a clip's own effect)");
+                    found.add(I18n.f("The clip effect \"%s\" is skipped (only the OpenGL export draws a clip's own effect)", EffectCatalog.find(clip.clipEffect.style).title));
                 }
                 if (clip.blendMode != null && clip.blendMode != com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.NORMAL) {
-                    found.add("Clip blend modes are skipped (only the OpenGL export draws them; FFmpeg draws those clips normally)");
+                    found.add(I18n.t("Clip blend modes are skipped (only the OpenGL export draws them; FFmpeg draws those clips normally)"));
                 }
                 if (clip.colorGrade != null && clip.colorGrade.enabled && clip.type != ClipType.AUDIO) {
-                    if (clip.colorGrade.mask != null) found.add("Color grading masks are skipped (only the OpenGL export draws them; FFmpeg grades the whole picture)");
-                    if (clip.colorGrade.isKeyed()) found.add("Color grading keyframes are skipped (only the OpenGL export plays them; FFmpeg uses the clip's first values)");
+                    if (clip.colorGrade.mask != null) found.add(I18n.t("Color grading masks are skipped (only the OpenGL export draws them; FFmpeg grades the whole picture)"));
+                    if (clip.colorGrade.isKeyed()) found.add(I18n.t("Color grading keyframes are skipped (only the OpenGL export plays them; FFmpeg uses the clip's first values)"));
                 }
                 if (VelocityEffect.known(clip.velocityEffect) && clip.type == ClipType.VIDEO) {
-                    found.add("Velocity effects are skipped (only the OpenGL export draws them)");
+                    found.add(I18n.t("Velocity effects are skipped (only the OpenGL export draws them)"));
                 }
                 if (clip.hasMotionBlur() && clip.type == ClipType.VIDEO) {
                     // The OpenGL engine streaks along the optical flow; FFmpeg can only blend interpolated sub-frames.
-                    found.add("Motion blur is approximated (minterpolate + frame blending, trailing only, Blur/Blend read at the clip's "
-                            + "start, up to " + BLUR_MAX_REPEATS + " repeats; the OpenGL engine draws the real one, and this is slow)");
+                    found.add(I18n.f("Motion blur is approximated (minterpolate + frame blending, trailing only, Blur/Blend read at the clip's start, up to %s repeats; the OpenGL engine draws the real one, and this is slow)", BLUR_MAX_REPEATS));
                 }
                 if (clip.hasMasks()) {
                     // Masks are drawn by the OpenGL shader (GlCompositor); the FFmpeg filter graph has no counterpart yet.
-                    found.add("Clip masks are skipped (only the OpenGL export draws them; FFmpeg shows those clips unmasked)");
+                    found.add(I18n.t("Clip masks are skipped (only the OpenGL export draws them; FFmpeg shows those clips unmasked)"));
                 }
                 if (clip.type == ClipType.TEXT) collectTextAnimations(clip, found);
                 if (clip.type == ClipType.TEXT) {
                     boolean bent = !Perspective.isFlat(clip.videoProperties.perspective());
                     for (VideoProperties.ValueType type : VideoProperties.ValueType.PERSPECTIVE) bent |= clip.keyframes.isAnimated(type);
-                    if (bent) found.add("The perspective of texts is skipped (only the OpenGL export draws it)");
+                    if (bent) found.add(I18n.t("The perspective of texts is skipped (only the OpenGL export draws it)"));
                 }
                 if (OpenGLEdit.animatesPerUnit(clip) && (isRealAnimation(clip.inAnimation) || isRealAnimation(clip.outAnimation))) {
-                    found.add("Text animated per " + clip.effectiveTextStyle().unitMode.toLowerCase(java.util.Locale.ROOT)
-                            + " animates as one block (FFmpeg can't animate parts of a text)");
+                    found.add(I18n.t("Text animated per " + clip.effectiveTextStyle().unitMode.toLowerCase(java.util.Locale.ROOT) + " animates as one block (FFmpeg can't animate parts of a text)"));
                 }
             }
         }
@@ -1241,7 +1241,7 @@ public class FFmpegEdit {
     private static void collectTextAnimations(Clip clip, java.util.Set<String> found) {
         for (AnimationClip slot : new AnimationClip[]{clip.textInAnimation, clip.textOutAnimation, clip.textLoopAnimation}) {
             if (slot == null || SharedPackage.textAnimation(slot.type) == null) continue;
-            found.add("Text animations are skipped (only the OpenGL export draws them)");
+            found.add(I18n.t("Text animations are skipped (only the OpenGL export draws them)"));
         }
     }
 
@@ -1254,12 +1254,12 @@ public class FFmpegEdit {
         if (slot == null || slot.type == null || slot.type.isEmpty() || "none".equals(slot.type)) return;
         ClipAnimation def = ClipAnimationLoader.get(slot.type);
         if (def == null) {
-            found.add("The " + wanted.json + " animation '" + slot.type + "' is not installed");
+            found.add(I18n.f("The %s animation '%s' is not installed", wanted.json, slot.type));
         } else if (def.getDirection() != wanted) {
-            found.add("'" + slot.type + "' is an " + def.getDirection().json + " animation and can't be used as an " + wanted.json + " animation");
+            found.add(I18n.f("'%s' is an %s animation and can't be used as an %s animation", slot.type, def.getDirection().json, wanted.json));
         } else {
             for (ClipAnimation.Channel ch : ClipAnimationFFmpeg.unsupportedChannels(def)) {
-                found.add("'" + def.getName() + "' animates " + ch.json + ", which FFmpeg can't do");
+                found.add(I18n.f("'%s' animates %s, which FFmpeg can't do", def.getName(), ch.json));
             }
         }
     }

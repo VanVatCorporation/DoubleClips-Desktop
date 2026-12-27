@@ -340,7 +340,7 @@ public final class MyAssetsWindow {
     private void edit(MyAsset asset) {
         TextField titleField = new TextField(asset.title);
         TextField tagsField = new TextField(String.join(", ", asset.tags));
-        tagsField.setPromptText("beat, smooth, 4k");
+        tagsField.setPromptText(I18n.t("beat, smooth, 4k"));
         TextArea descriptionField = new TextArea(asset.description == null ? "" : asset.description);
         descriptionField.setPromptText(I18n.t("What is it, how to use it"));
         descriptionField.setPrefRowCount(5);

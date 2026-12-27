@@ -99,13 +99,13 @@ public class SourcePreview {
     private final TextField inField = new TextField();   // the in and out points can be typed
     private final TextField outField = new TextField();
     private final HBox rangeRow = new HBox(8);
-    private final Button resetBtn = new Button("Reset");
+    private final Button resetBtn = new Button(I18n.t("Reset"));
     private final SplitMenuButton addBtn = new SplitMenuButton();
 
     // Source | Project tabs, below the controls (like Shotcut)
     private final HBox tabs = new HBox(0);
-    private final ToggleButton sourceTab = new ToggleButton("Source");
-    private final ToggleButton projectTab = new ToggleButton("Project");
+    private final ToggleButton sourceTab = new ToggleButton(I18n.t("Source"));
+    private final ToggleButton projectTab = new ToggleButton(I18n.t("Project"));
 
     private final AnimationTimer timer = new AnimationTimer() {
         @Override public void handle(long now) {
@@ -173,16 +173,16 @@ public class SourcePreview {
         HBox.setHgrow(left, Priority.ALWAYS);
         HBox.setHgrow(right, Priority.ALWAYS);
 
-        resetBtn.setTooltip(new Tooltip("Use the whole file again (Esc)"));
+        resetBtn.setTooltip(new Tooltip(I18n.t("Use the whole file again (Esc)")));
         resetBtn.setOnAction(e -> resetRange());
-        addBtn.setText("Add to Timeline");
-        addBtn.setTooltip(new Tooltip("Puts the chosen part at the playhead and leaves what is there as it is"));
+        addBtn.setText(I18n.t("Add to Timeline"));
+        addBtn.setTooltip(new Tooltip(I18n.t("Puts the chosen part at the playhead and leaves what is there as it is")));
         addBtn.setOnAction(e -> add(PlaceClipCommand.Mode.OVERLAP));
-        MenuItem overlap = new MenuItem("Overlap at playhead (default)");
+        MenuItem overlap = new MenuItem(I18n.t("Overlap at playhead (default)"));
         overlap.setOnAction(e -> add(PlaceClipCommand.Mode.OVERLAP));
-        MenuItem overwrite = new MenuItem("Overwrite at playhead (replaces what is there)");
+        MenuItem overwrite = new MenuItem(I18n.t("Overwrite at playhead (replaces what is there)"));
         overwrite.setOnAction(e -> add(PlaceClipCommand.Mode.OVERWRITE));
-        MenuItem insert = new MenuItem("Insert at playhead (moves what follows)");
+        MenuItem insert = new MenuItem(I18n.t("Insert at playhead (moves what follows)"));
         insert.setOnAction(e -> add(PlaceClipCommand.Mode.INSERT));
         addBtn.getItems().addAll(overlap, overwrite, insert);
         addBtn.setDisable(true);

@@ -110,7 +110,6 @@ public final class LanJoinWindow {
     }
 
     private static void openAndJoin(ProjectData p, LanGuest guest) {
-        DoubleClipsDesktop.getInstance().openEditor(p);
-        for (McpEditor e : McpRegistry.all()) if (new File(e.mcpProjectPath()).equals(new File(p.getProjectPath()))) { LiveSession.of(e).join(guest); return; }
+        DoubleClipsDesktop.getInstance().openEditor(p, editor -> LiveSession.of(editor).join(guest));
     }
 }

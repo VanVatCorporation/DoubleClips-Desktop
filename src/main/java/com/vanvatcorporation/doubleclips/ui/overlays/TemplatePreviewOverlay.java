@@ -154,7 +154,7 @@ public class TemplatePreviewOverlay extends StackPane {
     // ------------------------------------------------------------------------------------------------ layout
 
     private Node buildHeader() {
-        Label title = new Label(data.getTemplateTitle() == null ? "Template" : data.getTemplateTitle());
+        Label title = new Label(data.getTemplateTitle() == null ? I18n.t("Template") : data.getTemplateTitle());
         title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
         title.setMaxWidth(Double.MAX_VALUE);
 
@@ -235,7 +235,7 @@ public class TemplatePreviewOverlay extends StackPane {
         followPlus.setTooltip(new javafx.scene.control.Tooltip(I18n.f("Follow %s", data.getTemplateAuthor())));
         followPlus.setAccessibleText(I18n.f("Follow %s", data.getTemplateAuthor()));
         followPlus.setOnAction(e -> {
-            if (requireLogin("follow creators"))
+            if (requireLogin(I18n.t("Please log in to follow creators.")))
                 com.vanvatcorporation.doubleclips.auth.CreatorApi.setFollowing(data.getTemplateAuthor(), true, n -> { }, this::showActionError);
         });
         StackPane.setAlignment(followPlus, Pos.BOTTOM_CENTER);
@@ -438,7 +438,7 @@ public class TemplatePreviewOverlay extends StackPane {
                     Platform.runLater(() -> { if (!closed) applyInfo(real, true); });
                 } catch (Exception e) {
                     Platform.runLater(() -> {
-                        if (!closed) timelineNote.setText("The template's timeline could not be loaded (" + e.getMessage() + "); the simple strip is shown instead.");
+                        if (!closed) timelineNote.setText(I18n.f("The template's timeline could not be loaded (%s); the simple strip is shown instead.", e.getMessage()));
                     });
                 }
             }
@@ -469,15 +469,15 @@ public class TemplatePreviewOverlay extends StackPane {
         }
 
         int slots = next.slots.size();
-        clipsChip.setText(slots + (slots == 1 ? " clip to fill" : " clips to fill"));
-        clipsTab.setText("Your clips" + (slots > 0 ? " (" + slots + ")" : ""));
+        clipsChip.setText(I18n.f(slots == 1 ? "%d clip to fill" : "%d clips to fill", slots));
+        clipsTab.setText(I18n.f("Your clips%s", slots > 0 ? " (" + slots + ")" : ""));
         double total = totalSeconds();
         durationChip.setText(total > 0 ? TemplateStripMath.clock(total) : "");
 
         slotsFlow.getChildren().clear();
-        slotsHint.setText(slots == 0
+        slotsHint.setText(I18n.t(slots == 0
                 ? "This template has no clips to replace."
-                : "Using this template, you pick your own photo or video for each numbered clip. Click one to jump to it.");
+                : "Using this template, you pick your own photo or video for each numbered clip. Click one to jump to it."));
         for (Slot s : next.slots) slotsFlow.getChildren().add(slotCard(s));
 
         rebuildAbout();
@@ -489,9 +489,9 @@ public class TemplatePreviewOverlay extends StackPane {
         num.setMinSize(28, 28);
         num.setAlignment(Pos.CENTER);
         num.setStyle("-fx-background-color: white; -fx-background-radius: 14; -fx-text-fill: #1b1b1f; -fx-font-weight: bold;");
-        Label kind = new Label((s.isImage ? "Photo" : "Video or photo") + " \u00B7 " + String.format("%.1fs", s.duration));
+        Label kind = new Label(I18n.f(s.isImage ? "Photo \u00B7 %s" : "Video or photo \u00B7 %s", I18n.f("%.1fs", s.duration)));
         kind.setStyle("-fx-font-weight: bold; -fx-font-size: 12px;");
-        Label at = new Label("at " + TemplateStripMath.clock(s.start));
+        Label at = new Label(I18n.f("at %s", TemplateStripMath.clock(s.start)));
         at.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 11px;");
         HBox card = new HBox(10, num, new VBox(2, kind, at));
         card.setAlignment(Pos.CENTER_LEFT);
@@ -504,7 +504,7 @@ public class TemplatePreviewOverlay extends StackPane {
     private void rebuildAbout() {
         aboutBody.getChildren().clear();
         String desc = data.getTemplateDescription();
-        Label description = new Label(desc == null || desc.isBlank() ? "No description." : desc);
+        Label description = new Label(desc == null || desc.isBlank() ? I18n.t("No description.") : desc);
         description.setWrapText(true);
         aboutBody.getChildren().add(description);
 
@@ -521,8 +521,8 @@ public class TemplatePreviewOverlay extends StackPane {
             facts.getChildren().add(fact(I18n.t("Made for"), info.canvas.videoWidth + " \u00D7 " + info.canvas.videoHeight + fps));
         }
         facts.getChildren().add(fact(I18n.t("Format"), data.hasTimeline()
-                ? (data.isFfmpegAvailable() ? "Timeline template (also has an FFmpeg version)" : "Timeline template")
-                : "Classic template (FFmpeg)"));
+                ? (I18n.t(data.isFfmpegAvailable() ? "Timeline template (also has an FFmpeg version)" : "Timeline template"))
+                : I18n.t("Classic template (FFmpeg)")));
         String[] res = data.getTemplateAdditionalResourcesName();
         int files = 0;
         if (res != null) for (String r : res) if (r != null && !r.isEmpty()) files++;
@@ -544,7 +544,7 @@ public class TemplatePreviewOverlay extends StackPane {
 
     private static String describe(StripClip c) {
         StringBuilder sb = new StringBuilder();
-        sb.append(c.role.title);
+        sb.append(I18n.t(c.role.title));
         if (c.slotNumber > 0) sb.append(' ').append(c.slotNumber);
         sb.append("  \u00B7  ").append(TemplateStripMath.clock(c.start)).append(" \u2013 ").append(TemplateStripMath.clock(c.start + c.duration));
         sb.append(String.format("  (%.1fs)", c.duration));
@@ -642,7 +642,7 @@ public class TemplatePreviewOverlay extends StackPane {
 
     private boolean requireLogin(String what) {
         if (TemplateRepository.getInstance().isLoggedIn()) return true;
-        Alert a = new Alert(Alert.AlertType.INFORMATION, "Please log in to " + what + ".");
+        Alert a = new Alert(Alert.AlertType.INFORMATION, what);
         a.setTitle(I18n.t("Login required"));
         a.setHeaderText(null);
         a.show();
@@ -652,14 +652,14 @@ public class TemplatePreviewOverlay extends StackPane {
     // The repository answers instantly (the listener above repaints), asks the server for the WANTED state, replaces our
     // numbers with the server's, and puts everything back (plus a message here) when it fails.
     private void toggleLike() {
-        if (!requireLogin("like this template")) return;
+        if (!requireLogin(I18n.t("Please log in to like this template."))) return;
         TemplateRepository repo = TemplateRepository.getInstance();
         repo.applyCached(data);
         repo.setLike(data, !data.isLiked, this::showActionError);
     }
 
     private void toggleBookmark() {
-        if (!requireLogin("bookmark this template")) return;
+        if (!requireLogin(I18n.t("Please log in to bookmark this template."))) return;
         TemplateRepository repo = TemplateRepository.getInstance();
         repo.applyCached(data);
         repo.setBookmark(data, !data.isBookmarked, this::showActionError);
@@ -728,7 +728,7 @@ public class TemplatePreviewOverlay extends StackPane {
     private void showEnginePicker(TemplateAvailability.Result avail) {
         if (!avail.anyEngine()) {
             Alert a = new Alert(Alert.AlertType.INFORMATION,
-                    "This template cannot be rendered.\n\nOpenGL: " + avail.timelineWhyNot + "\nFFmpeg: " + avail.ffmpegWhyNot);
+                    I18n.f("This template cannot be rendered.\n\nOpenGL: %s\nFFmpeg: %s", avail.timelineWhyNot, avail.ffmpegWhyNot));
             a.setTitle(I18n.t("Use template"));
             a.setHeaderText(null);
             a.show();

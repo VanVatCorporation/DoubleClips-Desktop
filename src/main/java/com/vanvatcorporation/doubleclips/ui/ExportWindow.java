@@ -119,7 +119,7 @@ public class ExportWindow extends Stage {
         this.timeline = timeline;
         this.settings = settings;
 
-        setTitle("Export — " + project.getProjectTitle());
+        setTitle(I18n.f("Export — %s", project.getProjectTitle()));
         initOwner(owner);
         initModality(Modality.NONE);
         setWidth(860);
@@ -298,16 +298,16 @@ public class ExportWindow extends Stage {
                 exportClip(exportAsTemplate);
                 return;
             }
-            StringBuilder gapMessage = new StringBuilder("FFmpeg export can't reproduce these animation effects:\n");
-            for (String gap : animationGaps) gapMessage.append("\n  \u2022 ").append(gap);
-            gapMessage.append("\n\nSwitch the render engine to OpenGL to get them, or continue and they will be left out of this export.");
+            StringBuilder gapMessage = new StringBuilder(I18n.t("FFmpeg export can't reproduce these animation effects:") + "\n");
+            for (String gap : animationGaps) gapMessage.append("\n  \u2022 ").append(I18n.loose(gap));
+            gapMessage.append("\n\n").append(I18n.t("Switch the render engine to OpenGL to get them, or continue and they will be left out of this export."));
 
             Alert gapAlert = new Alert(Alert.AlertType.CONFIRMATION);
             gapAlert.initOwner(this);
             gapAlert.setTitle(I18n.t("Some animation effects are not available"));
             gapAlert.setHeaderText(null);
             gapAlert.setContentText(gapMessage.toString());
-            ButtonType continueFfmpeg = new ButtonType("Continue with FFmpeg");
+            ButtonType continueFfmpeg = new ButtonType(I18n.t("Continue with FFmpeg"));
             gapAlert.getButtonTypes().setAll(continueFfmpeg, ButtonType.CANCEL);
             gapAlert.showAndWait().ifPresent(choice -> {
                 if (choice == continueFfmpeg) exportClip(exportAsTemplate);
@@ -323,9 +323,9 @@ public class ExportWindow extends Stage {
             return;
         }
 
-        StringBuilder message = new StringBuilder("OpenGL export can't reproduce these yet:\n");
-        for (String feature : unsupported) message.append("\n  \u2022 ").append(feature);
-        message.append("\n\nUse FFmpeg to get them all, or continue with OpenGL and they will be left out of this export.");
+        StringBuilder message = new StringBuilder(I18n.t("OpenGL export can't reproduce these yet:") + "\n");
+        for (String feature : unsupported) message.append("\n  \u2022 ").append(I18n.loose(feature));
+        message.append("\n\n").append(I18n.t("Use FFmpeg to get them all, or continue with OpenGL and they will be left out of this export."));
 
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         alert.initOwner(this);
@@ -333,8 +333,8 @@ public class ExportWindow extends Stage {
         alert.setHeaderText(null);
         alert.setContentText(message.toString());
 
-        ButtonType useFfmpeg = new ButtonType("Use FFmpeg");
-        ButtonType useOpenGlAnyway = new ButtonType("Use OpenGL anyway");
+        ButtonType useFfmpeg = new ButtonType(I18n.t("Use FFmpeg"));
+        ButtonType useOpenGlAnyway = new ButtonType(I18n.t("Use OpenGL anyway"));
         ButtonType cancel = ButtonType.CANCEL;
         alert.getButtonTypes().setAll(useFfmpeg, useOpenGlAnyway, cancel);
 
@@ -425,14 +425,14 @@ public class ExportWindow extends Stage {
                             taskProgressBar.setProgress(fraction * 0.85);
                             taskStatusLabel.setText(
                                     new StringBuilder()
-                                            .append("Compositing Video (OpenGL)...")
+                                            .append(I18n.t("Compositing Video (OpenGL)")).append("...")
                                             .append(" (")
                                             .append(frameIndex)
                                             .append("/")
                                             .append(totalFrames)
-                                            .append(" frames - ")
+                                            .append(" ").append(I18n.t("frames")).append(" - ")
                                             .append(fpsStr)
-                                            .append(" frames per second)")
+                                            .append(" ").append(I18n.t("frames per second")).append(")")
                                             .append(" (")
                                             .append(percentStr)
                                             .append("%)")                                            
@@ -591,7 +591,7 @@ public class ExportWindow extends Stage {
     private void showRemainingTasks() {
         if (!isExporting || FFmpegEdit.queue.totalQueue == 0) return;
         globalProgressBar.setProgress((double) FFmpegEdit.queue.queueDone / FFmpegEdit.queue.totalQueue);
-        globalStatusLabel.setText(String.format("Remaining Task: %d/%d", FFmpegEdit.queue.queueDone, FFmpegEdit.queue.totalQueue));
+        globalStatusLabel.setText(I18n.f("Remaining Task: %d/%d", FFmpegEdit.queue.queueDone, FFmpegEdit.queue.totalQueue));
     }
 
     /** A rendered video into a GIF: its 256 colors first, then the pictures. The callbacks run on the ffmpeg thread. */
@@ -780,6 +780,7 @@ public class ExportWindow extends Stage {
                 }
             }
 
+            tellEnded(shownPath.equals(finalPath) ? "saved in the project" : "saved");
             Alert alert = new Alert(Alert.AlertType.INFORMATION);
             alert.initOwner(this);
             alert.setTitle(I18n.t("Export Complete"));
@@ -800,8 +801,8 @@ public class ExportWindow extends Stage {
         alert.initOwner(this);
         alert.setTitle(I18n.t("OpenGL export failed"));
         alert.setHeaderText(I18n.t("The video could not be exported"));
-        alert.setContentText(advice.summary + "\n\n" + advice.fix + "\n\nThe full details are in the log.");
-        javafx.scene.control.ButtonType settingsButton = new javafx.scene.control.ButtonType("Video Settings…",
+        alert.setContentText(I18n.f("%s\n\n%s\n\nThe full details are in the log.", advice.summary, advice.fix));
+        javafx.scene.control.ButtonType settingsButton = new javafx.scene.control.ButtonType(I18n.t("Video Settings…"),
                 javafx.scene.control.ButtonBar.ButtonData.LEFT);
         alert.getButtonTypes().setAll(settingsButton, javafx.scene.control.ButtonType.CLOSE);
         java.util.Optional<javafx.scene.control.ButtonType> answer = alert.showAndWait();
@@ -812,6 +813,7 @@ public class ExportWindow extends Stage {
         finishExportRendering();
         taskStatusLabel.setText(I18n.t("Export Failed ✗"));
         appendLog("\n>>> EXPORT FAILED <<<");
+        tellEnded("failed");
     }
 
     private void cancelOpenGlExport() {
@@ -819,6 +821,7 @@ public class ExportWindow extends Stage {
         taskStatusLabel.setText(I18n.t("Export Cancelled"));
         taskProgressBar.setProgress(0);
         appendLog("\n>>> EXPORT CANCELLED <<<");
+        tellEnded("cancelled");
     }
 
     /** Removes every temp file an OpenGL export can leave behind, on any exit path. Null paths are skipped. */
@@ -1135,6 +1138,7 @@ public class ExportWindow extends Stage {
 
 
         startExportRendering();
+        setOnCloseRequest(null);       // the one of an earlier OpenGL / sound export
 
         String[] cmdAfterSplit = cmd.split(Constants.DEFAULT_MULTI_FFMPEG_COMMAND_REGEX);
         for (int i = 0; i < cmdAfterSplit.length; i++) {
@@ -1145,7 +1149,7 @@ public class ExportWindow extends Stage {
             String cmdEach = cmdAfterSplit[i];
             FFmpegEdit.runAnyCommand(
                     cmdEach,
-                    "Exporting — " + project.getProjectTitle(),
+                    I18n.f("Exporting — %s", project.getProjectTitle()),
                     (i == cmdAfterSplit.length - 1 ?
                             // onSuccess (on the ffmpeg thread, so what it queues still belongs to this run)
                             () -> finishFfmpegRender(asTemplate) : () -> {}),
@@ -1155,6 +1159,7 @@ public class ExportWindow extends Stage {
                         finishExportRendering();
                         taskStatusLabel.setText(I18n.t("Export Failed ✗"));
                         appendLog("\n>>> EXPORT FAILED <<<");
+                        tellEnded("failed");
                     }),
                     // onLog
                     log -> Platform.runLater(() -> {
@@ -1181,15 +1186,15 @@ public class ExportWindow extends Stage {
                                     : "Exporting";
                             taskStatusLabel.setText(
                                     new StringBuilder()
-                                            .append(taskName)
+                                            .append(I18n.loose(taskName))
                                             .append("...")
                                             .append(" (")
                                             .append(frameNumber)
                                             .append("/")
                                             .append(totalFrames)
-                                            .append(" frames - ")
+                                            .append(" ").append(I18n.t("frames")).append(" - ")
                                             .append(fpsStr)
-                                            .append(" frames per second)")
+                                            .append(" ").append(I18n.t("frames per second")).append(")")
                                             .append(" (")
                                             .append(percentStr)
                                             .append("%)")                                            
@@ -1222,6 +1227,36 @@ public class ExportWindow extends Stage {
     private Runnable onExportSucceeded;
 
     public void setOnExportSucceeded(Runnable r) { this.onExportSucceeded = r; }
+
+    /** Told once how an export an AI started ended (see McpEditor.mcpExport). */
+    private java.util.function.Consumer<String> onEnded;
+
+    private void tellEnded(String outcome) {
+        java.util.function.Consumer<String> told = onEnded;
+        onEnded = null;
+        if (told != null) told.accept(outcome);
+    }
+
+    /** Starts exporting right away, as if the user had chosen the format and pressed Export. */
+    public void exportFor(ExportFormat format, java.util.function.Consumer<String> ended) {
+        onEnded = ended;
+        addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, e -> { if (!isExporting) tellEnded("cancelled"); });     // a running one tells how it really ended
+        formatBox.setValue(format);
+        exportClipViaChosenEngine(false);
+        if (!isExporting) tellEnded("cancelled");      // the user backed out of a question about it
+    }
+
+    public String exportProgress() {
+        double p = taskProgressBar.getProgress();
+        return taskStatusLabel.getText() + (p > 0 ? " " + Math.round(p * 100) + "%" : "");
+    }
+
+    /** Like closing the window. False: this one can't be stopped (the FFmpeg engine runs to its end). */
+    public boolean cancelExport() {
+        if (isExporting && getOnCloseRequest() == null) return false;
+        fireEvent(new javafx.stage.WindowEvent(this, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
+        return true;
+    }
 
     private void notifyExportSucceeded() {
         if (onExportSucceeded != null) onExportSucceeded.run();
@@ -1396,7 +1431,7 @@ public class ExportWindow extends Stage {
                     } else {
                         LoggingManager.LogToToast(context, "Server returned non-OK status: " + response.code());
                         if (callback != null) {
-                            callback.onResult(false, "Server returned non-OK status: " + response.code());
+                            callback.onResult(false, I18n.f("Server returned non-OK status: %s", response.code()));
                         }
                     }
                 }

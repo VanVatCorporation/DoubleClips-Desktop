@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.live;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -120,8 +122,8 @@ final class LanStore implements RemoteStorage {
                 File t = new File(root, path);
                 if (path.equals(INDEX)) {   // always a conditional write: nobody may drop what somebody else just added
                     boolean ok = "none".equals(ifMatch) ? !t.exists() : t.isFile() && Canon.sha256(Files.readAllBytes(t.toPath())).equalsIgnoreCase(String.valueOf(ifMatch));
-                    if (!ok) throw new PreconditionFailed(INDEX + " changed since you read it.");
-                } else if (t.exists()) throw new PreconditionFailed(t.getName() + " already exists.");
+                    if (!ok) throw new PreconditionFailed(I18n.f("%s changed since you read it.", INDEX));
+                } else if (t.exists()) throw new PreconditionFailed(I18n.f("%s already exists.", t.getName()));
                 Files.move(tmp.toPath(), t.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         } finally { tmp.delete(); }

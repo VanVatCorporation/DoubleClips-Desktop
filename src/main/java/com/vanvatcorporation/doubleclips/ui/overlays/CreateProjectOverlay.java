@@ -223,7 +223,7 @@ public class CreateProjectOverlay extends StackPane {
     private void handleImport() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Import Project ZIP"));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Project ZIP", "*.zip"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("Project ZIP"), "*.zip"));
         File file = chooser.showOpenDialog(getScene().getWindow());
         
         if (file != null) {
@@ -251,7 +251,7 @@ public class CreateProjectOverlay extends StackPane {
                         double progress = (double) bytesExtracted / totalBytes;
                         Platform.runLater(() -> {
                             progressBar.setProgress(progress);
-                            progressLabel.setText(String.format("Extracting: %s (%.0f%%)", name, progress * 100));
+                            progressLabel.setText(I18n.f("Extracting: %s (%.0f%%)", name, progress * 100));
                         });
                         TaskbarHelper.updateProgress(progress);
                     }

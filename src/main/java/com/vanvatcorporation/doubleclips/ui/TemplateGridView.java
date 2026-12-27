@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.auth.TemplateFeedSource;
 import com.vanvatcorporation.doubleclips.auth.TemplatePager;
@@ -114,7 +116,7 @@ public class TemplateGridView extends ScrollPane {
                 updateStatus();
             }
             @Override public void onError(String message) {
-                errorText = message + " - scroll or press refresh to try again";
+                errorText = I18n.f("%s - scroll or press refresh to try again", message);
                 updateStatus();
             }
         });
@@ -205,8 +207,8 @@ public class TemplateGridView extends ScrollPane {
     private void updateStatus() {
         String text = null;
         if (errorText != null) text = errorText;
-        else if (loading && items.isEmpty()) text = "Loading\u2026";
-        else if (loading) text = "Loading more\u2026";
+        else if (loading && items.isEmpty()) text = I18n.t("Loading\u2026");
+        else if (loading) text = I18n.t("Loading more\u2026");
         else if (items.isEmpty() && !pager.hasMore() && emptyText != null) text = emptyText;
         statusLabel.setText(text == null ? "" : text);
         statusLabel.setManaged(text != null);
@@ -269,7 +271,7 @@ public class TemplateGridView extends ScrollPane {
             if (data.isLiked) heart.setIconColor(javafx.scene.paint.Color.web("#ff3b30"));
             else heart.setIconColor(javafx.scene.paint.Color.GRAY);
             heartCount.setText(String.valueOf(data.getHeartCount()));
-            stats.setText(data.getViewCount() + " views \u00b7 " + data.getUseCount() + " uses");
+            stats.setText(I18n.f("%s views \u00b7 %s uses", data.getViewCount(), data.getUseCount()));
         };
         refresh.run();
         refreshers.put(data.getTemplateId().toLowerCase(), refresh);

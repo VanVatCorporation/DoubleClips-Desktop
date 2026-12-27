@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.ProjectRepository;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
@@ -117,7 +119,7 @@ public final class TemplateRenderer {
             if (safe.isEmpty()) safe = "Template";
             File target = new File(projects, safe);
             for (int n = 1; target.exists(); n++) target = new File(projects, safe + " (" + n + ")");
-            if (!prepared.directory.renameTo(target)) throw new RenderError("The project folder couldn't be created.");
+            if (!prepared.directory.renameTo(target)) throw new RenderError(I18n.t("The project folder couldn't be created."));
             prepared.project.setProjectPath(target.getAbsolutePath());
             prepared.project.setProjectTitle(target.getName());
             new File(target, com.vanvatcorporation.doubleclips.constants.Constants.DEFAULT_CLIP_TEMP_DIRECTORY).mkdirs();
@@ -135,7 +137,7 @@ public final class TemplateRenderer {
             throw e;
         } catch (RuntimeException e) {
             cleanup(prepared.directory);
-            throw new RenderError("The project couldn't be created: " + e.getMessage());
+            throw new RenderError(I18n.f("The project couldn't be created: %s", e.getMessage()));
         }
     }
 
@@ -146,7 +148,7 @@ public final class TemplateRenderer {
         try {
             info = TemplateTimelineLoader.load(template);   // a fresh parse every time
         } catch (IOException e) {
-            throw new RenderError("The template's timeline couldn't be loaded: " + e.getMessage());
+            throw new RenderError(I18n.f("The template's timeline couldn't be loaded: %s", e.getMessage()));
         }
 
         final File cacheRoot = new File(StorageHelper.getCacheDirectory(), RESOURCE_CACHE_FOLDER);
@@ -162,7 +164,7 @@ public final class TemplateRenderer {
             ProjectRepository.getInstance().saveVideoSettings(prepared.project, settings);
         } catch (RuntimeException e) {
             cleanup(prepared.directory);
-            throw new RenderError("The render settings couldn't be saved: " + e.getMessage());
+            throw new RenderError(I18n.f("The render settings couldn't be saved: %s", e.getMessage()));
         }
         processMedia(prepared, log);
         log.accept("Ready to render.");
@@ -179,19 +181,18 @@ public final class TemplateRenderer {
     /** @param content the person's texts and sounds; null = all as the template has them */
     static Prepared prepare(TemplateTimelineInfo info, TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                             ResourceFetcher fetcher, Probe probe, File workRoot, Consumer<String> log) throws RenderError {
-        if (info == null || info.timeline == null) throw new RenderError("This template has no timeline.");
+        if (info == null || info.timeline == null) throw new RenderError(I18n.t("This template has no timeline."));
         if (info.slots.size() != picks.size()) {
-            throw new RenderError("The template changed: it now has " + info.slots.size()
-                    + " replaceable clips, not " + picks.size() + ". Reopen it.");
+            throw new RenderError(I18n.f("The template changed: it now has %s replaceable clips, not %s. Reopen it.", info.slots.size(), picks.size()));
         }
         if (content == null) content = TemplateContentClips.read(info.timeline);
-        else if (!TemplateContentClips.matches(info.timeline, content)) throw new RenderError("The template changed: its texts or sounds are different now. Reopen it.");
+        else if (!TemplateContentClips.matches(info.timeline, content)) throw new RenderError(I18n.t("The template changed: its texts or sounds are different now. Reopen it."));
 
         File directory = new File(workRoot, WORK_FOLDER_PREFIX + UUID.randomUUID());
         File clipsDir = new File(directory, "Clips");
         File fontsDir = new File(directory, FONTS_DIRECTORY);
         if (!clipsDir.mkdirs() || !fontsDir.mkdirs()) {
-            throw new RenderError("The working folder can't be created.");
+            throw new RenderError(I18n.t("The working folder can't be created."));
         }
 
         try {
@@ -212,7 +213,7 @@ public final class TemplateRenderer {
                     try {
                         linkOrCopy(new File(sound.path), new File(clipsDir, name));
                     } catch (IOException e) {
-                        throw new RenderError("Sound " + sound.number + " couldn't be copied: " + e.getMessage());
+                        throw new RenderError(I18n.f("Sound %s couldn't be copied: %s", sound.number, e.getMessage()));
                     }
                 }
                 soundFiles.add(name);
@@ -226,7 +227,7 @@ public final class TemplateRenderer {
                 TemplateTimelineInfo.Slot slot = info.slots.get(i);
                 SlotPick pick = picks.get(i);
                 File source = pick == null || pick.path == null ? null : new File(pick.path);
-                if (source == null || !source.isFile()) throw new RenderError("Clip " + (i + 1) + " is empty.");
+                if (source == null || !source.isFile()) throw new RenderError(I18n.f("Clip %s is empty.", i + 1));
 
                 // Clips of a group point at ONE file: it is put in the folder once and probed once.
                 String key = canonicalKey(source);
@@ -239,7 +240,7 @@ public final class TemplateRenderer {
                     try {
                         linkOrCopy(source, destination);
                     } catch (IOException e) {
-                        throw new RenderError("Clip " + (i + 1) + " couldn't be copied: " + e.getMessage());
+                        throw new RenderError(I18n.f("Clip %s couldn't be copied: %s", i + 1, e.getMessage()));
                     }
                     media = probe.probe(destination);
                     if (media.width <= 0 || media.height <= 0) {

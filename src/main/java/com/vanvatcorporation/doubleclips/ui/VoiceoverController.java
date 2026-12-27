@@ -130,9 +130,8 @@ final class VoiceoverController {
             r.setGain(panel.volumeLinear());
             r.start(panel.selectedDevice(), (rms, peak) -> { lastRms = rms; lastPeak = peak; });
         } catch (Exception | Error e) {
-            panel.setState(VoiceoverPanel.State.IDLE, "Recording not started");
-            host.showError("Voiceover", "The microphone could not be opened.\n\n" + e.getMessage()
-                    + "\n\nOn macOS, allow the microphone for the app that runs the editor (System Settings > Privacy & Security > Microphone).");
+            panel.setState(VoiceoverPanel.State.IDLE, I18n.t("Recording not started"));
+            host.showError(I18n.t("Voiceover"), I18n.f("The microphone could not be opened.\n\n%s\n\nOn macOS, allow the microphone for the app that runs the editor (System Settings > Privacy & Security > Microphone).", e.getMessage()));
             return;
         }
         recorder = r;
@@ -146,7 +145,7 @@ final class VoiceoverController {
         host.beginPlayback();
         frameCounter = 0;
         panel.setTimer(0);
-        panel.setState(VoiceoverPanel.State.RECORDING, "Recording");
+        panel.setState(VoiceoverPanel.State.RECORDING, I18n.t("Recording"));
         ticker.start();
     }
 
@@ -154,7 +153,7 @@ final class VoiceoverController {
         VoiceRecorder r = recorder;
         if (r == null) return;
         if (r.failure() != null) {
-            host.showError("Voiceover", "Recording stopped: " + r.failure());
+            host.showError(I18n.t("Voiceover"), I18n.f("Recording stopped: %s", r.failure()));
             stopRecording();
             return;
         }
@@ -184,11 +183,11 @@ final class VoiceoverController {
 
         if (take.length < rate / 10) {                       // under 0.1 s: a mis-click, nothing to keep
             host.liveHide();
-            panel.setState(VoiceoverPanel.State.IDLE, "Recording not started");
+            panel.setState(VoiceoverPanel.State.IDLE, I18n.t("Recording not started"));
             panel.setTimer(0);
             return;
         }
-        panel.setState(VoiceoverPanel.State.PROCESSING, "Processing...");
+        panel.setState(VoiceoverPanel.State.PROCESSING, I18n.t("Processing..."));
 
         final float start = startTime;
         final int onTrack = track;
@@ -256,8 +255,8 @@ final class VoiceoverController {
         } catch (Exception | Error e) {
             Platform.runLater(() -> {
                 host.liveHide();
-                panel.setState(VoiceoverPanel.State.IDLE, "Recording not started");
-                host.showError("Voiceover", "The recording could not be saved.\n\n" + e);
+                panel.setState(VoiceoverPanel.State.IDLE, I18n.t("Recording not started"));
+                host.showError(I18n.t("Voiceover"), I18n.f("The recording could not be saved.\n\n%s", e));
             });
         }
     }
@@ -278,12 +277,11 @@ final class VoiceoverController {
             error = String.valueOf(t);
         } finally {
             // Whatever happened, the panel must not stay in "Processing..." forever.
-            panel.setState(VoiceoverPanel.State.IDLE, note == null ? "Recording not started" : I18n.t("Done") + " (" + I18n.t(note) + ")");
+            panel.setState(VoiceoverPanel.State.IDLE, note == null ? I18n.t("Recording not started") : I18n.t("Done") + " (" + I18n.t(note) + ")");
             panel.setTimer(0);
         }
         if (error != null) {
-            host.showError("Voiceover", "The recording was saved as " + fileName + " but adding it to the timeline failed.\n\n" + error
-                    + "\n\nIf this is a NoSuchMethodError, a file of the earlier deliveries is out of date: rebuild everything (clean build).");
+            host.showError(I18n.t("Voiceover"), I18n.f("The recording was saved as %s but adding it to the timeline failed.\n\n%s\n\nIf this is a NoSuchMethodError, a file of the earlier deliveries is out of date: rebuild everything (clean build).", fileName, error));
         }
     }
 

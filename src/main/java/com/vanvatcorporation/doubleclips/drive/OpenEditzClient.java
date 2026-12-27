@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.storage.StorageHelper;
 
 import java.io.File;
@@ -130,14 +132,14 @@ public final class OpenEditzClient {
 
     public DriveNode rename(DriveNode node, String name) throws IOException {
         requireInside(node);
-        if (node.isSystemFolder()) throw new DriveError(403, "system_folder", "This folder cannot be renamed.");
+        if (node.isSystemFolder()) throw new DriveError(403, "system_folder", I18n.t("This folder cannot be renamed."));
         return client.rename(node, name);
     }
 
     /** Deletes for good (trash + purge) so the space comes back right away. Folders go with everything inside. */
     public void delete(DriveNode node) throws IOException {
         requireInside(node);
-        if (node.isSystemFolder()) throw new DriveError(403, "system_folder", "This folder cannot be deleted.");
+        if (node.isSystemFolder()) throw new DriveError(403, "system_folder", I18n.t("This folder cannot be deleted."));
         client.trash(node);
         client.purge(node);
         inside.remove(node.id);
@@ -153,7 +155,7 @@ public final class OpenEditzClient {
 
     private void requireInside(DriveNode node) throws DriveError {
         if (!inside.contains(node.id)) {
-            throw new DriveError(403, "outside_openeditz", "That item is not inside the OpenEditz folder.");
+            throw new DriveError(403, "outside_openeditz", I18n.t("That item is not inside the OpenEditz folder."));
         }
     }
 

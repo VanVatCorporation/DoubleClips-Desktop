@@ -43,6 +43,15 @@ public final class RenameMediaCommand implements Command {
         return c;
     }
 
+    /** The same for another folder (which must exist; "" = Clips itself): the file keeps its name. */
+    public static RenameMediaCommand move(Timeline timeline, String projectPath, String oldName, String folder, String label,
+                                          Runnable onRenamed, Consumer<String> onProblem) throws ProjectLibrary.LibraryException {
+        RenameMediaCommand c = new RenameMediaCommand(timeline, projectPath, oldName, ProjectLibrary.movedName(oldName, folder), label, onRenamed, onProblem);
+        c.rename(oldName, c.newName);
+        c.started = true;
+        return c;
+    }
+
     public String newName() { return newName; }
 
     private void rename(String from, String to) throws ProjectLibrary.LibraryException {

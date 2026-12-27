@@ -249,6 +249,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     /** Mutable drag state — one active drag at a time. */
     private static class DragContext {
         Clip clip;
+        javafx.scene.Node source;   // what was pressed: its handlers carry the drag out
+        javafx.scene.input.MouseEvent last;   // the latest movement of the drag, null until it moved
         ClipNode ghost; // semi-transparent clone in tracksPane
         int currentTrackIdx;
         double dragOffsetX; // mouse X offset from clip left edge
@@ -322,6 +324,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
 
     public EditorWindow(ProjectData project) {
+        this(project, ProjectRepository.getInstance().loadTimeline(project), ProjectRepository.getInstance().loadVideoSettings(project));
+    }
+
+    /** With what the project's files hold, read already (in the background: see DoubleClipsDesktop.openEditor). */
+    public EditorWindow(ProjectData project, Timeline timeline, VideoSettings videoSettings) {
+        com.vanvatcorporation.doubleclips.TextLayoutEngine.warmUp();   // before the waveforms and thumbnails start drawing
         this.project = project;
         this.setTitle(project.getProjectTitle() + " — DoubleClips");
         this.setWidth(1440);
@@ -329,9 +337,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         this.setMinWidth(1024);
         this.setMinHeight(640);
 
-        // Load persistences early
-        this.timeline = ProjectRepository.getInstance().loadTimeline(project);
-        this.videoSettings = ProjectRepository.getInstance().loadVideoSettings(project);
+        this.timeline = timeline;
+        this.videoSettings = videoSettings;
         rememberVideoSettings();
 
 
@@ -402,7 +409,16 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> PopupGuard.hideCurrent());
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> mouseHeld = true);
         scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, ev -> mouseHeld = false);
-        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, ev -> mouseHeld = false);   // moved without a button: a release we never saw
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_MOVED, ev -> {
+            mouseHeld = false;   // moved without a button: a release we never saw
+            if (activeDrag.clip != null || activeDrag.ghost != null) dragMaybeOver();
+            else if (clipHeld) releaseHeldClip();
+        });
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_DRAGGED, this::keepDragOnItsNode);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_RELEASED, this::keepDragOnItsNode);
+        scene.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, ev -> {
+            if (ev.getButton() == javafx.scene.input.MouseButton.PRIMARY && dragOverCheck.getStatus() == javafx.animation.Animation.Status.RUNNING) finishLostDrag();
+        });
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
         // The editor's own look (editor-studio.css): after style.css, so its rules win. Floating panels copy both.
         scene.getStylesheets().add(DoubleClipsDesktop.class.getResource("/editor-studio.css").toExternalForm());
@@ -439,7 +455,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
             AppSettings settings = AppSettings.getInstance();
 
-            if (matchesKeybind(settings.getUndoKeybind(), event)) {
+            if (matchesKeybind(settings.getSaveKeybind(), event)) {
+                saveByHand();
+                event.consume();
+            } else if (matchesKeybind(settings.getUndoKeybind(), event)) {
                 historyManager.undo();
                 event.consume();
             } else if (matchesKeybind(settings.getRedoKeybind(), event)) {
@@ -503,6 +522,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         initPlaybackTimer();
         initEdgeScrollTimer();
+        OPEN.add(this);
 
         if (this.timeline.tracks.isEmpty()) {
             addNewTrack("Video 1");
@@ -523,12 +543,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         AppSettings s = AppSettings.getInstance();
         java.util.function.BooleanSupplier any = () -> !selectedClips.isEmpty(), one = () -> selectedClips.size() == 1;
         java.util.function.BooleanSupplier pictures = () -> !pictureClips().isEmpty();
+        MenuItem save = menus.item("Save", s.getSaveKeybind(), this::saveByHand);
         Menu file = AppMenus.menu("File",
                 menus.item("Import media...", "Shortcut+I", () -> handleImportMedia(mediaGrid)),
                 menus.item("Import clip...", null, this::importClipsFromFile),
                 menus.item("Export clip...", null, any, this::exportClipsToFile),
                 AppMenus.line(),
-                menus.item("Save", "Shortcut+S", () -> { saveProjectNow(); showToast(I18n.t("Project saved")); }),
+                save,
                 menus.item("Versions...", null, () -> com.vanvatcorporation.doubleclips.vcs.VersionsWindow.show(this, this)),
                 menus.item("Share and edit together...", null, () -> com.vanvatcorporation.doubleclips.live.ShareWindow.show(this, this)),
                 AppMenus.line(),
@@ -585,6 +606,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         Menu view = AppMenus.menu("View", zoomInItem, zoomOutItem);
 
         // Shortcuts are the user's (Settings): the menus follow a change.
+        followKeybind(s.saveKeybindProperty(), save);
         followKeybind(s.undoKeybindProperty(), undo);
         followKeybind(s.redoKeybindProperty(), redo);
         followKeybind(s.toggleCutProperty(), cut);
@@ -609,15 +631,19 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
 
     /** Media this project points at that is gone can't be exported: offers to link it first (the same dialog as on opening). */
-    private void openExport() {
+    private void openExport() { showExport(); }
+
+    /** Null when lost media stands in the way. */
+    private ExportWindow showExport() {
         if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
             LinkMediaDialog.showIfNeeded(this, project.getProjectPath(), this::afterMediaRelinked);
             if (!com.vanvatcorporation.doubleclips.MediaLinks.of(project.getProjectPath()).lostLinks().isEmpty()) {
                 showToast(I18n.t("Some media is lost: link it before exporting"));
-                return;
+                return null;
             }
         }
-        ExportWindow.show(this, project, timeline, videoSettings);
+        if (autoSaver.hasUnsaved()) saveProjectNow();
+        return ExportWindow.show(this, project, timeline, videoSettings);
     }
 
     @Override public Clip getSelectedClip() { return selectedClip; }
@@ -659,6 +685,28 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return null;
     }
 
+    /** The clips of a track a transition can join, by where they start (for {@link #touchingNext}). */
+    private static List<Clip> joinable(Track track) {
+        List<Clip> clips = new ArrayList<>();
+        for (Clip c : track.clips) if (c.canTransition()) clips.add(c);
+        clips.sort((a, b) -> Float.compare(a.startTime, b.startTime));
+        return clips;
+    }
+
+    /** {@link #findTransitionNext} for a whole track: {@code byStart} is {@link #joinable}, looked up instead of gone through. */
+    private static Clip touchingNext(List<Clip> byStart, Clip clip) {
+        if (!clip.canTransition()) return null;
+        float end = clip.startTime + clip.duration;
+        int low = 0, high = byStart.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (byStart.get(mid).startTime - end < -SNAP_TOLERANCE) low = mid + 1; else high = mid;
+        }
+        for (; low < byStart.size() && byStart.get(low).startTime - end <= SNAP_TOLERANCE; low++)
+            if (byStart.get(low) != clip) return byStart.get(low);
+        return null;
+    }
+
     private Clip findTransitionNext(Track track, Clip clip) {
         if (!clip.canTransition()) return null;
         Clip next = null;
@@ -680,6 +728,48 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     @Override public float mcpPlayhead() { return currentTime; }
     @Override public HistoryManager mcpHistory() { return historyManager; }
     @Override public ProjectData mcpProject() { return project; }
+    /** Looks at the clip once the whole change (or its undo) is through: a step of it may still be taken back. */
+    @Override public void mcpMediaChanged(Clip clip) {
+        Platform.runLater(() -> {
+            if (!timeline.getAllClips().contains(clip)) return;
+            if (clip.isReverse || clip.reversedCopy != null) applyReverse(clip);
+            if (propertyPanel != null) propertyPanel.ensureCutout(clip, true);
+        });
+    }
+    @Override public void mcpImport(com.vanvatcorporation.doubleclips.ProjectLibrary.Kind kind, String folder, java.util.function.Consumer<java.util.List<String>> done) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(I18n.t("Import Media"));
+        if (kind != null) chooser.getExtensionFilters().add(kind.chooserFilter());
+        List<File> files = chooser.showOpenMultipleDialog(this);
+        if (files == null || files.isEmpty()) { done.accept(null); return; }
+        mcpImportFiles(files, folder, done);
+    }
+    private void mcpImportFiles(List<File> files, String folder, java.util.function.Consumer<java.util.List<String>> done) {
+        handleImportFiles(files, mediaGrid, -1f, -1, folder, done);
+    }
+    private ExportWindow aiExport;
+    @Override public Export mcpExport(com.vanvatcorporation.doubleclips.ExportFormat format, java.util.function.Consumer<String> ended) {
+        if (aiExport != null && aiExport.isShowing()) return null;
+        ExportWindow window = showExport();
+        if (window == null) return null;
+        aiExport = window;
+        window.exportFor(format, ended);
+        return new Export() {
+            @Override public String progress() { return window.exportProgress(); }
+            @Override public boolean cancel() { return window.cancelExport(); }
+        };
+    }
+    @Override public CaptionsPanel mcpCaptions() {
+        if (captionsPanel == null) captionsPanel = new CaptionsPanel(captionHost());
+        return captionsPanel;
+    }
+    @Override public TranslatePanel mcpTranslate() {
+        if (translatePanel == null) translatePanel = new TranslatePanel(translateHost());
+        return translatePanel;
+    }
+    @Override public void mcpSettingsChanged() { Platform.runLater(this::mcpRefresh); }
+    @Override public void mcpShow(float seconds) { seekFromTransport(seconds); }
+    @Override public void mcpSelect(java.util.List<Clip> clips) { selectClips(clips); }
     /** An AI (or a restore/merge/pull) changed the timeline behind the editor's back: redraw everything it shows and save. */
     @Override public void mcpRefresh() { refreshAfterOutsideChange(true); }
     private void refreshAfterOutsideChange(boolean properties) {
@@ -729,25 +819,78 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     @Override public VideoSettings getVideoSettings() { return videoSettings; }
     @Override public ProjectData getProject() { return project; }
 
-    /** A save was asked for and is waiting for the end of the current event (see {@link #saveProject}). */
+    /** An edit was reported and is waiting for the end of the current event (see {@link #saveProject}). */
     private boolean savePending;
+    private final AutoSaver autoSaver = new AutoSaver(this::saveInBackground,
+            () -> this.mouseHeld || this.clipHeld || (this.voiceover != null && this.voiceover.isRecording()));
+    private static final java.util.Set<EditorWindow> OPEN = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    static {
+        // The app is told to stop from outside (the IDE's stop button, a log out): what auto-save was still waiting for is written.
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (OPEN.stream().noneMatch(e -> e.autoSaver.hasUnsaved())) return;
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            try {
+                Platform.runLater(() -> { saveOpenEditors(); done.countDown(); });
+                if (done.await(700, java.util.concurrent.TimeUnit.MILLISECONDS)) return;
+            } catch (IllegalStateException | InterruptedException ignored) { }
+            // The UI thread is gone already, or hangs: nothing edits the project any more, so it can be written from here.
+            for (EditorWindow e : OPEN) {
+                if (!e.autoSaver.hasUnsaved()) continue;
+                try { ProjectRepository.getInstance().saveTimeline(e.project, e.timeline, e.videoSettings); }
+                catch (RuntimeException ignored) { }   // the file on disk is still the last whole one
+            }
+        }, "save-on-exit"));
+    }
+
+    /** Writes every open project that differs from its file. UI thread. */
+    public static void saveOpenEditors() {
+        for (EditorWindow editor : OPEN) if (editor.autoSaver.hasUnsaved()) editor.saveProjectNow();
+    }
 
     /**
-     * Saves the project. One edit used to save it several times over (the action, its refresh, the panel...), each time writing the
+     * The project was edited: it gets saved after a while without edits, or at once while it is edited together with others. One edit used to save it several times over (the action, its refresh, the panel...), each time writing the
      * whole timeline: now every save asked for during one event is done ONCE, right after it, on the UI thread as before.
      */
     @Override
     public void saveProject() {
+        autoSaver.edited();     // every one: a save in the background must know when something came after it
         if (savePending) return;
         savePending = true;
-        Platform.runLater(this::saveProjectNow);
+        Platform.runLater(() -> {
+            if (!savePending) return;   // saved meanwhile
+            if (com.vanvatcorporation.doubleclips.live.LiveSession.of(this).isOn()) { saveProjectNow(); return; }
+            savePending = false;
+            timeline.recalculateDuration();
+            timeline.ensureIds();
+            for (Runnable r : savedListeners) r.run();
+        });
     }
 
-    /** Saves at once (closing the editor). */
-    public void saveProjectNow() {
+    /** Saves at once: by hand, on closing, before an export, and when files of the project were moved or deleted. */
+    public boolean saveProjectNow() {
         savePending = false;
-        ProjectRepository.getInstance().saveTimeline(project, timeline, videoSettings);
+        boolean worked = ProjectRepository.getInstance().saveTimeline(project, timeline, videoSettings);
+        if (worked) autoSaver.saved();
+        else saveFailed();
         for (Runnable r : savedListeners) r.run();
+        return worked;
+    }
+
+    /** Auto-save: only what the project looks like now is taken here, the files are written while the user goes on. */
+    private void saveInBackground() {
+        if (com.vanvatcorporation.doubleclips.live.LiveSession.of(this).isOn()) { saveProjectNow(); return; }
+        long edit = autoSaver.edits();
+        ProjectRepository.getInstance().saveTimelineLater(project, timeline, videoSettings, worked -> Platform.runLater(() -> {
+            autoSaver.written(edit, worked);
+            if (!worked) saveFailed();
+        }));
+    }
+
+    private void saveFailed() { showToast(I18n.t("The project couldn't be saved. Is the disk full?")); }
+
+    private void saveByHand() {
+        if (saveProjectNow()) showToast(I18n.t("Project saved"));
     }
 
     private void initPlaybackTimer() {
@@ -874,6 +1017,18 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         trimFollow.applyAsDouble(lastDragSceneX);
     }
 
+    /** Files dragged in from outside left the timeline or were dropped: their ghost and its line go. */
+    private void endFileDrag() {
+        if (activeDrag.ghost == null && !ghostPlayheadLine.isVisible()) return;
+        ghostPlayheadLine.setVisible(false);
+        tempTime = -1;
+        updatePlayheadPosition();
+        if (activeDrag.ghost != null) {
+            tracksPane.getChildren().remove(activeDrag.ghost);
+            activeDrag.ghost = null;
+        }
+    }
+
     private void updateActiveDragGhost(double sceneX, double sceneY) {
         if (activeDrag.ghost == null) return;
 
@@ -888,12 +1043,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             double snappedX = applySnap(clampedX, ghostW, activeDrag.currentTrackIdx);
             activeDrag.ghost.setLayoutX(snappedX);
 
-            int newTrackIdx = trackIdxFromLocalY(local.getY());
-            if (newTrackIdx != activeDrag.currentTrackIdx) {
-                activeDrag.currentTrackIdx = newTrackIdx;
-                double newY = newTrackIdx * (TRACK_HEIGHT + TRACK_SPACING) + 3;
-                activeDrag.ghost.setLayoutY(newY);
-            }
+            activeDrag.currentTrackIdx = trackIdxFromLocalY(local.getY());
+            activeDrag.ghost.setLayoutY(activeDrag.currentTrackIdx * (TRACK_HEIGHT + TRACK_SPACING) + 3);
             return;
         }
 
@@ -1307,6 +1458,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (dock != null) dock.shutdown();
         stopPlayback();
         saveProjectNow();
+        autoSaver.close();
+        OPEN.remove(this);
         if (sourcePreview != null) sourcePreview.shutdown();
         if (timelineRenderer != null) timelineRenderer.shutdown();
         DoubleClipsDesktop.getInstance().closeEditor(this);
@@ -2369,7 +2522,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             updateCurrentTime(clip.startTime + clip.duration); // ready for the next one
         }
 
-        @Override public void timelineChanged() { refreshTimelineUI(); saveProject(); }
+        @Override public void timelineChanged() { refreshTimelineUI(); saveProjectNow(); }   // files moved or went: the project must not name the old ones
         @Override public void reloadLibrary() { if (showsFiles()) loadMediaGrid(mediaGrid); }
         @Override public void clearHistory() { historyManager.clear(); }
 
@@ -2500,7 +2653,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
      * same names. {@code startTime} and {@code trackIdx} (or -1): also put them on that track, one after the other.
      */
     private void handleImportFiles(List<File> files, FlowPane mediaGrid, float startTime, int trackIdx) {
-        final String into = startTime >= 0 ? mediaFolder : "Stickers".equals(leftTab) ? STICKER_FOLDER : "Audio".equals(leftTab) ? "" : mediaFolder;
+        handleImportFiles(files, mediaGrid, startTime, trackIdx, null, null);
+    }
+
+    /** {@code folder} null = the one the tab shows; {@code done} (or null) gets the names of what came in. */
+    private void handleImportFiles(List<File> files, FlowPane mediaGrid, float startTime, int trackIdx, String folder, java.util.function.Consumer<List<String>> done) {
+        final List<String> imported = java.util.Collections.synchronizedList(new ArrayList<>());
+        final String into = folder != null ? folder : startTime >= 0 ? mediaFolder : "Stickers".equals(leftTab) ? STICKER_FOLDER : "Audio".equals(leftTab) ? "" : mediaFolder;
         Dialog<ButtonType> progressDialog = new Dialog<>();
         progressDialog.setTitle(I18n.t("Processing Media"));
         progressDialog.initOwner(this);
@@ -2567,6 +2726,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     if (kind != ProjectLibrary.Kind.OTHER) type = kind.clipType(); // the extension is more reliable than the OS's guess
 
                     Clip clip = new Clip(filename, 0, info.duration, 0, type, info.hasAudio, info.width, info.height);
+                    imported.add(filename);
 
                     final float clipStart = placeAt;
                     if (startTime >= 0) placeAt += Math.max(0f, clip.duration);
@@ -2603,6 +2763,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         Runnable ended = () -> {
             previewMedia.sync(AppSettings.getInstance().isPreviewUseProxy());
             loadMediaGrid(mediaGrid);
+            if (done != null) done.accept(new ArrayList<>(imported));
             if (!failed.isEmpty()) showToast(failed.size() == 1 ? I18n.f("Couldn't import %s", failed.get(0)) : I18n.f("Couldn't import %d files", failed.size()));
         };
         task.setOnSucceeded(e -> { progressDialog.setResult(ButtonType.OK); ended.run(); });
@@ -2777,6 +2938,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         final double[] pressAt = new double[2];
         node.setOnMousePressed(e -> {
+            if (otherButtonWhileDragging(e)) { e.consume(); return; }
+            if (activeDrag.clip != null || activeDrag.ghost != null) cancelActiveDrag();   // whatever the last drag left behind
             pressAt[0] = e.getSceneX();
             pressAt[1] = e.getSceneY();
             Clip copyClip = source.get();
@@ -2784,6 +2947,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             copyClip.trackIndex = 0;
 
             activeDrag.clip = copyClip;
+            activeDrag.source = node;
+            activeDrag.last = null;
             activeDrag.currentTrackIdx = 0;
             activeDrag.dragOffsetX = grabOffset ? e.getX() : 0;
             activeDrag.dragging = false;
@@ -2821,6 +2986,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
 
         node.setOnMouseReleased(e -> {
+            if (otherButtonWhileDragging(e)) { e.consume(); return; }
             edgeScrollTimer.stop();
             if (activeDrag.clip == null || !activeDrag.isNewClip)
                 return;
@@ -2830,32 +2996,31 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 onClick.run();
             }
 
-            if (activeDrag.dragging && activeDrag.ghost != null) {
-                double finalX = activeDrag.ghost.getLayoutX();
-                int newTrackIdx = activeDrag.currentTrackIdx;
+            // The drag is over before the clip is added: whatever adding does (or if it fails), no ghost is left behind.
+            Clip dropped = activeDrag.dragging && activeDrag.ghost != null ? activeDrag.clip : null;
+            double finalX = dropped == null ? 0 : activeDrag.ghost.getLayoutX();
+            int newTrackIdx = activeDrag.currentTrackIdx;
+            if (activeDrag.ghost != null) tracksPane.getChildren().remove(activeDrag.ghost);
+            activeDrag.clip = null;
+            activeDrag.ghost = null;
+            activeDrag.isNewClip = false;
+            Platform.runLater(() -> { if (activeDrag.clip == null) activeDrag.dragging = false; });
 
-                tracksPane.getChildren().remove(activeDrag.ghost);
-
+            if (dropped != null) {
                 javafx.geometry.Point2D spLocal = tracksScrollPane.sceneToLocal(e.getSceneX(), e.getSceneY());
                 if (spLocal.getX() >= 0 && spLocal.getY() >= 0 && spLocal.getX() <= tracksScrollPane.getWidth()
                         && spLocal.getY() <= tracksScrollPane.getHeight()) {
-                    float newStartTime = (float) (finalX / pixelsPerSecond);
-                    activeDrag.clip.startTime = Math.max(0f, newStartTime);
-                    activeDrag.clip.trackIndex = newTrackIdx;
+                    dropped.startTime = Math.max(0f, (float) (finalX / pixelsPerSecond));
+                    dropped.trackIndex = newTrackIdx;
 
-                    if (onDrop != null) onDrop.accept(activeDrag.clip.startTime, newTrackIdx);
-                    else historyManager.execute(new AddClipCommand(timeline, activeDrag.clip, newTrackIdx, () -> {
+                    if (onDrop != null) onDrop.accept(dropped.startTime, newTrackIdx);
+                    else historyManager.execute(new AddClipCommand(timeline, dropped, newTrackIdx, () -> {
                         updateCurrentClipEnd();
                         refreshTimelineUI();
                         saveProject();
                     }));
                 }
             }
-
-            activeDrag.clip = null;
-            activeDrag.ghost = null;
-            Platform.runLater(() -> activeDrag.dragging = false);
-            activeDrag.isNewClip = false;
             e.consume();
         });
     }
@@ -3703,7 +3868,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             row.setAlignment(Pos.CENTER_LEFT);
             row.setPadding(new Insets(8, 12, 8, 12));
             row.getStyleClass().add("global-edit-row");
-            Label lbl = new Label(edit);
+            Label lbl = new Label(I18n.t(edit));
             lbl.setStyle("-fx-font-size: 12px;");
             Region rs = new Region();
             HBox.setHgrow(rs, Priority.ALWAYS);
@@ -3727,12 +3892,42 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return panel;
     }
 
+    /** What the panel was made from, or null when that isn't one clip: see {@link #clipMoved}. */
+    private java.util.List<Object> paneShows;
+
+    private java.util.List<Object> paneContent() {
+        if (propertyPanel == null || selectedClip == null || selectedClips.size() != 1) return null;
+        com.google.gson.JsonObject clip = PANE_GSON.toJsonTree(selectedClip).getAsJsonObject();
+        for (com.google.gson.JsonObject o : new com.google.gson.JsonObject[]{clip, clip.get("endTransition") instanceof com.google.gson.JsonObject t ? t : clip}) {
+            o.remove("startTime");
+            o.remove("trackIndex");
+        }
+        // Moving puts both ends on whole frames: the length changes by a rounding error.
+        for (String length : new String[]{"duration", "startClipTrim", "endClipTrim"})
+            if (clip.has(length)) clip.addProperty(length, Math.round(clip.get(length).getAsDouble() * 1000));
+        Clip next = getTransitionNextClip(selectedClip);
+        return java.util.Arrays.asList(System.identityHashCode(selectedClip), clip, next == null ? 0 : System.identityHashCode(next));
+    }
+    private static final com.google.gson.Gson PANE_GSON = com.vanvatcorporation.doubleclips.ProjectGson.forSave();
+
+    /** A clip was let go: when the panel shows that clip and only its place changed, the values follow and nothing is built again. */
+    private void clipMoved() {
+        java.util.List<Object> now = paneShows == null || holdRefresh ? null : paneContent();
+        if (now == null || !now.equals(paneShows)) { updatePropertiesPane(); return; }
+        paneWaits = false;
+        propertyUpdaters.forEach(Runnable::run);
+        if (previewGizmo != null) previewGizmo.refresh();
+    }
+
     @Override
     public void updatePropertiesPane() {
         if (holdRefresh) { heldPane = true; return; }
+        if (clipHeld) { paneWaits = true; return; }
+        paneWaits = false;
         if (propertyPanel != null) {
             propertyUpdaters.clear();
             propertyPanel.update();
+            paneShows = paneContent();
         }
         if (previewGizmo != null) previewGizmo.refresh();
     }
@@ -3990,21 +4185,14 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
 
         tracksPane.setOnDragExited(event -> {
-            if (event.getDragboard().hasFiles()) {
-                ghostPlayheadLine.setVisible(false);
-                tempTime = -1;
-                updatePlayheadPosition();
-                if (activeDrag.ghost != null) {
-                    tracksPane.getChildren().remove(activeDrag.ghost);
-                    activeDrag.ghost = null;
-                }
-            }
+            endFileDrag();   // always: once the drag is over its dragboard may be empty
             event.consume();
         });
 
         tracksPane.setOnDragDropped(event -> {
             javafx.scene.input.Dragboard db = event.getDragboard();
             boolean success = false;
+            endFileDrag();
             if (db.hasFiles()) {
                 javafx.geometry.Point2D local = tracksPane.sceneToLocal(event.getSceneX(), event.getSceneY());
                 float dropTime = snapToFrame((float) (Math.max(0, local.getX()) / pixelsPerSecond));
@@ -4012,14 +4200,6 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
                 handleImportFiles(db.getFiles(), this.mediaGrid, dropTime, dropTrack);
                 success = true;
-            }
-
-            ghostPlayheadLine.setVisible(false);
-            tempTime = -1;
-            updatePlayheadPosition();
-            if (activeDrag.ghost != null) {
-                tracksPane.getChildren().remove(activeDrag.ghost);
-                activeDrag.ghost = null;
             }
 
             event.setDropCompleted(success);
@@ -4875,6 +5055,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
             // 2. Manage Clips. Only the clips on screen (and a viewport either side), plus the selected / dragged ones, have a node:
             // a long project used to make thousands of nodes at once. Scrolling makes the others as they come near (syncVirtualizedClips).
+            List<Clip> byStart = joinable(track);
             for (Clip clip : track.clips) {
                 liveClips.add(clip);
                 boolean realize = shouldRealizeClip(clip);
@@ -4888,7 +5069,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 }
 
                 // 3. Manage Transitions (the transition's on / off state is kept for every clip; the cube only for those on screen)
-                renderTransitionCubeIfNeededStable(track, clip, activeNodes, realize);
+                renderTransitionCubeIfNeededStable(track, byStart, clip, activeNodes, realize);
 
                 // Regenerates only if this clip is near the viewport and what it shows changed
                 if (node != null) ensureThumbnails(node);
@@ -4903,7 +5084,15 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             activeNodes.add(voiceLive);                       // the voiceover take in progress is not a clip of the project
             positionVoiceLive();
         }
+        // A refresh in the middle of a drag (a preview file got ready, a shared edit came in): the drag goes on, unless a clip of it is gone.
+        if (activeDrag.ghost != null) {
+            activeNodes.add(activeDrag.ghost);
+            activeNodes.addAll(activeDrag.ghosts.values());
+            activeNodes.addAll(phantomBands.values());
+            for (Clip m : activeDrag.members) if (activeDrag.ghosts.containsKey(m) && m.viewRef instanceof ClipNode cn) cn.setVisible(false);
+        }
         tracksPane.getChildren().removeIf(n -> !activeNodes.contains(n));
+        if (!activeDrag.members.isEmpty() && !liveClips.containsAll(activeDrag.members)) cancelActiveDrag();
 
         // A delete / undo can remove clips that were selected: forget them so nothing acts on a ghost.
         boolean selectionChanged = selectedClips.removeIf(c -> !liveClips.contains(c));
@@ -4961,7 +5150,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     ClipNode node = createClipNode(clip);
                     layoutClipNode(node, clip, y, groupCounts);
                     node.setAudioMuted(track.muted);
-                    renderTransitionCubeIfNeededStable(track, clip, new java.util.HashSet<>(), true);
+                    renderTransitionCubeIfNeededStable(track, joinable(track), clip, new java.util.HashSet<>(), true);
                     // A scroll by hand: its tiles come when it settles (scheduleVisibleThumbnailRefresh). Decoding them while it moves
                     // took the processor from the drawing. Playback scrolls all the time, so there they come at once, one by one.
                     if (isPlaying) ensureThumbnails(node);
@@ -5082,8 +5271,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private static final double SNAP_TOLERANCE = 0.05f; // seconds — clips this close are "touching"
 
     /** Optimized transition cube rendering that reuses nodes. */
-    private void renderTransitionCubeIfNeededStable(Track track, Clip clip, java.util.Set<javafx.scene.Node> activeNodes, boolean withCube) {
-        Clip next = findTransitionNext(track, clip);
+    private void renderTransitionCubeIfNeededStable(Track track, List<Clip> byStart, Clip clip, java.util.Set<javafx.scene.Node> activeNodes, boolean withCube) {
+        Clip next = touchingNext(byStart, clip);
         if (next == null) {
             // Nothing touches its end any more: the transition is kept (it comes back if the clips meet again) but switched
             // off, so the export doesn't blend into a clip that is not next to it.
@@ -5114,7 +5303,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             });
             // What it is, on hover. Read when it is shown, so a change made in the panel is always current.
             javafx.scene.control.Tooltip tip = new javafx.scene.control.Tooltip();
-            tip.setOnShowing(e -> tip.setText(com.vanvatcorporation.doubleclips.TransitionSummary.of(finalClip.endTransition) + "\nClick to edit"));
+            tip.setOnShowing(e -> tip.setText(I18n.f("%s\nClick to edit", com.vanvatcorporation.doubleclips.TransitionSummary.of(finalClip.endTransition))));
             javafx.scene.control.Tooltip.install(newCube, tip);
             tracksPane.getChildren().add(newCube);
             transitionCubes.put(clip, newCube);
@@ -5223,7 +5412,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (selectedClip == null) return;
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle(I18n.t("Import Keyframes"));
-        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         File file = fileChooser.showOpenDialog(this);
         if (file != null) {
             try (Reader reader = new FileReader(file)) {
@@ -5253,7 +5442,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 }
             } catch (Exception e) {
                 e.printStackTrace();
-                Alert alert = new Alert(Alert.AlertType.ERROR, "Failed to import keyframes: " + e.getMessage());
+                Alert alert = new Alert(Alert.AlertType.ERROR, I18n.f("Failed to import keyframes: %s", e.getMessage()));
                 alert.show();
             }
         }
@@ -5264,7 +5453,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (selectedClip == null) return;
         FileChooser fileChooser = new FileChooser();
         fileChooser.setTitle(I18n.t("Export Keyframes"));
-        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         fileChooser.setInitialFileName(selectedClip.getClipName() + "_keyframes.json");
         File file = fileChooser.showSaveDialog(this);
         if (file != null) {
@@ -5273,7 +5462,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 gson.toJson(selectedClip.keyframes.keyframes, writer);
             } catch (Exception e) {
                 e.printStackTrace();
-                Alert alert = new Alert(Alert.AlertType.ERROR, "Failed to export keyframes: " + e.getMessage());
+                Alert alert = new Alert(Alert.AlertType.ERROR, I18n.f("Failed to export keyframes: %s", e.getMessage()));
                 alert.show();
             }
         }
@@ -5282,6 +5471,93 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // =========================================================================
     // Clip Interaction — CapCut-style: click = select, drag = immediate move
     // =========================================================================
+    /**
+     * A clip is held with the mouse: the properties panel is filled again only after it is let go. Making it takes a few hundred
+     * milliseconds, which stood between the press and the first movement of the drag.
+     */
+    private boolean clipHeld;
+    private boolean paneWaits;
+
+    private void releaseHeldClip() {
+        clipHeld = false;
+        if (paneWaits) afterNextFrame(() -> { if (paneWaits && !clipHeld) clipMoved(); });
+    }
+
+    /** Runs {@code work} once the window has been drawn: what the mouse just did shows before anything slow starts. */
+    private static void afterNextFrame(Runnable work) {
+        new AnimationTimer() {
+            private int frames;
+            @Override public void handle(long now) {
+                if (++frames < 3) return;
+                stop();
+                work.run();
+            }
+        }.start();
+    }
+
+    /**
+     * JavaFX ends a press as soon as it sees the mouse move without a button, and macOS can report such a movement while the button is
+     * still down. From then on the drag's events went to whatever was under the mouse: the ghost stood still and the release was never
+     * seen. While a clip is dragged, its events therefore go to the node that was pressed, wherever JavaFX sends them.
+     */
+    private void keepDragOnItsNode(javafx.scene.input.MouseEvent e) {
+        if (activeDrag.clip == null || activeDrag.source == null) return;
+        dragOverCheck.stop();   // the button was down after all
+        boolean released = e.getEventType() == javafx.scene.input.MouseEvent.MOUSE_RELEASED;
+        if (!released) activeDrag.last = e;
+        for (javafx.scene.Node n = e.getTarget() instanceof javafx.scene.Node t ? t : null; n != null; n = n.getParent())
+            if (n == activeDrag.source) return;   // it gets there by itself
+        javafx.event.EventHandler<? super javafx.scene.input.MouseEvent> handler = released ? activeDrag.source.getOnMouseReleased() : activeDrag.source.getOnMouseDragged();
+        if (handler != null) handler.handle(e);
+        e.consume();
+    }
+
+    /** How long the mouse may move without a button before the drag counts as let go. */
+    private final javafx.animation.PauseTransition dragOverCheck = new javafx.animation.PauseTransition(javafx.util.Duration.millis(150));
+    { dragOverCheck.setOnFinished(e -> finishLostDrag()); }
+
+    private void dragMaybeOver() {
+        if (activeDrag.source == null) { cancelActiveDrag(); return; }
+        if (dragOverCheck.getStatus() != javafx.animation.Animation.Status.RUNNING) dragOverCheck.playFromStart();
+    }
+
+    /** The release never came: the clip is dropped where its ghost was last seen. */
+    private void finishLostDrag() {
+        dragOverCheck.stop();
+        javafx.scene.input.MouseEvent at = activeDrag.last;
+        var release = activeDrag.source == null ? null : activeDrag.source.getOnMouseReleased();
+        if (activeDrag.clip != null && activeDrag.ghost != null && at != null && release != null) {
+            release.handle(new javafx.scene.input.MouseEvent(javafx.scene.input.MouseEvent.MOUSE_RELEASED, at.getSceneX(), at.getSceneY(),
+                    at.getScreenX(), at.getScreenY(), javafx.scene.input.MouseButton.PRIMARY, 1, at.isShiftDown(), at.isControlDown(),
+                    at.isAltDown(), at.isMetaDown(), false, false, false, true, false, false, null));
+        }
+        if (activeDrag.clip != null || activeDrag.ghost != null) cancelActiveDrag();
+    }
+
+    /** Ends a drag without dropping anything: the ghosts go, the clips show where they were. */
+    private void cancelActiveDrag() {
+        edgeScrollTimer.stop();
+        edgeScrollVelocity = 0;
+        edgeScrollVelocityY = 0;
+        dragOverCheck.stop();
+        activeDrag.clip = null;
+        activeDrag.source = null;
+        activeDrag.last = null;
+        activeDrag.ghost = null;
+        activeDrag.dragging = false;
+        activeDrag.isNewClip = false;
+        activeDrag.collapseOnRelease = false;
+        activeDrag.members.clear();
+        activeDrag.ghosts.clear();
+        discardStaleDragGhosts();
+        releaseHeldClip();
+    }
+
+    /** Another button pressed or let go while the left one drags: not the start or the end of anything. */
+    private boolean otherButtonWhileDragging(javafx.scene.input.MouseEvent e) {
+        return activeDrag.clip != null && activeDrag.dragging && e.getButton() != javafx.scene.input.MouseButton.PRIMARY && e.isPrimaryButtonDown();
+    }
+
     /** Bumped on every clip press: a "drag is over" reset queued by an earlier release must not end a newer drag. */
     private int dragGeneration = 0;
 
@@ -5302,6 +5578,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         Clip clip = node.getContainerClip();
 
         node.setOnMousePressed(e -> {
+            if (otherButtonWhileDragging(e)) { e.consume(); return; }
             dragGeneration++;
             discardStaleDragGhosts();   // a new gesture starts clean, whatever the last one left behind
             activeDrag.collapseOnRelease = false;
@@ -5315,11 +5592,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 activeDrag.clip = null;
                 activeDrag.dragging = false;
                 activeDrag.ghost = null;
+                releaseHeldClip();
                 showClipMenu(node, e.getScreenX(), e.getScreenY());
                 e.consume();
                 return;
             }
 
+            clipHeld = true;
             if (e.isShortcutDown()) {
                 // Ctrl (Win/Linux) / Cmd (macOS) + click: add to / remove from the selection (Alt too: just this clip, not its group).
                 toggleClipSelection(clip, !e.isAltDown());
@@ -5328,6 +5607,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     activeDrag.clip = null;
                     activeDrag.dragging = false;
                     activeDrag.ghost = null;
+                    releaseHeldClip();
                     e.consume();
                     return;
                 }
@@ -5346,6 +5626,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
             // Prepare drag context
             activeDrag.clip = clip;
+            activeDrag.source = node;
+            activeDrag.last = null;
             activeDrag.currentTrackIdx = clip.trackIndex;
             activeDrag.anchorTrack = clip.trackIndex;
             activeDrag.dragOffsetX = e.getX(); // offset within the node
@@ -5418,6 +5700,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
 
         node.setOnMouseReleased(e -> {
+            if (otherButtonWhileDragging(e)) { e.consume(); return; }
+            releaseHeldClip();
             edgeScrollTimer.stop();
             edgeScrollVelocity = 0;
             edgeScrollVelocityY = 0;
@@ -5449,16 +5733,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             }
             node.setVisible(true);
 
-            if (moves != null) {
-                historyManager.execute(new MoveClipsCommand(timeline, moves, () -> {
-                    updateCurrentClipEnd();
-                    refreshTrackHeaders();   // the group may have created tracks
-                    refreshTimelineUI();
-                    saveProject();
-                }));
-            }
-
-            // Reset drag state
+            // The drag is over before the move is carried out: whatever the move does, nothing of the drag is left behind.
             activeDrag.clip = null;
             activeDrag.ghost = null;
             activeDrag.members.clear();
@@ -5467,8 +5742,19 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             final int releasedGeneration = dragGeneration;
             Platform.runLater(() -> { if (dragGeneration == releasedGeneration) activeDrag.dragging = false; });
 
-            // Refresh so clips redraw at their committed position
-            refreshTimelineUI();
+            if (moves != null) {
+                historyManager.execute(new MoveClipsCommand(timeline, moves, () -> {
+                    updateCurrentClipEnd();
+                    refreshTrackHeaders();   // the group may have created tracks
+                    refreshTimelineUI();
+                    // The clip shows in its new place first, then the panel gets its new start time and the project is saved.
+                    paneWaits = true;
+                    releaseHeldClip();
+                    afterNextFrame(this::saveProject);
+                }));
+            } else {
+                refreshTimelineUI();
+            }
             e.consume();
         });
     }
@@ -6366,8 +6652,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         
         for (int i = 0; i < presets.length; i++) {
             if (!com.vanvatcorporation.doubleclips.StyleSearch.matches(leftQuery(), presets[i], I18n.t(presets[i]))) continue;
-            Clip textClip = new Clip(presets[i], 0, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
-            textClip.textContent = presets[i];
+            String words = I18n.t(presets[i]);
+            Clip textClip = new Clip(words, 0, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
+            textClip.textContent = words;
             textClip.fontSize = sizes[i];
             textClip.textStyle = com.vanvatcorporation.doubleclips.TextPresets.defaultStyle();
             addClipToMediaGrid(mediaGrid, textClip);
@@ -6577,9 +6864,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         reorderTracksButton.setGraphic(new FontIcon(reorderingTracks
                 ? org.kordamp.ikonli.materialdesign2.MaterialDesignC.CHECK
                 : org.kordamp.ikonli.materialdesign2.MaterialDesignS.SWAP_VERTICAL));
-        reorderTracksButton.setTooltip(new Tooltip(reorderingTracks
+        reorderTracksButton.setTooltip(new Tooltip(I18n.t(reorderingTracks
                 ? "Done reordering"
-                : "Reorder tracks (a lower track is drawn on top of the ones above it)"));
+                : "Reorder tracks (a lower track is drawn on top of the ones above it)")));
         reorderTracksButton.setDisable(timeline.tracks.size() < 2 && !reorderingTracks);
     }
 
@@ -6906,7 +7193,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (clips.isEmpty()) return;
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Export clip..."));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         chooser.setInitialFileName("export_clip_" + (clips.size() == 1 ? String.valueOf(clips.get(0).getClipName()).replaceAll("[\\\\/:*?\"<>|]", "_") : "selection") + ".json");   // Android's name
         File file = chooser.showSaveDialog(this);
         if (file == null) return;
@@ -6926,7 +7213,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private void importClipsFromFile() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Import clip..."));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         File file = chooser.showOpenDialog(this);
         if (file == null) return;
         try {
@@ -6958,7 +7245,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (track == null) return;
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Export track..."));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         chooser.setInitialFileName("export_track_" + track.timelineIndex + ".json");   // Android's name
         File file = chooser.showSaveDialog(this);
         if (file == null) return;
@@ -6976,7 +7263,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private void importTrackFromFile() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Import track..."));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JSON Files", "*.json"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("JSON Files"), "*.json"));
         File file = chooser.showOpenDialog(this);
         if (file == null) return;
         try {

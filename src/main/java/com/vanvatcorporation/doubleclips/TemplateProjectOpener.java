@@ -56,7 +56,7 @@ public final class TemplateProjectOpener {
             if (project == null || project.isCreator()) {
                 deleteFolder(folder);
                 ProjectRepository.getInstance().refreshProjects();
-                throw new IOException("There is no project in the template's file.");
+                throw new IOException(I18n.t("There is no project in the template's file."));
             }
             return project;
         } finally {
@@ -73,9 +73,9 @@ public final class TemplateProjectOpener {
                     HttpResponse.BodyHandlers.ofInputStream());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new CancellationException("Stopped.");
+            throw new CancellationException(I18n.t("Stopped."));
         } catch (IllegalArgumentException e) {
-            throw new IOException("The template's project address isn't valid.");
+            throw new IOException(I18n.t("The template's project address isn't valid."));
         }
         try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(target.toPath())) {
             if (response.statusCode() < 200 || response.statusCode() > 299) {
@@ -86,7 +86,7 @@ public final class TemplateProjectOpener {
             long done = 0;
             int n;
             while ((n = in.read(buffer)) > 0) {
-                if (cancel != null && cancel.get()) throw new CancellationException("Stopped.");
+                if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Stopped."));
                 out.write(buffer, 0, n);
                 done += n;
                 String percent = total > 0 ? " " + Math.min(100, done * 100 / total) + "%" : "";

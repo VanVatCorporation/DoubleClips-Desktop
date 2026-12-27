@@ -82,7 +82,7 @@ final class MotionSection {
         boolean busy = job != null;
         label.setVisible(busy);
         label.setManaged(busy);
-        if (busy) label.setText("Processing " + ClipProcessingTracker.percent(job.progress()));
+        if (busy) label.setText(I18n.f("Processing %s", ClipProcessingTracker.percent(job.progress())));
     }
 
     // ---- optical flow ---------------------------------------------------------------------------
@@ -144,8 +144,7 @@ final class MotionSection {
                 : glitch ? "Blocks of one frame are dragged to whatever looks alike in the next, also over a cut, so pictures melt into each other. Slow the clip down a lot to see it."
                 : clip.opticalFlow.blends() ? "Each new frame is a mix of the two nearest frames: quick to make, a little soft. Slow the clip down to see it."
                 : "Frames are made by following how things move between two source frames. Slow the clip down to see it.")));
-        b.getChildren().add(note("The project plays at " + context.getVideoSettings().frameRate + " fps. The FFmpeg export makes these frames "
-                + "with minterpolate; the preview and the OpenGL export follow."));
+        b.getChildren().add(note(I18n.f("The project plays at %s fps. The FFmpeg export makes these frames with minterpolate; the preview and the OpenGL export follow.", context.getVideoSettings().frameRate)));
         return b;
     }
 
@@ -193,13 +192,10 @@ final class MotionSection {
         asking = true;
         javafx.application.Platform.runLater(() -> {
             try {
-                ButtonType cancel = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
-                ButtonType change = new ButtonType("Change to " + target + " fps", ButtonBar.ButtonData.OK_DONE);
+                ButtonType cancel = new ButtonType(I18n.t("Cancel"), ButtonBar.ButtonData.CANCEL_CLOSE);
+                ButtonType change = new ButtonType(I18n.f("Change to %s fps", target), ButtonBar.ButtonData.OK_DONE);
                 Alert alert = new Alert(Alert.AlertType.CONFIRMATION,
-                        "This clip's smooth slow-mo makes " + ClipOpticalFlow.format(clip.opticalFlow.effectiveFps())
-                                + " frames per second, but the project plays at " + project + " fps, so the extra frames will not be shown.\n\n"
-                                + "Change the project to " + target + " fps, the highest smooth slow-mo rate among your clips? "
-                                + "Cancel keeps it at " + project + " fps.",
+                        I18n.f("This clip's smooth slow-mo makes %s frames per second, but the project plays at %s fps, so the extra frames will not be shown.\n\nChange the project to %s fps, the highest smooth slow-mo rate among your clips? Cancel keeps it at %s fps.", ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()), project, target, project),
                         change, cancel);
                 alert.setTitle(I18n.t("Smooth slow-mo"));
                 alert.setHeaderText(I18n.t("The project frame rate is lower"));
@@ -219,8 +215,7 @@ final class MotionSection {
         blurBusy = busyLabel();
         b.getChildren().add(header(I18n.t("Motion blur"), clip.hasMotionBlur(), peers.mixed(clip, Clip::hasMotionBlur), blurBusy, now -> peers.each(clip, c -> setMotionBlur(c, now))));
         if (!clip.hasMotionBlur()) {
-            b.getChildren().add(note("Streaks moving things along their path, using the same flow between frames. "
-                    + "It works on this clip only."));
+            b.getChildren().add(note(I18n.t("Streaks moving things along their path, using the same flow between frames. It works on this clip only.")));
             return b;
         }
         addKeyedSlider(b, clip, I18n.t("Blur"), ValueType.MotionBlur);
@@ -256,8 +251,7 @@ final class MotionSection {
             });
         });
         b.getChildren().add(row(I18n.t("Speed (times)"), passes));
-        b.getChildren().add(note("Speed is how many times the blur is applied: more times, more obvious streaks. "
-                + "Drawn by the OpenGL engine."));
+        b.getChildren().add(note(I18n.t("Speed is how many times the blur is applied: more times, more obvious streaks. Drawn by the OpenGL engine.")));
         return b;
     }
 

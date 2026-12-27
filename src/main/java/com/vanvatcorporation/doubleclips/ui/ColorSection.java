@@ -202,7 +202,7 @@ final class ColorSection {
             for (Track t : context.getTimeline().tracks) for (Clip c : t.clips) {
                 if (c == clip || !supports(c)) continue;
                 if (pick.getItems().size() == 1) pick.getItems().add(new SeparatorMenuItem());
-                MenuItem item = new MenuItem(String.format(Locale.US, "%s  (%.1fs)", c.getClipName(), c.startTime));
+                MenuItem item = new MenuItem(I18n.f("%s  (%.1fs)", c.getClipName(), c.startTime));
                 item.setMnemonicParsing(false);
                 item.setOnAction(e -> pictureAt(c, inside(c) ? local(c) : c.duration / 2, px -> take.accept(px == null ? null : px)));
                 pick.getItems().add(item);
@@ -210,7 +210,7 @@ final class ColorSection {
         }
         VBox v = new VBox(4, row(new Label(I18n.t("Color match")), pick));
         if (g.match != null) {
-            Button off = small("Remove");
+            Button off = small(I18n.t("Remove"));
             off.setOnAction(e -> edit(clip, "Remove Color Match", x -> x.match = null));
             ((HBox) v.getChildren().get(0)).getChildren().add(off);
             v.getChildren().add(amount(clip, "Color Match Amount", x -> x.match == null ? null : x.match[0], (x, a) -> { if (x.match != null) x.match[0] = a; }));
@@ -237,21 +237,21 @@ final class ColorSection {
     }
 
     private Node lut(Clip clip, ColorGrade g) {
-        Button open = small("Import .cube…");
+        Button open = small(I18n.t("Import .cube…"));
         open.setOnAction(e -> {
             FileChooser fc = new FileChooser();
             fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("LUT", "*.cube", "*.CUBE"));
             File f = fc.showOpenDialog(open.getScene().getWindow());
             if (f == null) return;
             background(() -> ColorGrade.readCube(f.getName().replaceAll("(?i)\\.cube$", ""), new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)), made -> {
-                if (made == null) { tell("This file is not a .cube LUT."); return; }
+                if (made == null) { tell(I18n.t("This file is not a .cube LUT.")); return; }
                 edit(clip, "Import LUT", x -> x.lut = made);
             });
         });
         Label title = new Label(g.lut == null ? "LUT" : "LUT: " + (mixed(clip, x -> x.lut == null ? "" : x.lut.name) ? ClipPeers.MIXED : g.lut.name));
         VBox v = new VBox(4, row(title, open));
         if (g.lut != null) {
-            Button off = small("Remove");
+            Button off = small(I18n.t("Remove"));
             off.setOnAction(e -> edit(clip, "Remove LUT", x -> x.lut = null));
             ((HBox) v.getChildren().get(0)).getChildren().add(off);
             CheckBox skin = new CheckBox(I18n.t("Protect skin tone"));
@@ -332,7 +332,7 @@ final class ColorSection {
         wire(clip, slider, number, undo, shown, (c, x, v) -> set.accept(x, v));
         HBox line = new HBox(8, slider, number);
         line.setAlignment(Pos.CENTER_LEFT);
-        return new VBox(2, muted(title), line);
+        return new VBox(2, muted(I18n.t(title)), line);
     }
 
     private interface Change { void make(Clip clip, ColorGrade grade, float value); }
@@ -387,7 +387,7 @@ final class ColorSection {
             dots.getChildren().add(dot);
         }
         Label hint = muted("");
-        Button pick = small("Pick");
+        Button pick = small(I18n.t("Pick"));
         pick.setOnAction(e -> pick(hint, c -> {
             double at = c.getHue();
             double[] places = {0, 30, 60, 120, 180, 240, 280, 320, 360};
@@ -405,7 +405,7 @@ final class ColorSection {
                 x.hsl[at] = v;
             }));
         }
-        Button one = small("Reset this color"), all = small("Reset all");
+        Button one = small(I18n.t("Reset this color")), all = small(I18n.t("Reset all"));
         one.setOnAction(e -> edit(clip, "Reset HSL Color", x -> { if (x.hsl != null) for (int i = 0; i < 3; i++) x.hsl[hue * 3 + i] = 0; }));
         all.setOnAction(e -> edit(clip, "Reset HSL", x -> x.hsl = null));
         box.getChildren().add(new HBox(8, one, all));
@@ -416,7 +416,7 @@ final class ColorSection {
         else hint.setText(I18n.t("The preview has no picture to pick from"));
     }
 
-    private static Label differ() { return muted("The selected clips differ here, so this shows one of them. What you change is set on all of them."); }
+    private static Label differ() { return muted(I18n.t("The selected clips differ here, so this shows one of them. What you change is set on all of them.")); }
 
     // ---- curves ----------------------------------------------------------------------------------
 
@@ -480,8 +480,8 @@ final class ColorSection {
             if (drag[1]) edit(clip, "Change " + names[channel] + " Curve", x -> setPoints(x, channel, pts[0].clone()));
         });
         if (mixed(clip, x -> Arrays.toString(points(x, channel)))) box.getChildren().add(differ());
-        Label hint = muted("Click to add a point, double-click one to delete it.");
-        Button pick = small("Pick"), delete = small("Delete point"), reset = small("Reset"), all = small("Reset all");
+        Label hint = muted(I18n.t("Click to add a point, double-click one to delete it."));
+        Button pick = small(I18n.t("Pick")), delete = small(I18n.t("Delete point")), reset = small(I18n.t("Reset")), all = small(I18n.t("Reset all"));
         pick.setOnAction(e -> pick(hint, c -> {
             double tone = channel == 0 ? 0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue() : channel == 1 ? c.getRed() : channel == 2 ? c.getGreen() : c.getBlue();
             float[][] p = {points(now(clip), channel).clone()};
@@ -568,7 +568,7 @@ final class ColorSection {
         final boolean log = logWheels;
         if (mixed(clip, x -> Arrays.toString((log ? x.log : x.primary) == null ? new float[16] : log ? x.log : x.primary))) box.getChildren().add(differ());
         for (int i = 0; i < 4; i++) tiles.getChildren().add(wheel(clip, names[i], i, log, v == null ? new float[16] : v));
-        Button reset = small("Reset all");
+        Button reset = small(I18n.t("Reset all"));
         reset.setOnAction(e -> edit(clip, "Reset Color Wheels", x -> { if (log) x.log = null; else x.primary = null; }));
         box.getChildren().addAll(new HBox(4, choice(I18n.t("Primary"), !log, () -> { logWheels = false; context.updatePropertiesPane(); }),
                         choice("Log", log, () -> { logWheels = true; context.updatePropertiesPane(); })),
@@ -610,7 +610,7 @@ final class ColorSection {
             c.setStroke(ACCENT);
             c.setLineWidth(2);
             c.strokeOval(x - 5, y - 5, 10, 10);
-            numbers.setText(String.format(Locale.US, "%.2f %.2f %.2f", now[0], now[1], now[2]));
+            numbers.setText(I18n.f("%.2f %.2f %.2f", now[0], now[1], now[2]));
         };
         draw.run();
         Consumer<ColorGrade> set = x -> {
@@ -655,7 +655,7 @@ final class ColorSection {
     private boolean kinds(Clip clip) { return mixed(clip, x -> x.mask == null ? 0 : x.mask.kind()); }
 
     private void mask(VBox box, Clip clip, ColorGrade g) {
-        box.getChildren().add(muted("The adjustments show only inside the mask."));
+        box.getChildren().add(muted(I18n.t("The adjustments show only inside the mask.")));
         FlowPane kinds = new FlowPane(4, 4);
         kinds.getChildren().add(choice(I18n.t("None"), !kinds(clip) && g.mask == null, () -> edit(clip, "Remove Adjust Mask", x -> x.mask = null)));
         String[] names = {"Linear", "Mirror", "Circle", "Rectangle"};
@@ -685,7 +685,7 @@ final class ColorSection {
     // ---- apply to all, presets -------------------------------------------------------------------
 
     private Node footer(Clip clip) {
-        Button all = small("Apply to all"), save = small("Save as preset"), reset = small("Reset all adjustments");
+        Button all = small(I18n.t("Apply to all")), save = small(I18n.t("Save as preset")), reset = small(I18n.t("Reset all adjustments"));
         all.setDisable(clip.colorGrade == null);
         save.setDisable(clip.colorGrade == null);
         reset.setDisable(peers.of(clip).stream().allMatch(c -> c.colorGrade == null));
@@ -707,7 +707,7 @@ final class ColorSection {
                     savePreset(n, clip.colorGrade.frozenAt(local(clip)));
                     context.updatePropertiesPane();
                 } catch (IOException x) {
-                    tell("The preset could not be saved.");
+                    tell(I18n.t("The preset could not be saved."));
                 }
             });
         });
@@ -718,7 +718,7 @@ final class ColorSection {
             use.setMnemonicParsing(false);
             use.setOnAction(e -> {
                 ColorGrade g = readPreset(f);
-                if (g != null) put(peers.of(clip), "Preset " + name, g); else tell("This preset could not be read.");
+                if (g != null) put(peers.of(clip), "Preset " + name, g); else tell(I18n.t("This preset could not be read."));
             });
             presets.getItems().add(use);
         }
@@ -800,7 +800,7 @@ final class ColorSection {
         double source = clip.playsBackwards() ? clip.originalDuration - clip.endClipTrim - clip.timeMap().sourceOffset(at)
                 : clip.startClipTrim + clip.timeMap().sourceOffset(at);
         background(() -> clip.type == ClipType.IMAGE ? image(new File(path)) : frame(path, source), px -> {
-            if (px == null) tell("This clip's picture could not be read.");
+            if (px == null) tell(I18n.t("This clip's picture could not be read."));
             then.accept(px);
         });
     }

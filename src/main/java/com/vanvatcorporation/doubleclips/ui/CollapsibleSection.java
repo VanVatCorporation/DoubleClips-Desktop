@@ -56,14 +56,15 @@ final class CollapsibleSection extends VBox {
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(4, 0, 0, 0));
         header.getChildren().addAll(tools);
-        getChildren().addAll(header, body);
+        getChildren().add(header);
         show(OPEN.contains(key));
     }
 
     private void show(boolean open) {
         arrow.setIconCode(open ? MaterialDesignC.CHEVRON_DOWN : MaterialDesignC.CHEVRON_RIGHT);
-        body.setVisible(open);
-        body.setManaged(open);
+        // A closed group is not in the window at all: styling rows nobody sees was most of the time the panel took to appear.
+        if (!open) getChildren().remove(body);
+        else if (!getChildren().contains(body)) getChildren().add(body);
     }
 
     /** The small round arrow that puts a value, or a whole group, back to its default. */

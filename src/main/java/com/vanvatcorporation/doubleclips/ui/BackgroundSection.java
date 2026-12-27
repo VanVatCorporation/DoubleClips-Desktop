@@ -60,6 +60,11 @@ final class BackgroundSection {
         startCutout(clip, toggle, false);
     }
 
+    /** For a change that came from outside the panel (an AI's): makes the cut-out when it is missing, or again with {@code force}. */
+    void ensureCutout(Clip clip, boolean force) {
+        if (clip.removeBackground) startCutout(clip, null, force);
+    }
+
     /** The clips whose cut-out is being made right now, and the ones that asked again meanwhile (by identity). */
     private final java.util.Set<Clip> running = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     /** Two at a time: a cut-out needs a lot of memory, and a whole selection can ask for one at once. */
@@ -110,7 +115,7 @@ final class BackgroundSection {
                 job.fail(why);
                 javafx.application.Platform.runLater(() -> {
                     clip.removeBackground = false;
-                    toggle.setSelected(false);
+                    if (toggle != null) toggle.setSelected(false);
                     context.refreshTimelineUI();
                     context.saveProject();
                     javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR);
@@ -163,7 +168,7 @@ final class BackgroundSection {
                     });
                 });
             });
-            VBox autoOnly = new VBox(8, whole, note("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)."));
+            VBox autoOnly = new VBox(8, whole, note(I18n.t("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused).")));
             box.getChildren().add(autoOnly);
             box.getProperties().put("autoOnly", autoOnly); // only for the automatic cut-out: the brush alone has no model to run
         }
@@ -250,7 +255,7 @@ final class BackgroundSection {
         brush.getStyleClass().add("tool-button");
         HBox manual = new HBox(8, manualLabel, manualSpacer, brush);
         manual.setAlignment(Pos.CENTER_LEFT);
-        box.getChildren().addAll(manual, peers.several(clip) ? note(I18n.t("The brush paints on one clip: select a single clip to use it.")) : note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round."));
+        box.getChildren().addAll(manual, peers.several(clip) ? note(I18n.t("The brush paints on one clip: select a single clip to use it.")) : note(I18n.t("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round.")));
 
         // ---- the Edge controls, while a cut-out (either kind) is on
         VBox edge = edgeControls(clip, toggle);
@@ -353,13 +358,11 @@ final class BackgroundSection {
         box.getChildren().add(header);
 
         if (keys.isEmpty()) {
-            box.getChildren().add(note("Add a chroma key, then pick the colour to remove (use the eyedropper on the preview). "
-                    + "Add more keys to remove more colours."));
+            box.getChildren().add(note(I18n.t("Add a chroma key, then pick the colour to remove (use the eyedropper on the preview). Add more keys to remove more colours.")));
         }
         for (int i = 0; i < keys.size(); i++) box.getChildren().add(card(clip, keys.get(i), i));
 
-        box.getChildren().add(note("The keys filter the clip's own picture before its colour grade and masks. Drawn by the OpenGL "
-                + "engine (the FFmpeg export skips them)."));
+        box.getChildren().add(note(I18n.t("The keys filter the clip's own picture before its colour grade and masks. Drawn by the OpenGL engine (the FFmpeg export skips them).")));
         return box;
     }
 
@@ -376,7 +379,7 @@ final class BackgroundSection {
             final boolean value = on.isSelected();
             commitAll(clip, value ? "Enable Chroma Key" : "Disable Chroma Key", list -> list.get(index).enabled = value);
         });
-        Label name = new Label("Key " + (index + 1));
+        Label name = new Label(I18n.f("Key %s", index + 1));
         name.setStyle("-fx-font-weight: bold;");
         ClipPeers.show(on, name, peers.mixed(clip, c -> has(c, index) ? c.chromaKeys.get(index).enabled : null), key.enabled);
         Region gap = new Region();
@@ -439,12 +442,11 @@ final class BackgroundSection {
             // Anywhere on the screen; the preview is the fallback where the screen can't be captured.
             String text;
             if (ScreenEyedropper.pick(take)) {
-                text = "Click any colour on the screen (Esc cancels). On macOS the app needs Screen Recording permission "
-                        + "to see other windows.";
+                text = I18n.t("Click any colour on the screen (Esc cancels). On macOS the app needs Screen Recording permission to see other windows.");
             } else if (context.pickColorFromPreview(take)) {
-                text = "The screen can't be read here: click the colour in the preview…";
+                text = I18n.t("The screen can't be read here: click the colour in the preview…");
             } else {
-                text = "Nothing to pick from: the screen and the preview aren't available.";
+                text = I18n.t("Nothing to pick from: the screen and the preview aren't available.");
             }
             hint.setText(text);
             hint.setVisible(true);

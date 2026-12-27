@@ -325,7 +325,7 @@ public final class ClipCropDialog {
             xField.setDisable(b.roomX() < 1e-5);
             yField.setDisable(b.roomY() < 1e-5);
             if (Math.abs(timeSlider.getValue() - localTime) > 1e-4) timeSlider.setValue(localTime);
-            timeLabel.setText(String.format(Locale.ROOT, "%.2fs / %.2fs", localTime, clip.duration));
+            timeLabel.setText(I18n.f("%.2fs / %.2fs", localTime, clip.duration));
             removeKey.setDisable(!keyHere());
             addKey.setDisable(keyHere());
         } finally {

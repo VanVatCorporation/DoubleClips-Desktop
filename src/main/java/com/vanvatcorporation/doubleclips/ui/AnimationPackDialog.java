@@ -43,9 +43,7 @@ public final class AnimationPackDialog {
 
         ListView<ClipAnimationPacks.PackInfo> list = new ListView<>();
         list.setPrefSize(460, 220);
-        list.setPlaceholder(new Label("No animation packs installed.\n\n"
-                + "A pack is a .zip with a pack.json and animation .json files.\n"
-                + "Import one to add more in / out animations to the dropdowns."));
+        list.setPlaceholder(new Label(I18n.t("No animation packs installed.\n\nA pack is a .zip with a pack.json and animation .json files.\nImport one to add more in / out animations to the dropdowns.")));
         list.setCellFactory(lv -> new ListCell<>() {
             @Override
             protected void updateItem(ClipAnimationPacks.PackInfo item, boolean empty) {
@@ -63,7 +61,7 @@ public final class AnimationPackDialog {
         importButton.setOnAction(e -> {
             FileChooser chooser = new FileChooser();
             chooser.setTitle(I18n.t("Select Animation Pack (.zip)"));
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Animation pack (.zip)", "*.zip"));
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("Animation pack (.zip)"), "*.zip"));
             File file = chooser.showOpenDialog(dialog.getDialogPane().getScene().getWindow());
             if (file == null) return;
             if (com.vanvatcorporation.doubleclips.CreatorProject.isBundle(file)) {
@@ -73,7 +71,7 @@ public final class AnimationPackDialog {
                             com.vanvatcorporation.doubleclips.CreatorProject.readBundlePackage(file)).name;
                     reload.run();
                     onChanged.run();
-                    info(dialog, I18n.t("Package"), "Installed \"" + name + "\".");
+                    info(dialog, I18n.t("Package"), I18n.f("Installed \"%s\".", name));
                 } catch (com.vanvatcorporation.doubleclips.ClipAnimationLoader.FormatException ex) {
                     error(dialog, I18n.t("Couldn't install the package"), ex.getMessage());
                 }
@@ -82,12 +80,11 @@ public final class AnimationPackDialog {
             try {
                 ClipAnimationPacks.InstallResult installed = ClipAnimationAssets.importPack(file);
                 String what = installed.replacedVersion > 0
-                        ? "Updated \"" + installed.pack.name + "\" (v" + installed.replacedVersion + " -> v" + installed.pack.version + ")."
-                        : "Installed \"" + installed.pack.name + "\".";
+                        ? I18n.f("Updated \"%s\" (v%s -> v%s).", installed.pack.name, installed.replacedVersion, installed.pack.version)
+                        : I18n.f("Installed \"%s\".", installed.pack.name);
                 reload.run();
                 onChanged.run();
-                info(dialog, I18n.t("Animation pack"), what + "\n\n" + installed.pack.animationCount()
-                        + " animation(s) are now in the in / out dropdowns.");
+                info(dialog, I18n.t("Animation pack"), I18n.f("%s\n\n%s animation(s) are now in the in / out dropdowns.", what, installed.pack.animationCount()));
             } catch (ClipAnimationPacks.PackException ex) {
                 error(dialog, I18n.t("Couldn't install the pack"), ex.getMessage());
             }
@@ -97,10 +94,10 @@ public final class AnimationPackDialog {
             ClipAnimationPacks.PackInfo pack = list.getSelectionModel().getSelectedItem();
             if (pack == null) return;
             Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
-                    "Clips that use its animations keep them selected but will export without them until the pack is installed again.",
+                    I18n.t("Clips that use its animations keep them selected but will export without them until the pack is installed again."),
                     ButtonType.OK, ButtonType.CANCEL);
             confirm.setTitle(I18n.t("Remove pack"));
-            confirm.setHeaderText("Remove \"" + pack.name + "\"?");
+            confirm.setHeaderText(I18n.f("Remove \"%s\"?", pack.name));
             confirm.initOwner(dialog.getDialogPane().getScene().getWindow());
             confirm.showAndWait().filter(b -> b == ButtonType.OK).ifPresent(b -> {
                 try {
@@ -142,11 +139,11 @@ public final class AnimationPackDialog {
         if (!p.author.isEmpty()) sb.append("  \u00b7  ").append(p.author);
         sb.append("\n");
         if (p.damaged) {
-            sb.append("Unreadable - select it and press Remove");
+            sb.append(I18n.t("Unreadable - select it and press Remove"));
         } else {
             sb.append(p.animationCount()).append(p.animationCount() == 1 ? " animation" : " animations");
             if (!p.inIds.isEmpty()) sb.append("  \u00b7  in: ").append(String.join(", ", p.inIds));
-            if (!p.outIds.isEmpty()) sb.append("  \u00b7  out: ").append(String.join(", ", p.outIds));
+            if (!p.outIds.isEmpty()) sb.append(I18n.t("  \u00b7  out: ")).append(String.join(", ", p.outIds));
         }
         return sb.toString();
     }

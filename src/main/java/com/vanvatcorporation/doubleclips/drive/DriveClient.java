@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -77,7 +79,7 @@ public final class DriveClient implements LegalSource {
 
     private HttpRequest.Builder builderAt(String prefix, String path, Map<String, String> query, Duration timeout, boolean authed) throws DriveError {
         String token = tokenProvider.get();
-        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", "You are not signed in.");
+        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", I18n.t("You are not signed in."));
         StringBuilder url = new StringBuilder(prefix).append(path);
         char sep = '?';
         if (query != null) {
@@ -103,13 +105,13 @@ public final class DriveClient implements LegalSource {
 
     private static String defaultMessage(int code) {
         switch (code) {
-            case 401: return "Your session expired. Please sign in again.";
-            case 403: return "You are not allowed to do that.";
-            case 404: return "Not found.";
-            case 409: return "That name is already taken.";
-            case 413: return "Not enough storage space left.";
-            case 429: return "The daily transfer limit is reached. Try again later.";
-            default: return "Van Vat Drive answered HTTP " + code + ".";
+            case 401: return I18n.t("Your session expired. Please sign in again.");
+            case 403: return I18n.t("You are not allowed to do that.");
+            case 404: return I18n.t("Not found.");
+            case 409: return I18n.t("That name is already taken.");
+            case 413: return I18n.t("Not enough storage space left.");
+            case 429: return I18n.t("The daily transfer limit is reached. Try again later.");
+            default: return I18n.f("Van Vat Drive answered HTTP %s.", code);
         }
     }
 
@@ -201,7 +203,7 @@ public final class DriveClient implements LegalSource {
 
     private static JsonObject need(JsonObject o, String key) throws DriveError {
         if (o.has(key) && o.get(key).isJsonObject()) return o.getAsJsonObject(key);
-        throw new DriveError(0, "bad_answer", "The server's answer is not what was expected.");
+        throw new DriveError(0, "bad_answer", I18n.t("The server's answer is not what was expected."));
     }
 
     // ---- account -----------------------------------------------------------------------------------------
@@ -219,7 +221,7 @@ public final class DriveClient implements LegalSource {
         HttpResponse<byte[]> r = exec(b.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         check(r.statusCode(), r.headers(), r.body());
         JsonObject o = tryObject(r.body());
-        if (o == null || !o.has("document")) throw new DriveError(r.statusCode(), null, "The document could not be read.");
+        if (o == null || !o.has("document")) throw new DriveError(r.statusCode(), null, I18n.t("The document could not be read."));
         return new com.google.gson.Gson().fromJson(o.get("document"), LegalModels.Document.class);
     }
 
@@ -329,7 +331,7 @@ public final class DriveClient implements LegalSource {
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) {
-                    if (cancel != null && cancel.get()) throw new CancellationException("Download stopped.");
+                    if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Download stopped."));
                     out.write(buf, 0, n);
                     total += n;
                     if (progress != null) progress.accept(total);
@@ -372,7 +374,7 @@ public final class DriveClient implements LegalSource {
         b.append('}');
         JsonObject o = call("POST", "/uploads", null, b.toString());
         String id = DriveJson.str(o, "uploadId");
-        if (id == null) throw new DriveError(0, "bad_answer", "The server did not start the upload.");
+        if (id == null) throw new DriveError(0, "bad_answer", I18n.t("The server did not start the upload."));
         return new UploadSession(id, (int) Math.max(64 * 1024, DriveJson.lng(o, "chunkSize", 4L * 1024 * 1024)), DriveJson.lng(o, "received", 0));
     }
 

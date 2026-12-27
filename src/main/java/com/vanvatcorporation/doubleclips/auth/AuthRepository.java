@@ -61,7 +61,7 @@ public class AuthRepository {
 
             @Override
             public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
             }
         });
     }
@@ -76,7 +76,7 @@ public class AuthRepository {
 
             @Override
             public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
             }
         });
     }
@@ -95,7 +95,7 @@ public class AuthRepository {
 
             @Override
             public void onFailure(Call<ApiResponse<Void>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
             }
         });
     }
@@ -169,13 +169,13 @@ public class AuthRepository {
                     callback.onSuccess(user);
                 } else {
                     clearUser();
-                    callback.onError("Not logged in");
+                    callback.onError(I18n.t("Not logged in"));
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
             }
         });
     }

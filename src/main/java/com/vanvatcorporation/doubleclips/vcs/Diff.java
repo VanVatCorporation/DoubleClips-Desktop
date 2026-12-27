@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -45,14 +47,14 @@ public final class Diff {
         public String describe() {
             String n = name == null || name.isEmpty() ? uid : name;
             switch (kind) {
-                case CLIP_ADDED: return "Added clip \"" + n + "\"";
-                case CLIP_REMOVED: return "Removed clip \"" + n + "\"";
-                case CLIP_MOVED_TRACK: return "Moved clip \"" + n + "\" to another track";
-                case CLIP_CHANGED: return "Changed \"" + n + "\": " + String.join(", ", fields);
-                case TRACK_ADDED: return "Added a track";
-                case TRACK_REMOVED: return "Removed a track";
-                case TRACK_CHANGED: return "Changed a track (" + String.join(", ", fields) + ")";
-                default: return "Changed the canvas settings: " + String.join(", ", fields);
+                case CLIP_ADDED: return I18n.f("Added clip \"%s\"", n);
+                case CLIP_REMOVED: return I18n.f("Removed clip \"%s\"", n);
+                case CLIP_MOVED_TRACK: return I18n.f("Moved clip \"%s\" to another track", n);
+                case CLIP_CHANGED: return I18n.f("Changed \"%s\": %s", n, String.join(", ", fields));
+                case TRACK_ADDED: return I18n.t("Added a track");
+                case TRACK_REMOVED: return I18n.t("Removed a track");
+                case TRACK_CHANGED: return I18n.f("Changed a track (%s)", String.join(", ", fields));
+                default: return I18n.f("Changed the canvas settings: %s", String.join(", ", fields));
             }
         }
     }

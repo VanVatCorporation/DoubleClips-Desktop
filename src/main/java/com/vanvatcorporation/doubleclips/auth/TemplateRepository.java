@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.auth;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonObject;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
 import javafx.application.Platform;
@@ -156,7 +158,7 @@ public class TemplateRepository {
             case SEARCH: call = api.search(source.query, limit, c, viewer); break;
             case AUTHOR: call = api.byAuthor(source.query, limit, c, viewer, "new"); break;
             case MINE:
-                if (viewer == null) { fail.accept("Please log in first"); return; }
+                if (viewer == null) { fail.accept(I18n.t("Please log in first")); return; }
                 call = api.byAuthor(viewer, limit, c, viewer, "new");
                 break;
             case FEED:
@@ -173,7 +175,7 @@ public class TemplateRepository {
                 }
             }
             @Override public void onFailure(Call<TemplatePage> call, Throwable t) {
-                Platform.runLater(() -> fail.accept("No connection"));
+                Platform.runLater(() -> fail.accept(I18n.t(I18n.t("No connection"))));
             }
         });
     }
@@ -196,11 +198,11 @@ public class TemplateRepository {
                 Platform.runLater(() -> {
                     if (message == null) remember(page);
                     if (message == null && !page.items.isEmpty()) ok.accept(page.items.get(0));
-                    else fail.accept(message == null ? "Error " + response.code() : message);
+                    else fail.accept(message == null ? I18n.f("Error %s", response.code()) : message);
                 });
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
-                Platform.runLater(() -> fail.accept("No connection"));
+                Platform.runLater(() -> fail.accept(I18n.t(I18n.t("No connection"))));
             }
         });
     }
@@ -223,7 +225,7 @@ public class TemplateRepository {
     private void setInteraction(TemplateData d, String kind, boolean value, Consumer<String> onError) {
         final String user = viewer();
         if (user == null) {
-            if (onError != null) onError.accept("Please log in first");
+            if (onError != null) onError.accept(I18n.t("Please log in first"));
             return;
         }
         ensureOwner();
@@ -273,14 +275,14 @@ public class TemplateRepository {
                         }
                     } else {
                         revert(k, id, previous, latest);
-                        if (onError != null) onError.accept("Error " + code);
+                        if (onError != null) onError.accept(I18n.f("Error %s", code));
                     }
                 });
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
                 Platform.runLater(() -> {
                     revert(k, id, previous, Integer.valueOf(ticket).equals(tickets.get(ticketKey)));
-                    if (onError != null) onError.accept("No connection");
+                    if (onError != null) onError.accept(I18n.t(I18n.t("No connection")));
                 });
             }
         });
@@ -415,7 +417,7 @@ public class TemplateRepository {
                 if (m != null) return m;
             }
         } catch (Exception ignored) { }
-        return "Request failed (" + response.code() + ")";
+        return I18n.f("Request failed (%s)", response.code());
     }
 
     private void setCommentCount(TemplateData d, int n) {
@@ -467,7 +469,7 @@ public class TemplateRepository {
                 Platform.runLater(() -> onDone.accept(result));
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
-                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                final String msg = t.getMessage() == null ? I18n.t("No connection") : t.getMessage();
                 Platform.runLater(() -> onError.accept(msg));
             }
         });
@@ -480,13 +482,13 @@ public class TemplateRepository {
     /** Posts a comment (or a reply) with up to 5 attachments; the template's comment count is updated everywhere. */
     public void postComment(TemplateData d, String text, String replyTo, List<java.io.File> files, Runnable onDone, Consumer<String> onError) {
         final String user = viewer();
-        if (user == null) { onError.accept("Please log in first"); return; }
+        if (user == null) { onError.accept(I18n.t("Please log in first")); return; }
         ensureOwner();
         List<okhttp3.MultipartBody.Part> media = new java.util.ArrayList<>();
         if (files != null) {
             for (java.io.File f : files) {
                 String mime = commentMime(f);
-                if (mime == null) { onError.accept("Only images, videos and audio can be attached"); return; }
+                if (mime == null) { onError.accept(I18n.t("Only images, videos and audio can be attached")); return; }
                 media.add(okhttp3.MultipartBody.Part.createFormData("mediaFiles", f.getName(),
                         okhttp3.RequestBody.create(okhttp3.MediaType.parse(mime), f)));
             }
@@ -502,7 +504,7 @@ public class TemplateRepository {
                 });
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
-                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                final String msg = t.getMessage() == null ? I18n.t("No connection") : t.getMessage();
                 Platform.runLater(() -> onError.accept(msg));
             }
         });
@@ -511,7 +513,7 @@ public class TemplateRepository {
     /** Sets (not flips) the viewer's like on a comment; answers the comment's new like count. */
     public void setCommentLike(String commentId, boolean liked, Consumer<Integer> onDone, Consumer<String> onError) {
         final String user = viewer();
-        if (user == null) { onError.accept("Please log in first"); return; }
+        if (user == null) { onError.accept(I18n.t("Please log in first")); return; }
         Map<String, Object> body = new HashMap<>();
         body.put("username", user);
         body.put("commentId", commentId);
@@ -526,7 +528,7 @@ public class TemplateRepository {
                 });
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
-                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                final String msg = t.getMessage() == null ? I18n.t("No connection") : t.getMessage();
                 Platform.runLater(() -> onError.accept(msg));
             }
         });
@@ -535,7 +537,7 @@ public class TemplateRepository {
     /** Deletes the viewer's own comment; answers every deleted id (its replies go with it). */
     public void deleteComment(TemplateData d, String commentId, Consumer<Set<String>> onDone, Consumer<String> onError) {
         final String user = viewer();
-        if (user == null) { onError.accept("Please log in first"); return; }
+        if (user == null) { onError.accept(I18n.t("Please log in first")); return; }
         ensureOwner();
         Map<String, Object> body = new HashMap<>();
         body.put("username", user);
@@ -556,7 +558,7 @@ public class TemplateRepository {
                 });
             }
             @Override public void onFailure(Call<JsonObject> call, Throwable t) {
-                final String msg = t.getMessage() == null ? "No connection" : t.getMessage();
+                final String msg = t.getMessage() == null ? I18n.t("No connection") : t.getMessage();
                 Platform.runLater(() -> onError.accept(msg));
             }
         });

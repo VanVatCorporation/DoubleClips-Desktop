@@ -301,7 +301,7 @@ public final class MotionTrackWindow {
         busy = true;
         try {
             timeSlider.setValue(time);
-            timeLabel.setText(String.format(Locale.ROOT, "%.2fs / %.2fs", time - from, to - from));
+            timeLabel.setText(I18n.f("%.2fs / %.2fs", time - from, to - from));
             trackButton.setText(I18n.t(tracking ? "Stop" : has ? "Track again" : "Track"));
             timeSlider.setDisable(tracking);
             targetBox.setDisable(tracking || targets.size() < 2);
@@ -437,7 +437,7 @@ public final class MotionTrackWindow {
         busy = true;
         timeSlider.setValue(time);
         busy = false;
-        timeLabel.setText(String.format(Locale.ROOT, "%.2fs / %.2fs", time - from, to - from));
+        timeLabel.setText(I18n.f("%.2fs / %.2fs", time - from, to - from));
         redraw();
     }
 

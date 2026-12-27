@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
 import com.vanvatcorporation.doubleclips.data.storage.StorageHelper;
@@ -44,12 +46,12 @@ public final class TemplateTimelineLoader {
         TemplateTimelineJson.Parsed parsed;
         try { parsed = TemplateTimelineJson.parse(raw); }
         catch (TemplateTimelineJson.NotATimelineException e) {
-            throw new LoadException("The server's answer isn't a timeline: " + e.getMessage());
+            throw new LoadException(I18n.f("The server's answer isn't a timeline: %s", e.getMessage()));
         }
         Timeline timeline;
         try { timeline = ProjectGson.forLoad().fromJson(parsed.timelineJson, Timeline.class); }
-        catch (RuntimeException e) { throw new LoadException("The template's timeline file isn't readable."); }
-        if (timeline == null || timeline.tracks == null) throw new LoadException("The template's timeline file isn't readable.");
+        catch (RuntimeException e) { throw new LoadException(I18n.t("The template's timeline file isn't readable.")); }
+        if (timeline == null || timeline.tracks == null) throw new LoadException(I18n.t("The template's timeline file isn't readable."));
         timeline.prepareAfterLoad();
         TemplateTimelineInfo info = TemplateTimelineInfo.make(timeline);
         info.canvas = parsed.canvas;
@@ -59,7 +61,7 @@ public final class TemplateTimelineLoader {
     /** The template's timeline: from the cache when present, else downloaded (and cached once it parses). */
     public static TemplateTimelineInfo load(TemplateData template) throws IOException {
         String link = template.getTemplateTimelineLink();
-        if (link.isEmpty()) throw new LoadException("This template has no timeline.");
+        if (link.isEmpty()) throw new LoadException(I18n.t("This template has no timeline."));
 
         File cached = cacheFile(template);
         if (cached.isFile()) {
@@ -78,13 +80,13 @@ public final class TemplateTimelineLoader {
 
     private static String download(String link) throws IOException {
         URL url;
-        try { url = new URL(link); } catch (java.net.MalformedURLException e) { throw new LoadException("The template's timeline link isn't valid."); }
+        try { url = new URL(link); } catch (java.net.MalformedURLException e) { throw new LoadException(I18n.t("The template's timeline link isn't valid.")); }
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(TIMEOUT_MS);
         conn.setReadTimeout(TIMEOUT_MS);
         try {
             int code = conn.getResponseCode();
-            if (code < 200 || code > 299) throw new LoadException("The template's timeline couldn't be downloaded (" + code + ").");
+            if (code < 200 || code > 299) throw new LoadException(I18n.f("The template's timeline couldn't be downloaded (%s).", code));
             return new String(readAll(conn.getInputStream()), StandardCharsets.UTF_8);
         } finally {
             conn.disconnect();
@@ -97,7 +99,7 @@ public final class TemplateTimelineLoader {
             int n;
             while ((n = is.read(buf)) > 0) {
                 out.write(buf, 0, n);
-                if (out.size() > MAX_BYTES) throw new LoadException("The template's timeline file is too large.");
+                if (out.size() > MAX_BYTES) throw new LoadException(I18n.t("The template's timeline file is too large."));
             }
             return out.toByteArray();
         }

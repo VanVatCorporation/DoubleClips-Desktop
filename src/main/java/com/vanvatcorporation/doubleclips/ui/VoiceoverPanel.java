@@ -195,7 +195,7 @@ final class VoiceoverPanel extends VBox {
 
     private void updateDeviceStatus() {
         boolean any = deviceBox.getItems().size() > 1;
-        deviceStatus.setText(any ? "Microphone connected" : "No microphone found");
+        deviceStatus.setText(I18n.t(any ? "Microphone connected" : "No microphone found"));
     }
 
     // ---- what the controller reads / sets ------------------------------------------------------------
@@ -233,7 +233,7 @@ final class VoiceoverPanel extends VBox {
     void setTimer(double seconds) {
         int total = (int) (seconds * 100);
         int cs = total % 100, s = (total / 100) % 60, m = total / 6000;
-        timer.setText(String.format("%02d:%02d:%02d", m, s, cs));
+        timer.setText(I18n.f("%02d:%02d:%02d", m, s, cs));
     }
 
     /** Called ~30 times a second while recording with the latest block's rms / peak (0..1). */

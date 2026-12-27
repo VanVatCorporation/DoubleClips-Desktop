@@ -104,7 +104,7 @@ public final class LanGuest implements RemoteStorage {
             case 401 -> throw new IOException(I18n.t("The host is not hosting this session any more."));
             case 403 -> throw new IOException(I18n.t("You can watch this project but not change it."));
             case 404 -> throw new java.io.FileNotFoundException(I18n.f("The host does not have this file: %s", path.substring(path.lastIndexOf('/') + 1).replaceFirst("^[0-9a-f]{16}-", "")));
-            case 412 -> throw new PreconditionFailed(path + " changed since you read it.");
+            case 412 -> throw new PreconditionFailed(I18n.f("%s changed since you read it.", path));
             case 507 -> throw new IOException(I18n.t("The host's disk is full."));
             default -> throw new IOException(I18n.f("The host answered with an error (%d).", status));
         }

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.io.IOException;
 
 /** An answer from Van Vat Drive that is an error ({ success:false, message, code }), or a problem before asking. */
@@ -34,14 +36,14 @@ public class DriveError extends IOException {
     public static String describe(Throwable e) {
         if (e instanceof DriveError) {
             DriveError d = (DriveError) e;
-            if ("no_session".equals(d.getCode())) return "You are not signed in. Sign in from the Profile tab to use Storage.";
-            if (d.isUnauthorized()) return "Your session expired. Please sign in again from the Profile tab.";
+            if ("no_session".equals(d.getCode())) return I18n.t("You are not signed in. Sign in from the Profile tab to use Storage.");
+            if (d.isUnauthorized()) return I18n.t("Your session expired. Please sign in again from the Profile tab.");
             return d.getMessage();
         }
         if (e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
                 || e instanceof java.net.SocketException || e instanceof java.net.http.HttpTimeoutException
                 || e instanceof javax.net.ssl.SSLException) {
-            return "Can't reach Van Vat Drive. Check your internet connection and try again.";
+            return I18n.t("Can't reach Van Vat Drive. Check your internet connection and try again.");
         }
         String m = e.getMessage();
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;

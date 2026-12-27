@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -40,9 +42,9 @@ public class FileRemote implements RemoteStorage {
     private void check(File target, String ifMatch) throws IOException {
         if (ifMatch == null) return;
         if (ifMatch.equals("none")) {
-            if (target.exists()) throw new PreconditionFailed(target.getName() + " already exists.");
+            if (target.exists()) throw new PreconditionFailed(I18n.f("%s already exists.", target.getName()));
         } else if (!target.isFile() || !Canon.sha256(Files.readAllBytes(target.toPath())).equals(ifMatch)) {
-            throw new PreconditionFailed(target.getName() + " changed since you read it.");
+            throw new PreconditionFailed(I18n.f("%s changed since you read it.", target.getName()));
         }
     }
 

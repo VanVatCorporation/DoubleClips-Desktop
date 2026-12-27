@@ -236,7 +236,7 @@ public final class TranslatePanel extends VBox {
         return list;
     }
 
-    private static boolean isText(Clip c) {
+    public static boolean isText(Clip c) {
         return c != null && c.type == ClipType.TEXT && c.textContent != null && !c.textContent.trim().isEmpty();
     }
 
@@ -245,8 +245,9 @@ public final class TranslatePanel extends VBox {
         return l == null ? null : l.code;
     }
 
-    private TranslatePlan plan(List<Clip> clips) {
-        TranslateClient.Me m = me;
+    private TranslatePlan plan(List<Clip> clips) { return plan(clips, me); }
+
+    public static TranslatePlan plan(List<Clip> clips, TranslateClient.Me m) {
         List<String> texts = new ArrayList<>();
         for (Clip c : clips) texts.add(c.textContent);
         return TranslatePlan.of(texts, m == null ? 20 : m.maxItems, m == null ? 500 : m.maxCharsPerItem, m == null ? 1500 : m.maxCharsPerRequest);
@@ -358,11 +359,23 @@ public final class TranslatePanel extends VBox {
 
     private void start() {
         if (running) return;
-        final List<Clip> clips = targets();
-        final TranslatePlan plan = plan(clips);
-        final String from = code(source), to = code(target);
-        if (plan.texts.isEmpty() || from == null || to == null || from.equals(to)) return;
-        final boolean copies = copyRadio.isSelected();
+        run(targets(), plan(targets()), code(source), code(target), copyRadio.isSelected(), null);
+    }
+
+    /** Hears how a run ended (FX thread): "done", "cancelled" or "failed", what the panel says about it, the clips with the translation, the credits spent. */
+    public interface Ended { void ended(String outcome, String message, List<Clip> clips, double charged); }
+
+    private Ended onEnded;
+
+    public TranslateClient client() { return client; }
+    public boolean isRunning() { return running; }
+    public String runStatus() { return status.getText() + (progress.getProgress() > 0 ? " " + Math.round(progress.getProgress() * 100) + "%" : ""); }
+    public void cancelRun() { if (running) cancel.fire(); }
+
+    /** Starts a run: the panel shows it, the user can cancel it there. {@code ended} may be null. */
+    public void run(List<Clip> clips, TranslatePlan plan, String from, String to, boolean copies, Ended ended) {
+        if (running || plan.texts.isEmpty() || from == null || to == null || from.equals(to)) return;
+        onEnded = ended;
         final Window owner = host.window();
 
         running = true;
@@ -434,6 +447,7 @@ public final class TranslatePanel extends VBox {
             }
             String message;
             boolean error = failure != null;
+            List<Clip> made = new ArrayList<>();
             if (newText.isEmpty()) {
                 message = failure != null ? failure : I18n.t("Canceled.");
             } else {
@@ -447,8 +461,10 @@ public final class TranslatePanel extends VBox {
                         twins.put(e.getKey(), twin);
                     }
                     host.addTranslatedCopies(twins);
+                    made.addAll(twins.values());
                 } else {
                     host.replaceTexts(newText);
+                    made.addAll(newText.keySet());
                 }
                 message = String.format(I18n.t("%d text clips translated"), newText.size())
                         + (charged > 0 ? " • " + QuotaUi.credits(charged) + " " + I18n.t("credits") : "");
@@ -464,6 +480,9 @@ public final class TranslatePanel extends VBox {
             setStatus(message, error);
             loadMe();
             refreshState();
+            Ended told = onEnded;
+            onEnded = null;
+            if (told != null) told.ended(!made.isEmpty() ? "done" : canceled ? "cancelled" : "failed", message, made, charged);
         });
     }
 }

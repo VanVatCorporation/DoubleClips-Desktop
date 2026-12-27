@@ -38,7 +38,7 @@ final class McpTools {
                 "Every track with its clips (id, name, type, start, duration, trims, speed, mute, reverse, group). Use the clip ids with get_clip.",
                 schema()));
         list.add(tool("get_clip", "One clip in detail",
-                "A clip's transform, look and audio values, keyframes per property, animations, transition, effect, masks, chroma keys and text.",
+                "Everything a clip is set to, under \"settings\": properties, keyframes, speed, animations, transition, effect, masks, blend, color, chroma, text, audio, motion, background, flags. The setting tools take the same form.",
                 schema(prop("id", "string", "The clip id from get_timeline, e.g. \"c3\"."), "id")));
         list.add(tool("get_selection", "Selected clips",
                 "The clips the user has selected in the editor right now.", schema()));
@@ -152,76 +152,9 @@ final class McpTools {
         Clip c = ids.find(id, e.mcpTimeline().getAllClips());
         if (c == null) throw new ToolError("No clip with id \"" + id + "\". Call get_timeline for the current ids.");
         JsonObject o = summary(c, ids);
-        VideoProperties p = c.videoProperties;
-        if (p != null) {
-            JsonObject look = new JsonObject();
-            look.addProperty("posX", r(p.valuePosX));
-            look.addProperty("posY", r(p.valuePosY));
-            look.addProperty("rotationDegrees", r(p.valueRot));
-            look.addProperty("scaleX", r(p.valueScaleX));
-            look.addProperty("scaleY", r(p.valueScaleY));
-            look.addProperty("pivotX", r(p.valuePivotX));
-            look.addProperty("pivotY", r(p.valuePivotY));
-            look.addProperty("opacity", r(p.valueOpacity));
-            look.addProperty("hue", r(p.valueHue));
-            look.addProperty("saturation", r(p.valueSaturation));
-            look.addProperty("brightness", r(p.valueBrightness));
-            look.addProperty("temperature", r(p.valueTemperature));
-            look.addProperty("cropZoom", r(p.valueCropZoom));
-            look.addProperty("cropRatio", r(p.valueCropRatio));
-            look.addProperty("cropRotationDegrees", r(p.valueCropRot));
-            look.addProperty("cropPanX", r(p.valueCropPanX));
-            if (!com.vanvatcorporation.doubleclips.Perspective.isFlat(p.perspective())) {
-                com.google.gson.JsonArray corners = new com.google.gson.JsonArray();
-                for (float v : p.perspective()) corners.add(r(v));
-                look.add("perspectiveCorners", corners);
-            }
-            look.addProperty("cropPanY", r(p.valueCropPanY));
-            look.addProperty("mirrorHorizontal", p.flipH);
-            look.addProperty("mirrorVertical", p.flipV);
-            o.add("properties", look);
-        }
-        JsonObject audio = new JsonObject();
-        audio.addProperty("volume", p == null ? 1 : r(p.valueVolume));
-        audio.addProperty("gainDb", r(c.audioGainDb));
-        audio.addProperty("pan", r(c.audioPan));
-        audio.addProperty("fadeInSeconds", r(c.audioFadeIn));
-        audio.addProperty("fadeOutSeconds", r(c.audioFadeOut));
-        audio.addProperty("hasAudio", c.isClipHasAudio);
-        o.add("audio", audio);
-        o.add("keyframes", keyframes(c));
-        if (hasAnim(c.inAnimation)) o.add("inAnimation", anim(c.inAnimation));
-        if (hasAnim(c.outAnimation)) o.add("outAnimation", anim(c.outAnimation));
-        if (hasAnim(c.comboAnimation)) o.add("comboAnimation", anim(c.comboAnimation));
-        if (hasAnim(c.textInAnimation)) o.add("textInAnimation", anim(c.textInAnimation));
-        if (hasAnim(c.textOutAnimation)) o.add("textOutAnimation", anim(c.textOutAnimation));
-        if (hasAnim(c.textLoopAnimation)) o.add("textLoopAnimation", anim(c.textLoopAnimation));
-        if (c.endTransition != null && c.endTransitionEnabled) {
-            JsonObject tr = new JsonObject();
-            tr.addProperty("durationSeconds", r(c.endTransition.duration));
-            tr.addProperty("mode", c.endTransition.timing().name());
-            if (c.endTransition.custom) tr.addProperty("offsetSeconds", r(c.endTransition.offsetSeconds()));
-            if (c.endTransition.effect != null) tr.addProperty("style", c.endTransition.effect.style);
-            o.add("endTransition", tr);
-        }
-        if (c.clipEffect != null) {
-            JsonObject ef = new JsonObject();
-            ef.addProperty("style", c.clipEffect.style);
-            ef.addProperty("durationSeconds", r(c.clipEffect.duration));
-            ef.addProperty("intensity", r(c.clipEffect.intensity()));
-            o.add("effect", ef);
-        }
-        if (c.blendMode != null) o.addProperty("blendMode", c.blendMode.name());
-        o.addProperty("maskCount", c.masks == null ? 0 : c.masks.size());
-        o.addProperty("chromaKeyCount", c.chromaKeys == null ? 0 : c.chromaKeys.size());
-        if (c.getType() == com.vanvatcorporation.doubleclips.data.editing.ClipType.TEXT) {
-            JsonObject tx = new JsonObject();
-            tx.addProperty("text", c.textContent);
-            tx.addProperty("fontFamily", c.textFontFamily);
-            tx.addProperty("fontSize", r(c.fontSize));
-            tx.addProperty("color", c.textColor);
-            o.add("text", tx);
-        }
+        o.add("settings", McpSections.read(c, new McpSections.Place(e)));
+        o.addProperty("hasSound", McpSections.sounds(c));
+        o.addProperty("defaults", "Settings left out are at their default (see list_options).");
         o.addProperty("note", DATA_NOTE);
         return o;
     }
@@ -243,36 +176,6 @@ final class McpTools {
         o.addProperty("muted", c.isMute);
         o.addProperty("reversed", c.isReverse);
         if (c.groupId != null) o.addProperty("groupId", c.groupId);
-        return o;
-    }
-
-    private static JsonObject keyframes(Clip c) {
-        JsonObject all = new JsonObject();
-        if (c.keyframes == null) return all;
-        for (VideoProperties.ValueType type : VideoProperties.ValueType.CHANNELS) {
-            if (!c.keyframes.isAnimated(type)) continue;
-            JsonArray keys = new JsonArray();
-            for (Keyframe k : c.keyframes.keyframesHolding(type)) {
-                JsonObject ko = new JsonObject();
-                ko.addProperty("timeSeconds", r(k.getLocalTime()));
-                ko.addProperty("value", r(k.value.getValue(type)));
-                ko.addProperty("easing", k.easing == null ? null : k.easing.name());
-                keys.add(ko);
-            }
-            all.add(type.channelName(), keys);
-        }
-        return all;
-    }
-
-    private static boolean hasAnim(AnimationClip a) {
-        return a != null && a.type != null && !a.type.isEmpty() && !"none".equalsIgnoreCase(a.type);
-    }
-
-    private static JsonObject anim(AnimationClip a) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", a.type);
-        o.addProperty("durationSeconds", r(a.duration));
-        o.addProperty("strength", r(a.strength));
         return o;
     }
 

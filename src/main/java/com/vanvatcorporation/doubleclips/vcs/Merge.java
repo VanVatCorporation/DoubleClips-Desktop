@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -76,7 +78,7 @@ public final class Merge {
             else if (hashOf(t).equals(hashOf(b))) json = o == null ? null : o.json;
             else if (o == null || t == null) {
                 json = (o != null ? o : t).json;
-                conflicts.add(new Conflict(id, name, null, "deleted on one side and changed on the other: kept the changed one"));
+                conflicts.add(new Conflict(id, name, null, I18n.t("deleted on one side and changed on the other: kept the changed one")));
             } else {
                 json = mergeFields(b == null ? new JsonObject() : b.json, o.json, t.json, conflicts, id, name);
             }
@@ -84,7 +86,7 @@ public final class Merge {
 
             String trackId = pick(btc.get(id), otc.get(id), ttc.get(id));
             if (trackId != null && otc.get(id) != null && ttc.get(id) != null && !trackId.equals(otc.get(id)) && !trackId.equals(ttc.get(id))) {
-                conflicts.add(new Conflict(id, name, "track", "moved to different tracks: kept yours"));
+                conflicts.add(new Conflict(id, name, "track", I18n.t("moved to different tracks: kept yours")));
                 trackId = otc.get(id);
             }
             if (trackId == null || !merged.containsKey(trackId)) {
@@ -137,7 +139,7 @@ public final class Merge {
             if (Canon.same(o, t)) v = o;
             else if (Canon.same(o, b)) v = t;
             else if (Canon.same(t, b)) v = o;
-            else { v = o; conflicts.add(new Conflict(uid, name, k, "changed on both sides: kept yours")); }
+            else { v = o; conflicts.add(new Conflict(uid, name, k, I18n.t("changed on both sides: kept yours"))); }
             if (v != null && !v.isJsonNull()) out.add(k, v.deepCopy());
         }
         return out;

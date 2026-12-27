@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.vcs;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -50,12 +52,12 @@ public final class VcsRemote {
         /** What the working timeline changed against the remote's version of this branch. */
         public final List<Diff.Change> workingChanges = new ArrayList<>();
         public String summary() {
-            if (!remoteHasData) return "Nothing uploaded yet.";
-            if (remoteTip == null) return "This branch is not on the remote yet.";
-            if (ahead == 0 && behind == 0) return "Up to date with the remote.";
-            if (behind == 0) return ahead + (ahead == 1 ? " version" : " versions") + " to upload.";
-            if (ahead == 0) return behind + (behind == 1 ? " new version" : " new versions") + " on the remote.";
-            return ahead + " to upload, " + behind + " new on the remote: pull, then push.";
+            if (!remoteHasData) return I18n.t("Nothing uploaded yet.");
+            if (remoteTip == null) return I18n.t("This branch is not on the remote yet.");
+            if (ahead == 0 && behind == 0) return I18n.t("Up to date with the remote.");
+            if (behind == 0) return I18n.f(ahead == 1 ? "%s version to upload." : "%s versions to upload.", ahead);
+            if (ahead == 0) return I18n.f(behind == 1 ? "%s new version on the remote." : "%s new versions on the remote.", behind);
+            return I18n.f("%s to upload, %s new on the remote: pull, then push.", ahead, behind);
         }
     }
 
@@ -90,10 +92,10 @@ public final class VcsRemote {
                 try {
                     idx.json = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject();
                 } catch (RuntimeException ex) {
-                    throw new IOException("The remote's " + INDEX + " is not readable.");
+                    throw new IOException(I18n.f("The remote's %s is not readable.", INDEX));
                 }
                 if (idx.json.has("format") && idx.json.get("format").getAsInt() > FORMAT) {
-                    throw new IOException("The remote was made by a newer version of the app. Update the app to use it.");
+                    throw new IOException(I18n.t("The remote was made by a newer version of the app. Update the app to use it."));
                 }
             }
         }
@@ -121,7 +123,7 @@ public final class VcsRemote {
         }
         for (Map.Entry<String, JsonElement> b : idx.branches().entrySet()) {
             String tip = b.getValue().getAsString();
-            if (!store.has(tip)) throw new IOException("The remote's branch \"" + b.getKey() + "\" points at a version that is missing from its packs.");
+            if (!store.has(tip)) throw new IOException(I18n.f("The remote's branch \"%s\" points at a version that is missing from its packs.", b.getKey()));
             store.setRemoteTip(b.getKey(), tip);
         }
         JsonArray done = new JsonArray();
@@ -205,14 +207,14 @@ public final class VcsRemote {
         Index idx = readIndex();
         String branch = store.head();
         String localTip = store.tip(branch);
-        if (localTip == null) throw new IOException("There is no version to upload yet. Save a version first.");
+        if (localTip == null) throw new IOException(I18n.t("There is no version to upload yet. Save a version first."));
         String remoteTip = idx.branches().has(branch) ? idx.branches().get(branch).getAsString() : null;
         PushResult result = new PushResult();
 
         // make sure what the remote has is known here (a push is a fast-forward of the remote branch, nothing else)
-        if (remoteTip != null && !store.has(remoteTip)) throw new RemoteAheadException("The remote has versions you do not have. Pull first.");
+        if (remoteTip != null && !store.has(remoteTip)) throw new RemoteAheadException(I18n.t("The remote has versions you do not have. Pull first."));
         if (remoteTip != null && !vcs.isAncestor(remoteTip, localTip) && !remoteTip.equals(localTip)) {
-            throw new RemoteAheadException("The remote has changes you do not have. Pull first, then push.");
+            throw new RemoteAheadException(I18n.t("The remote has changes you do not have. Pull first, then push."));
         }
 
         boolean changedIndex = false;
@@ -230,7 +232,7 @@ public final class VcsRemote {
             pack.add("commits", cl);
             pack.add("objects", objects);
             byte[] bytes = Canon.text(pack).getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > MAX_PACK_BYTES) throw new IOException("This upload is too large (" + bytes.length / 1024 / 1024 + " MB of version data).");
+            if (bytes.length > MAX_PACK_BYTES) throw new IOException(I18n.f("This upload is too large (%s MB of version data).", bytes.length / 1024 / 1024));
             String name = "p-" + localTip.substring(0, 12) + "-" + Long.toHexString(System.currentTimeMillis()) + ".json";
             say(progress, "Uploading " + commits.size() + (commits.size() == 1 ? " version..." : " versions..."));
             remote.write("packs/" + name, bytes, "none");
@@ -267,7 +269,7 @@ public final class VcsRemote {
         try {
             remote.write(INDEX, indexBytes, idx.sha == null ? "none" : idx.sha);   // the conditional write: refused if somebody pushed meanwhile
         } catch (RemoteStorage.PreconditionFailed e) {
-            throw new RemoteAheadException("Somebody uploaded while you were uploading. Pull, then push again. Nothing of theirs was overwritten.");
+            throw new RemoteAheadException(I18n.t("Somebody uploaded while you were uploading. Pull, then push again. Nothing of theirs was overwritten."));
         }
         JsonObject info = store.remoteInfo();
         info.addProperty("indexSha", Canon.sha256(indexBytes));
@@ -354,7 +356,7 @@ public final class VcsRemote {
 
     private static String safeName(String name) {
         String n = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
-        return n.isEmpty() ? "file" : n;
+        return n.isEmpty() ? I18n.t("file") : n;
     }
 
     // ---- pull ----------------------------------------------------------------------------------------
@@ -397,10 +399,10 @@ public final class VcsRemote {
      * becomes the local branch and the live timeline becomes its version.
      */
     public void cloneInto(Timeline timeline, VideoSettings settings, Consumer<String> progress) throws IOException {
-        if (store.exists() && store.tip(store.head()) != null) throw new IOException("This project already has a history. Use Pull.");
+        if (store.exists() && store.tip(store.head()) != null) throw new IOException(I18n.t("This project already has a history. Use Pull."));
         fetch(timeline, settings, progress);
         List<String> branches = store.remoteBranches();
-        if (branches.isEmpty()) throw new IOException("The remote has no versions yet.");
+        if (branches.isEmpty()) throw new IOException(I18n.t("The remote has no versions yet."));
         String branch = branches.contains(Vcs.MAIN) ? Vcs.MAIN : branches.get(0);
         String tip = store.remoteTip(branch);
         store.setHead(branch);
@@ -433,31 +435,31 @@ public final class VcsRemote {
     /** Downloads the file of a media entry to {@code dest} (which must not exist yet), after checking its content against the entry's hash. */
     public void downloadMedia(JsonObject entry, File dest, Consumer<String> progress) throws IOException {
         String file = Canon.str(entry, "file"), wanted = Canon.str(entry, "sha256");
-        if (file == null || wanted == null || file.contains("/") || file.contains("\\")) throw new IOException(dest.getName() + " has no usable entry on the remote.");
+        if (file == null || wanted == null || file.contains("/") || file.contains("\\")) throw new IOException(I18n.f("%s has no usable entry on the remote.", dest.getName()));
         say(progress, "Downloading " + dest.getName() + "...");
         File tmp = new File(dest.getPath() + ".incoming");
         if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
         remote.readTo("media/" + file, tmp);
-        if (!cachedHash(new JsonObject(), tmp).equalsIgnoreCase(wanted)) { tmp.delete(); throw new IOException(dest.getName() + " did not match its checksum and was not used."); }
+        if (!cachedHash(new JsonObject(), tmp).equalsIgnoreCase(wanted)) { tmp.delete(); throw new IOException(I18n.f("%s did not match its checksum and was not used.", dest.getName())); }
         Files.move(tmp.toPath(), dest.toPath());
     }
 
     // ---- packs ---------------------------------------------------------------------------------------
 
     private void importPack(String name) throws IOException {
-        if (!name.matches("[A-Za-z0-9._-]+")) throw new IOException("The remote lists a pack with an unsafe name.");
+        if (!name.matches("[A-Za-z0-9._-]+")) throw new IOException(I18n.t("The remote lists a pack with an unsafe name."));
         byte[] data = remote.read("packs/" + name);
-        if (data.length > MAX_PACK_BYTES + 1024) throw new IOException("A pack on the remote is too large.");
+        if (data.length > MAX_PACK_BYTES + 1024) throw new IOException(I18n.t("A pack on the remote is too large."));
         JsonObject pack;
         try { pack = JsonParser.parseString(new String(data, StandardCharsets.UTF_8)).getAsJsonObject(); }
-        catch (RuntimeException e) { throw new IOException("Pack " + name + " is not readable."); }
+        catch (RuntimeException e) { throw new IOException(I18n.f("Pack %s is not readable.", name)); }
         JsonObject objects = pack.getAsJsonObject("objects");
         for (Map.Entry<String, JsonElement> o : objects.entrySet()) {
             String text = o.getValue().getAsString();
-            if (!Canon.sha256(text).equals(o.getKey())) throw new IOException("Pack " + name + " failed its integrity check and was not used.");
+            if (!Canon.sha256(text).equals(o.getKey())) throw new IOException(I18n.f("Pack %s failed its integrity check and was not used.", name));
             // it must be what it says it is: a JSON object
-            try { if (!JsonParser.parseString(text).isJsonObject()) throw new IOException("bad object"); }
-            catch (RuntimeException e) { throw new IOException("Pack " + name + " holds an unreadable object."); }
+            try { if (!JsonParser.parseString(text).isJsonObject()) throw new IOException(I18n.t("bad object")); }
+            catch (RuntimeException e) { throw new IOException(I18n.f("Pack %s holds an unreadable object.", name)); }
         }
         for (Map.Entry<String, JsonElement> o : objects.entrySet()) store.putRaw(o.getKey(), o.getValue().getAsString());
     }

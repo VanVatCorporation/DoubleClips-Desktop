@@ -36,6 +36,35 @@ public interface McpEditor {
      */
     boolean mcpCaptureFrame(float seconds, Consumer<javafx.scene.image.Image> out);
 
+    /** A clip was reversed, cleaned or cut out by an AI (or that was undone): make or drop the copies it plays, in the background. */
+    default void mcpMediaChanged(Clip clip) {}
+
+    /** The canvas size or frame rate was changed, also by an undo: show it once the change is through. */
+    default void mcpSettingsChanged() {}
+
+    /** Puts the playhead there. */
+    default void mcpShow(float seconds) {}
+
+    default void mcpSelect(List<Clip> clips) {}
+
+    // ---- what the user is asked about first (McpTasks) ----
+
+    /** An export an AI started. FX thread. */
+    interface Export {
+        String progress();
+        /** False: it can't be stopped any more. */
+        boolean cancel();
+    }
+
+    /** Opens the file picker, then imports into {@code folder}; {@code done} gets the names in the project, null when nothing was picked. */
+    default void mcpImport(com.vanvatcorporation.doubleclips.ProjectLibrary.Kind kind, String folder, Consumer<List<String>> done) { done.accept(null); }
+
+    /** Exports in the export window. {@code ended}: "saved", "saved in the project", "cancelled", "failed" or a reason. Null = it could not start. */
+    default Export mcpExport(com.vanvatcorporation.doubleclips.ExportFormat format, Consumer<String> ended) { return null; }
+
+    default com.vanvatcorporation.doubleclips.ui.CaptionsPanel mcpCaptions() { return null; }
+    default com.vanvatcorporation.doubleclips.ui.TranslatePanel mcpTranslate() { return null; }
+
     // ---- live editing (live/LiveSession) ----
 
     /** {@code listener} runs after every save of the project. */

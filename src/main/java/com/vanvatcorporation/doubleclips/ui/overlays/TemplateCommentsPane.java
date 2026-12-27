@@ -329,7 +329,7 @@ public final class TemplateCommentsPane extends VBox {
     }
 
     private void toggleLike(TemplateRepository.Comment c) {
-        if (!repo.isLoggedIn()) { toast("Log in to comment"); return; }
+        if (!repo.isLoggedIn()) { toast(I18n.t("Log in to comment")); return; }
         final boolean wasLiked = c.isLiked;
         final int wasCount = c.likeCount;
         c.isLiked = !wasLiked;

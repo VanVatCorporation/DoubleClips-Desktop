@@ -126,7 +126,7 @@ public final class MediaLibraryActions {
         Clip clip = new Clip(item.name, start, length, trackIndex, kind.clipType(),
                 info.hasAudio || kind == Kind.AUDIO, info.width, info.height);
         host.addClip(clip, trackIndex);
-        host.toast("Added to Track " + (trackIndex + 1));
+        host.toast(I18n.f("Added to Track %s", trackIndex + 1));
     }
 
     // ---- rename ------------------------------------------------------------------------------------------
@@ -138,7 +138,7 @@ public final class MediaLibraryActions {
         TextInputDialog ask = new TextInputDialog(stem);
         ask.initOwner(host.window());
         ask.setTitle(I18n.t("Rename"));
-        ask.setHeaderText("Rename " + item.name);
+        ask.setHeaderText(I18n.f("Rename %s", item.name));
         ask.setContentText(I18n.t("Name:"));
         Optional<String> typed = ask.showAndWait();
         if (!typed.isPresent()) return;
@@ -150,7 +150,7 @@ public final class MediaLibraryActions {
             host.clearHistory();
             host.timelineChanged();
             host.reloadLibrary();
-            host.toast("Renamed to " + newName);
+            host.toast(I18n.f("Renamed to %s", newName));
         } catch (LibraryException e) {
             error(I18n.t(e.getMessage()));
         }
@@ -206,10 +206,8 @@ public final class MediaLibraryActions {
         java.util.Map<String, Integer> usage = ProjectLibrary.usage(host.timeline());
         int used = 0;
         for (Item item : inside) used += usage.getOrDefault(item.name, 0);
-        String message = "It holds " + inside.size() + " file" + (inside.size() == 1 ? "" : "s") + "."
-                + (used > 0 ? " " + used + " clip" + (used == 1 ? "" : "s") + " on the timeline use them and will be removed too." : "")
-                + " This can't be undone.";
-        if (!confirm("Delete the folder " + ProjectLibrary.leafOf(folder) + "?", message)) return;
+        String message = I18n.f(inside.size() == 1 ? "It holds %s file.%s This can't be undone." : "It holds %s files.%s This can't be undone.", inside.size(), used > 0 ? I18n.f(used == 1 ? " %s clip on the timeline use them and will be removed too." : " %s clips on the timeline use them and will be removed too.", used) : "");
+        if (!confirm(I18n.f("Delete the folder %s?", ProjectLibrary.leafOf(folder)), message)) return;
         List<String> names = new ArrayList<>();
         for (Item item : inside) names.add(item.name);
         ProjectLibrary.removeClipsUsing(host.timeline(), names);
@@ -232,21 +230,21 @@ public final class MediaLibraryActions {
     public void delete(Item item) {
         int used = ProjectLibrary.usage(host.timeline()).getOrDefault(item.name, 0);
         String message = used > 0
-                ? "It is used by " + used + " clip" + (used == 1 ? "" : "s") + " on the timeline, which will be removed too. This can't be undone."
-                : "This can't be undone.";
-        if (!confirm("Delete " + item.name + "?", message)) return;
+                ? I18n.f(used == 1 ? "It is used by %s clip on the timeline, which will be removed too. This can't be undone." : "It is used by %s clips on the timeline, which will be removed too. This can't be undone.", used)
+                : I18n.t("This can't be undone.");
+        if (!confirm(I18n.f("Delete %s?", item.name), message)) return;
         deleteFiles(Collections.singletonList(item));
     }
 
     public void deleteUnused(List<Item> unused) {
         if (unused.isEmpty()) {
-            host.toast("No unused files");
+            host.toast(I18n.t("No unused files"));
             return;
         }
         long bytes = 0;
         for (Item i : unused) bytes += i.bytes;
-        if (!confirm("Delete " + unused.size() + " unused file" + (unused.size() == 1 ? "" : "s") + "?",
-                "Frees " + readableSize(bytes) + ". No clip uses them. This can't be undone.")) return;
+        if (!confirm(I18n.f(unused.size() == 1 ? "Delete %s unused file?" : "Delete %s unused files?", unused.size()),
+                I18n.f("Frees %s. No clip uses them. This can't be undone.", readableSize(bytes)))) return;
         deleteFiles(unused);
     }
 
@@ -258,7 +256,7 @@ public final class MediaLibraryActions {
         host.clearHistory();
         host.timelineChanged(); // also drops the removed clips from the selection
         host.reloadLibrary();
-        host.toast(names.size() == 1 ? "Deleted " + names.get(0) : "Deleted " + names.size() + " files");
+        host.toast(names.size() == 1 ? I18n.f("Deleted %s", names.get(0)) : I18n.f("Deleted %s files", names.size()));
     }
 
     public static String readableSize(long bytes) {
@@ -278,11 +276,11 @@ public final class MediaLibraryActions {
     /** Every clip that uses the file switches to the new one, keeping its place; trims are clamped to the new length. */
     public void replace(Item old) {
         FileChooser chooser = new FileChooser();
-        chooser.setTitle("Replace " + old.name);
+        chooser.setTitle(I18n.f("Replace %s", old.name));
         File picked = chooser.showOpenDialog(host.window());
         if (picked == null) return;
 
-        host.toast("Replacing...");
+        host.toast(I18n.t("Replacing..."));
         new Thread(() -> {
             MediaHelper.MediaInfo info = MediaHelper.probeMediaInfo(picked.getAbsolutePath());
             Platform.runLater(() -> finishReplace(old, picked, info));
@@ -292,8 +290,7 @@ public final class MediaLibraryActions {
     private void finishReplace(Item old, File picked, MediaHelper.MediaInfo info) {
         Kind newKind = Kind.ofName(picked.getName());
         if (newKind != old.kind) {
-            error("A " + old.kind.title.toLowerCase(java.util.Locale.ROOT) + " clip can only be replaced by another "
-                    + old.kind.title.toLowerCase(java.util.Locale.ROOT) + " file.");
+            error(I18n.f("A %s clip can only be replaced by another %s file.", I18n.t(old.kind.title).toLowerCase(java.util.Locale.ROOT), I18n.t(old.kind.title).toLowerCase(java.util.Locale.ROOT)));
             return;
         }
         String newName;
@@ -322,9 +319,9 @@ public final class MediaLibraryActions {
         Runnable finish = () -> {
             host.timelineChanged();
             host.reloadLibrary();
-            String text = updatedClips == 0 ? "Replaced " + old.name
-                    : "Replaced in " + updatedClips + " clip" + (updatedClips == 1 ? "" : "s");
-            if (shortenedClips > 0) text += " \u00B7 " + shortenedClips + " shortened to fit";
+            String text = updatedClips == 0 ? I18n.f("Replaced %s", old.name)
+                    : I18n.f(updatedClips == 1 ? "Replaced in %s clip" : "Replaced in %s clips", updatedClips);
+            if (shortenedClips > 0) text += I18n.f(" \u00B7 %s shortened to fit", shortenedClips);
             host.toast(text);
         };
         // The old proxies are stale (or gone): make new ones for the new file, then redraw.
@@ -340,7 +337,7 @@ public final class MediaLibraryActions {
 
     /** Shows the file in Explorer / Finder / the file manager. For a pointer that is the ORIGINAL file, wherever it lives. */
     public void revealInFileManager(Item item) {
-        if (!item.file.exists()) { error("The file is missing: " + item.file.getAbsolutePath()); return; }
+        if (!item.file.exists()) { error(I18n.f("The file is missing: %s", item.file.getAbsolutePath())); return; }
         reveal(item.file);
     }
 
@@ -354,7 +351,7 @@ public final class MediaLibraryActions {
 
     /** Opens the file with the computer's default app for it. */
     public void openWithDefaultApp(Item item) {
-        if (!item.file.exists()) { error("The file is missing: " + item.file.getAbsolutePath()); return; }
+        if (!item.file.exists()) { error(I18n.f("The file is missing: %s", item.file.getAbsolutePath())); return; }
         openInSystem(item.file);
     }
 
@@ -362,7 +359,7 @@ public final class MediaLibraryActions {
         javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
         content.putString(item.file.getAbsolutePath());
         javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
-        host.toast("Path copied");
+        host.toast(I18n.t("Path copied"));
     }
 
     /** Makes a copy next to the file (for a pointer: a local copy of the original), with its own preview proxies. */
@@ -374,13 +371,13 @@ public final class MediaLibraryActions {
             error(e.getMessage());
             return;
         }
-        host.toast("Copying...");
+        host.toast(I18n.t("Copying..."));
         final File copy = new File(ProjectLibrary.clipsDirectory(host.projectPath()), newName);
         new Thread(() -> {
             MediaHelper.MediaInfo info = MediaHelper.probeMediaInfo(copy.getAbsolutePath());
             Platform.runLater(() -> host.rebuildProxies(copy, item.kind.clipType(), info, () -> {
                 host.reloadLibrary();
-                host.toast("Copied as " + newName);
+                host.toast(I18n.f("Copied as %s", newName));
             }));
         }, "media-duplicate-probe").start();
     }
@@ -440,7 +437,7 @@ public final class MediaLibraryActions {
         try {
             String name = ProjectLibrary.createSolidColorImage(color, host.projectPath());
             host.reloadLibrary();
-            host.toast("Created " + name);
+            host.toast(I18n.f("Created %s", name));
         } catch (LibraryException e) {
             error(e.getMessage());
         }

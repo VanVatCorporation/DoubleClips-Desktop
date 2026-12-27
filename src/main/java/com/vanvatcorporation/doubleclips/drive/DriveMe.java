@@ -14,6 +14,8 @@ public final class DriveMe {
     public final long maxFileBytes;
     /** The account tier (free, personal, pro...), or null from older servers. */
     public final String planName;
+    /** What it is called inside: free, personal, pro, business. */
+    public final String planKey;
 
     /** Today's counters; {@code hasUsage} is false from older servers. */
     public final boolean hasUsage;
@@ -47,6 +49,7 @@ public final class DriveMe {
 
         JsonObject plan = DriveJson.obj(o, "plan");
         planName = plan == null ? null : DriveJson.str(plan, "name");
+        planKey = plan == null ? null : DriveJson.str(plan, "key");
 
         JsonObject usage = DriveJson.obj(o, "usage");
         hasUsage = usage != null;

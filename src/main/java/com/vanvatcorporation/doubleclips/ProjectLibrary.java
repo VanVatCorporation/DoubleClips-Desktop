@@ -153,7 +153,7 @@ public final class ProjectLibrary {
      */
     public static String linkIn(File source, String projectPath, String folder, double duration) throws LibraryException {
         File directory = folder == null || folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException(I18n.t("Couldn't open the project's Clips folder."));
         MediaLinks links = MediaLinks.of(projectPath);
         MediaLinks.Link existing = links.find(source);
         if (existing != null && existing.name.equals(join(folder, existing.name.substring(existing.name.lastIndexOf('/') + 1)))) {
@@ -213,8 +213,8 @@ public final class ProjectLibrary {
     public static String createFolder(String name, String parent, String projectPath) throws LibraryException {
         String clean = validatedName(name, "");
         File dir = new File(clipsDirectory(projectPath), join(parent, clean));
-        if (dir.exists()) throw new LibraryException("There is already a folder or file called \"" + clean + "\" here.");
-        if (!dir.mkdirs()) throw new LibraryException("Couldn't create the folder.");
+        if (dir.exists()) throw new LibraryException(I18n.f("There is already a folder or file called \"%s\" here.", clean));
+        if (!dir.mkdirs()) throw new LibraryException(I18n.t("Couldn't create the folder."));
         return join(parent, clean);
     }
 
@@ -269,7 +269,7 @@ public final class ProjectLibrary {
         }
         stem = clean.toString().trim();
         while (stem.startsWith(".")) stem = stem.substring(1);
-        if (stem.isEmpty()) throw new LibraryException("The name can't be empty.");
+        if (stem.isEmpty()) throw new LibraryException(I18n.t("The name can't be empty."));
         return ext.isEmpty() ? stem : stem + "." + ext;
     }
 
@@ -288,13 +288,13 @@ public final class ProjectLibrary {
         if (!ext.isEmpty() && stem.toLowerCase(Locale.ROOT).endsWith("." + ext.toLowerCase(Locale.ROOT))) {
             stem = stem.substring(0, stem.length() - ext.length() - 1);
         }
-        if (stem.trim().isEmpty()) throw new LibraryException("The name can't be empty.");
+        if (stem.trim().isEmpty()) throw new LibraryException(I18n.t("The name can't be empty."));
         for (char c : stem.toCharArray()) {
-            if (FORBIDDEN.indexOf(c) >= 0 || Character.isISOControl(c)) throw new LibraryException("A file name can't contain / \\ : * ? \" < > |");
+            if (FORBIDDEN.indexOf(c) >= 0 || Character.isISOControl(c)) throw new LibraryException(I18n.t("A file name can't contain / \\ : * ? \" < > |"));
         }
-        if (stem.startsWith(".")) throw new LibraryException("A file name can't start with a dot.");
+        if (stem.startsWith(".")) throw new LibraryException(I18n.t("A file name can't start with a dot."));
         String leaf = ext.isEmpty() ? stem : stem + "." + ext;
-        if (leaf.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 200) throw new LibraryException("The name is too long.");
+        if (leaf.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 200) throw new LibraryException(I18n.t("The name is too long."));
         return join(folder, leaf);
     }
 
@@ -315,8 +315,8 @@ public final class ProjectLibrary {
     public static String duplicate(String name, File source, String projectPath) throws LibraryException {
         String folder = parentOf(name), leaf = leafOf(name);
         File directory = folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
-        if (!source.isFile()) throw new LibraryException("The file is missing, so it can't be copied.");
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        if (!source.isFile()) throw new LibraryException(I18n.t("The file is missing, so it can't be copied."));
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException(I18n.t("Couldn't open the project's Clips folder."));
         String ext = extensionOf(leaf), stem = stemOf(leaf);
         String unique = uniqueName(ext.isEmpty() ? stem + " copy" : stem + " copy." + ext, directory);
         copy(source, new File(directory, unique));
@@ -342,7 +342,7 @@ public final class ProjectLibrary {
     /** Same, under a name of the caller's choosing (already made safe). */
     public static String copyIn(File source, String projectPath, String folder, String safeName) throws LibraryException {
         File directory = folder == null || folder.isEmpty() ? clipsDirectory(projectPath) : new File(clipsDirectory(projectPath), folder);
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException(I18n.t("Couldn't open the project's Clips folder."));
         String name = safeName;   // the same name for the same file, so re-importing still reuses it
         File target = new File(directory, name);
         if (target.exists()) {
@@ -437,7 +437,7 @@ public final class ProjectLibrary {
         try {
             Files.copy(source.toPath(), destination.toPath(), StandardCopyOption.COPY_ATTRIBUTES);
         } catch (IOException e) {
-            throw new LibraryException("Couldn't copy " + source.getName() + ": " + e.getMessage(), e);
+            throw new LibraryException(I18n.f("Couldn't copy %s: %s", source.getName(), e.getMessage()), e);
         }
     }
 
@@ -562,12 +562,12 @@ public final class ProjectLibrary {
         MediaLinks links = MediaLinks.of(projectPath);
         if (!oldFile.exists() && links.isLink(oldName)) {
             // the old media is a pointer: the new file is brought in the way the project imports (a pointer or a copy) under its own name
-            if (sameLocation(source, new File(links.linkPath(oldName)))) throw new LibraryException("That is the file already in the project.");
+            if (sameLocation(source, new File(links.linkPath(oldName)))) throw new LibraryException(I18n.t("That is the file already in the project."));
             links.remove(oldName);
             return links.copyImports() ? copyIn(source, projectPath, parentOf(oldName))
                     : linkIn(source, projectPath, parentOf(oldName), 0);
         }
-        if (sameLocation(source, oldFile)) throw new LibraryException("That is the file already in the project.");
+        if (sameLocation(source, oldFile)) throw new LibraryException(I18n.t("That is the file already in the project."));
 
         if (source.getName().equalsIgnoreCase(oldName)) {
             File temporary = new File(directory, ".replace-" + System.nanoTime());
@@ -576,7 +576,7 @@ public final class ProjectLibrary {
                 Files.move(temporary.toPath(), oldFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException e) {
                 temporary.delete();
-                throw new LibraryException("Couldn't replace the file: " + e.getMessage(), e);
+                throw new LibraryException(I18n.f("Couldn't replace the file: %s", e.getMessage()), e);
             }
             for (File preview : previewFiles(oldName, projectPath)) preview.delete();
             return oldName;
@@ -594,7 +594,7 @@ public final class ProjectLibrary {
      */
     public static String createSolidColorImage(Color color, String projectPath) throws LibraryException {
         File directory = clipsDirectory(projectPath);
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException("Couldn't open the project's Clips folder.");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new LibraryException(I18n.t("Couldn't open the project's Clips folder."));
         int index = 0;
         String name;
         do {
@@ -611,9 +611,9 @@ public final class ProjectLibrary {
             g.dispose();
         }
         try {
-            if (!ImageIO.write(image, "png", new File(directory, name))) throw new LibraryException("Couldn't save the image.");
+            if (!ImageIO.write(image, "png", new File(directory, name))) throw new LibraryException(I18n.t("Couldn't save the image."));
         } catch (IOException e) {
-            throw new LibraryException("Couldn't save the image: " + e.getMessage(), e);
+            throw new LibraryException(I18n.f("Couldn't save the image: %s", e.getMessage()), e);
         }
         return name;
     }

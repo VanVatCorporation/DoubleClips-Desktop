@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -60,7 +62,7 @@ public final class LegalClient implements LegalSource {
         r.throwIfError();
         JsonObject o = r.object();
         if (o == null || !o.has("status") || !o.get("status").isJsonObject())
-            throw new DriveError(r.status, "bad_answer", "The server's answer is not what was expected.");
+            throw new DriveError(r.status, "bad_answer", I18n.t("The server's answer is not what was expected."));
         return new Gson().fromJson(o.get("status"), LegalModels.Status.class);
     }
 
@@ -71,7 +73,7 @@ public final class LegalClient implements LegalSource {
         Reply r = exec(request("/documents/" + enc(key), q, false).GET().build());
         r.throwIfError();
         JsonObject o = r.object();
-        if (o == null || !o.has("document")) throw new DriveError(r.status, "bad_answer", "The document could not be read.");
+        if (o == null || !o.has("document")) throw new DriveError(r.status, "bad_answer", I18n.t("The document could not be read."));
         return new Gson().fromJson(o.get("document"), LegalModels.Document.class);
     }
 
@@ -98,7 +100,7 @@ public final class LegalClient implements LegalSource {
 
     private HttpRequest.Builder request(String path, Map<String, String> query, boolean authed) throws DriveError {
         String token = tokenProvider.get();
-        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", "You are not signed in.");
+        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", I18n.t("You are not signed in."));
         StringBuilder url = new StringBuilder(root).append("/api/v2/legal").append(path);
         char sep = '?';
         if (query != null) {
@@ -146,9 +148,9 @@ public final class LegalClient implements LegalSource {
 
         void throwIfError() throws DriveError {
             if (status >= 200 && status < 300) return;
-            String message = status == 401 ? "Your session expired. Please sign in again."
-                    : status == 409 ? "New terms were published. Please read them again."
-                    : "The terms service answered HTTP " + status + ".";
+            String message = status == 401 ? I18n.t("Your session expired. Please sign in again.")
+                    : status == 409 ? I18n.t("New terms were published. Please read them again.")
+                    : I18n.f("The terms service answered HTTP %s.", status);
             String code = null;
             JsonObject o = object();
             if (o != null) {

@@ -156,6 +156,44 @@ public final class TextLayoutEngine {
         return new float[]{layout.width, layout.height};
     }
 
+    private static boolean graphicsStarted;
+
+    /**
+     * Starts Java2D on the thread that calls it, which must be the JavaFX thread, before anything draws in the background (a waveform,
+     * a thumbnail). On macOS Java2D's start waits for the main thread; started by a background thread while the main thread wanted it
+     * too (to measure a text), each waited for the other and the app froze for good. Takes some 30 ms, once.
+     */
+    public static synchronized void startGraphics() {
+        if (graphicsStarted) return;
+        graphicsStarted = true;
+        try {
+            java.awt.Toolkit.getDefaultToolkit();
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment();
+        } catch (RuntimeException | Error e) {
+            com.vanvatcorporation.doubleclips.manager.LoggingManager.LogToPersistentDataPath("Java2D did not start: " + e);
+        }
+    }
+
+    /**
+     * Loads the fonts in the background: the first text of a session takes about half a second, which otherwise falls on the first
+     * click or drop that touches a text clip. Loading them does not need the main thread once {@link #startGraphics} ran.
+     */
+    public static void warmUp() {
+        startGraphics();
+        Thread t = new Thread(() -> {
+            try {
+                Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 48);
+                new TextLayout("Ag", font, FRC).getAdvance();
+                Font emoji = emojiFont(font);
+                if (emoji != null) new TextLayout("\uD83D\uDE00", emoji, FRC).getAdvance();
+            } catch (RuntimeException ignored) {
+                // the text that is really shown reports its own trouble
+            }
+        }, "text-warm-up");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public static Layout layout(TextStyle style) {
         String key = style.key();
         synchronized (LAYOUTS) {

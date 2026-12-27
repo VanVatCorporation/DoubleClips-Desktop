@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.helper;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +30,7 @@ public final class ProjectShare {
         String t = projectTitle == null ? "" : projectTitle.trim();
         t = t.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
         if (t.isEmpty()) t = "project";
-        return "export_" + t + ".zip";
+        return String.format("export_%s.zip", t);
     }
 
     /**
@@ -37,20 +39,20 @@ public final class ProjectShare {
      * growing as it goes.
      */
     public static String checkDestination(File projectDir, File destZip) {
-        if (projectDir == null || !projectDir.isDirectory()) return "The project folder no longer exists.";
-        if (destZip == null) return "No destination was chosen.";
+        if (projectDir == null || !projectDir.isDirectory()) return I18n.t("The project folder no longer exists.");
+        if (destZip == null) return I18n.t("No destination was chosen.");
         try {
             File project = projectDir.getCanonicalFile();
             File dest = destZip.getCanonicalFile();
             for (File p = dest.getParentFile(); p != null; p = p.getParentFile()) {
                 if (p.equals(project)) {
-                    return "Choose a location outside the project folder - the zip can't be saved inside the project it contains.";
+                    return I18n.t("Choose a location outside the project folder - the zip can't be saved inside the project it contains.");
                 }
             }
             File parent = dest.getParentFile();
-            if (parent == null || !parent.isDirectory()) return "The destination folder doesn't exist.";
+            if (parent == null || !parent.isDirectory()) return I18n.t("The destination folder doesn't exist.");
         } catch (IOException e) {
-            return "Couldn't check the destination: " + e.getMessage();
+            return I18n.f("Couldn't check the destination: %s", e.getMessage());
         }
         return null;
     }
@@ -102,7 +104,7 @@ public final class ProjectShare {
             //noinspection ResultOfMethodCallIgnored
             destZip.delete();
             String msg = e.getMessage();
-            return "Couldn't create the zip" + (msg == null || msg.isEmpty() ? "." : ": " + msg);
+            return I18n.f("Couldn't create the zip%s", msg == null || msg.isEmpty() ? "." : ": " + msg);
         }
         return null;
     }

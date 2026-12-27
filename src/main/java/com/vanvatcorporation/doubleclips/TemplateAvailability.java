@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
 
 import java.io.ByteArrayOutputStream;
@@ -96,19 +98,19 @@ public final class TemplateAvailability {
         boolean tlOk = false;
         String tlWhy = "";
         if (d.getTemplateTimelineLink().isEmpty()) {
-            tlWhy = "This template has no timeline (it is an older template), so OpenGL cannot render it.";
+            tlWhy = I18n.t("This template has no timeline (it is an older template), so OpenGL cannot render it.");
         } else {
             try {
                 TemplateTimelineInfo info = TemplateTimelineLoader.load(d);
-                if (info.clips.isEmpty()) tlWhy = "This template's timeline has no clips in it, so OpenGL has nothing to render.";
+                if (info.clips.isEmpty()) tlWhy = I18n.t("This template's timeline has no clips in it, so OpenGL has nothing to render.");
                 else tlOk = true;
             } catch (TemplateTimelineLoader.LoadException e) {
-                tlWhy = "This template's timeline is missing or unreadable (" + e.getMessage() + "), so OpenGL cannot render it.";
+                tlWhy = I18n.f("This template's timeline is missing or unreadable (%s), so OpenGL cannot render it.", e.getMessage());
             } catch (IOException e) {
-                tlWhy = "The template's timeline could not be downloaded (" + e.getMessage() + ").";
+                tlWhy = I18n.f("The template's timeline could not be downloaded (%s).", e.getMessage());
                 definitive = false;
             } catch (RuntimeException e) {
-                tlWhy = "This template's timeline is unreadable (" + e + "), so OpenGL cannot render it.";
+                tlWhy = I18n.f("This template's timeline is unreadable (%s), so OpenGL cannot render it.", e);
             }
         }
 
@@ -116,16 +118,16 @@ public final class TemplateAvailability {
         boolean ffOk = false;
         String ffWhy = "";
         if (Boolean.FALSE.equals(d.getFfmpegAvailableFlag())) {
-            ffWhy = "The server says FFmpeg cannot render this template (it needs the timeline).";
+            ffWhy = I18n.t("The server says FFmpeg cannot render this template (it needs the timeline).");
         } else {
             try {
                 String command = fetchCommand(d);
                 d.setFfmpegCommand(command);
                 ffOk = true;
             } catch (NoCommandException e) {
-                ffWhy = "The server has no usable FFmpeg command for this template (" + e.getMessage() + ").";
+                ffWhy = I18n.f("The server has no usable FFmpeg command for this template (%s).", e.getMessage());
             } catch (IOException e) {
-                ffWhy = "The FFmpeg command could not be fetched (" + e.getMessage() + ").";
+                ffWhy = I18n.f("The FFmpeg command could not be fetched (%s).", e.getMessage());
                 definitive = false;
             }
         }

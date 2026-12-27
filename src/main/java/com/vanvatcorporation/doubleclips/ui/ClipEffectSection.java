@@ -79,8 +79,7 @@ final class ClipEffectSection {
             return box;
         }
         if (style == null) {
-            box.getChildren().add(note("This effect comes from a newer version of the app, so it isn't drawn here. "
-                    + "It is kept in the project until you pick another."));
+            box.getChildren().add(note(I18n.t("This effect comes from a newer version of the app, so it isn't drawn here. It is kept in the project until you pick another.")));
             return box;
         }
 
@@ -172,8 +171,7 @@ final class ClipEffectSection {
             box.getChildren().add(new VBox(4, strengthLabel, strengthRow));
         }
 
-        box.getChildren().add(note("Filters this clip only, after its mask and before its blend mode. The diamond animates the strength "
-                + "over the clip. Drawn by the OpenGL engine (the FFmpeg export skips it)."));
+        box.getChildren().add(note(I18n.t("Filters this clip only, after its mask and before its blend mode. The diamond animates the strength over the clip. Drawn by the OpenGL engine (the FFmpeg export skips it).")));
         return box;
     }
 
@@ -333,7 +331,7 @@ final class ClipEffectSection {
 
     private void showBrowser(Clip clip, Button owner) {
         List<TileGridDialog.Tile> tiles = new ArrayList<>();
-        tiles.add(new TileGridDialog.Tile(NONE, "None", null, Collections.<String>emptySet(), this::noneTile, false));
+        tiles.add(new TileGridDialog.Tile(NONE, I18n.t("None"), null, Collections.<String>emptySet(), this::noneTile, false));
         for (EffectCatalog.Style st : EffectCatalog.styles()) {
             Set<String> engines = new LinkedHashSet<>();
             for (String engine : st.engines()) {
@@ -345,10 +343,10 @@ final class ClipEffectSection {
                     () -> context.tilePreviews().effectLoop(st.key, 1f)));
         }
         List<TileGridDialog.Section> sections = new ArrayList<>();
-        sections.add(new TileGridDialog.Section("Clip effect", tiles));
+        sections.add(new TileGridDialog.Section(I18n.t("Clip effect"), tiles));
         Window window = owner.getScene() != null ? owner.getScene().getWindow() : null;
         String selected = peers.text(clip, c -> c.clipEffect == null ? NONE : c.clipEffect.style);
-        TileGridDialog.show(window, "Clip effect", sections, selected, new TileGridDialog.Listener() {
+        TileGridDialog.show(window, I18n.t("Clip effect"), sections, selected, new TileGridDialog.Listener() {
             @Override
             public void onPick(TileGridDialog.Tile tile) { peers.each(clip, c -> pick(c, tile)); }
 

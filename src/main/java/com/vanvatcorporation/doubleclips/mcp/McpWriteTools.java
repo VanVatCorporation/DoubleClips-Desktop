@@ -45,17 +45,27 @@ import java.util.Set;
 final class McpWriteTools {
     private McpWriteTools() {}
 
-    static final int MAX_BATCH = 50;
+    static final int MAX_BATCH = 200;
 
     private static final Set<String> WRITE_TOOLS = new HashSet<>(java.util.Arrays.asList(
             "add_text", "add_media_clip", "split_clip", "delete_clips", "move_clip", "trim_clip", "set_property", "remove_keyframe",
             "set_clip", "set_effect", "set_animation", "set_track_muted", "undo", "redo", "batch", "save_version"));
+    static {
+        WRITE_TOOLS.addAll(McpTimelineTools.WRITE);
+        WRITE_TOOLS.addAll(McpTimelineTools.VIEW);
+        WRITE_TOOLS.addAll(McpStyles.WRITE);
+        WRITE_TOOLS.add(McpStyles.SAVE);
+        WRITE_TOOLS.addAll(McpTasks.SENSITIVE);
+    }
+    /** They don't change the timeline step by step, so they can't be part of a batch. */
+    private static final Set<String> ALONE = new HashSet<>(java.util.Arrays.asList("batch", "undo", "redo", "save_version", McpStyles.SAVE, "set_playhead", "select_clips",
+            "import_media", "export_video", "move_media", "generate_captions", "translate_text"));
 
     static boolean isWrite(String name) { return WRITE_TOOLS.contains(name); }
 
     static boolean handles(String name) {
         return WRITE_TOOLS.contains(name) || name.equals("list_effects") || name.equals("list_animations") || name.equals("list_versions")
-                || name.equals("get_changes") || name.equals("blame_clip");
+                || name.equals("get_changes") || name.equals("blame_clip") || McpTimelineTools.READ.contains(name) || McpStyles.READ.contains(name);
     }
 
     // ── what tools/list shows ─────────────────────────────────────────────────────────────────────────
@@ -69,6 +79,8 @@ final class McpWriteTools {
         list.add(read("get_changes", "Unsaved changes", "What changed in the timeline since the last saved version, clip by clip.", obj()));
         list.add(read("blame_clip", "Who changed a clip", "Who added a clip and who last changed each of its fields, from the version history.",
                 obj(p("id", "string", "The clip id."), "id")));
+        McpTimelineTools.readDefinitions(list);
+        McpStyles.readDefinitions(list);
         if (!editsAllowed) return list;
 
         list.add(write("add_text", "Add a text clip", "Adds a text clip. Times are seconds on the timeline.",
@@ -82,7 +94,7 @@ final class McpWriteTools {
         list.add(write("split_clip", "Split a clip", "Cuts a clip in two at a time on the timeline (strictly inside the clip).",
                 obj(p("id", "string", "The clip id."), p("at", "number", "Time in seconds on the timeline."), "id", "at")));
         list.add(write("delete_clips", "Delete clips", "Removes clips from the timeline.",
-                obj(p("ids", "array", "The clip ids."), "ids")));
+                obj(p("ids", "array", "The clip ids."), p("closeGap", "boolean", "Move what comes later on the same track into the empty place."), "ids")));
         list.add(write("move_clip", "Move a clip", "Moves a clip to a new start time and / or track.",
                 obj(p("id", "string", "The clip id."), p("start", "number", "New start, seconds."), p("track", "integer", "New track index."), "id")));
         list.add(write("trim_clip", "Trim a clip", "Moves a clip's left edge (newStart) and / or its right edge (newEnd), in seconds on the timeline. Clips with media cannot grow past their source.",
@@ -99,15 +111,19 @@ final class McpWriteTools {
                         p("bold", "boolean", "Bold (text clips)."), p("italic", "boolean", "Italic (text clips)."),
                         p("audioFadeIn", "number", "Fade-in seconds."), p("audioFadeOut", "number", "Fade-out seconds."), "id")));
         list.add(write("set_effect", "Set a clip's effect", "Gives a clip one of the effects of list_effects (or removes it with effect null).",
-                obj(p("id", "string", "The clip id."), p("effect", "string", "Effect id, or empty to remove."), p("strength", "number", "Strength within the effect's range."), "id")));
+                obj(p("id", "string", "The clip id."), p("effect", "string", "Effect id, or empty to remove."), p("strength", "number", "Strength within the effect's range."),
+                        p("from", "number", "Seconds into the clip where it begins."), p("length", "number", "Seconds it lasts; 0 = to the clip's end."), "id")));
         list.add(write("set_animation", "Set an In / Out animation", "Sets a clip's in or out animation, or a text clip's own in, out or loop animation (ids from list_animations; \"none\" removes it).",
                 obj(p("id", "string", "The clip id."), p("slot", "string", "\"in\", \"out\", or for a text clip \"text_in\", \"text_out\", \"text_loop\"."), p("type", "string", "Animation id."),
                         p("duration", "number", "Seconds (default: the animation's own); for text_loop one round."), p("strength", "number", "Strength, 1 = as designed."), "id", "slot", "type")));
         list.add(write("set_track_muted", "Mute a track", "Turns a track's sound off or on.",
                 obj(p("track", "string", "The track id from get_timeline."), p("muted", "boolean", "True to mute."), "track", "muted")));
+        McpTimelineTools.writeDefinitions(list);
+        McpStyles.writeDefinitions(list);
+        McpTasks.definitions(list);
         list.add(write("undo", "Undo", "Takes back the last change, but only if an AI made it (it never undoes the user's own edit).", obj()));
         list.add(write("redo", "Redo", "Puts back a change an AI took back.", obj()));
-        list.add(write("batch", "Several changes as one", "Runs up to " + MAX_BATCH + " of these tools in order as ONE undo step; if one fails, none stay. Each item is {\"tool\": name, \"args\": {...}}.",
+        list.add(write("batch", "Several changes as one", "Runs up to " + MAX_BATCH + " of these tools in order as ONE undo step; if one fails, none stay. Each item is {\"tool\": name, \"args\": {...}}. As a clip id, \"$1\" means the clip made by operation 1 of this batch (\"$1.2\" = its second one).",
                 obj(p("operations", "array", "The list of {tool, args}."), "operations")));
         list.add(write("save_version", "Save a version", "Saves the project's current state as a version in its history, with a message.",
                 obj(p("message", "string", "What this version is."), "message")));
@@ -130,7 +146,11 @@ final class McpWriteTools {
             case "blame_clip": return blame(editor, str(args, "id"));
             default: break;
         }
+        if (McpTimelineTools.READ.contains(name)) return McpTimelineTools.read(name, args, editor);
+        if (McpStyles.READ.contains(name)) return McpStyles.read(name, args, editor, ctx);
         checkRevision(args, editor);
+        if (McpTimelineTools.VIEW.contains(name)) return McpTimelineTools.view(name, args, editor, ctx);
+        if (name.equals(McpStyles.SAVE)) return McpStyles.save(args, editor);
         if (name.equals("undo") || name.equals("redo")) return undoRedo(name.equals("undo"), editor);
         if (name.equals("save_version")) return saveVersion(editor, ctx, str(args, "message"));
 
@@ -153,6 +173,8 @@ final class McpWriteTools {
         }
         result.addProperty("revision", revision(editor));
         result.addProperty("changed", !rec.done.isEmpty());
+        JsonArray overlaps = rec.done.isEmpty() ? new JsonArray() : McpTimelineTools.overlaps(timeline);
+        if (overlaps.size() > 0) result.add("warnings", overlaps);
         return result;
     }
 
@@ -170,8 +192,12 @@ final class McpWriteTools {
             case "set_effect": return setEffect(args, e, ctx, rec);
             case "set_animation": return setAnimation(args, e, ctx, rec);
             case "set_track_muted": return setTrackMuted(args, e, ctx, rec);
-            default: throw new McpTools.ToolError("Unknown tool: " + name);
+            default: break;
         }
+        JsonObject done = McpTimelineTools.run(name, args, e, ctx, rec);
+        if (done == null) done = McpStyles.run(name, args, e, ctx, rec);
+        if (done == null) throw new McpTools.ToolError("Unknown tool: " + name);
+        return done;
     }
 
     private static JsonObject batch(JsonObject args, McpEditor e, McpCtx ctx, McpOps.Recorder rec) {
@@ -183,12 +209,13 @@ final class McpWriteTools {
         for (int i = 0; i < ops.size(); i++) {
             JsonObject op = ops.get(i).getAsJsonObject();
             String tool = str(op, "tool");
-            if (tool == null || !isWrite(tool) || tool.equals("batch") || tool.equals("undo") || tool.equals("redo") || tool.equals("save_version")) {
+            if (tool == null || !isWrite(tool) || ALONE.contains(tool)) {
                 throw new McpTools.ToolError("Operation " + (i + 1) + ": \"" + tool + "\" cannot be used in a batch.");
             }
             JsonObject a = op.has("args") && op.get("args").isJsonObject() ? op.getAsJsonObject("args") : new JsonObject();
             try {
-                results.add(run(tool, a, e, ctx, rec));
+                e.mcpTimeline().ensureIds();
+                results.add(run(tool, made(a, results), e, ctx, rec));
             } catch (McpTools.ToolError err) {
                 throw new McpTools.ToolError("Operation " + (i + 1) + " (" + tool + ") failed: " + err.getMessage() + " Nothing was changed.");
             }
@@ -196,6 +223,40 @@ final class McpWriteTools {
         JsonObject out = new JsonObject();
         out.add("results", results);
         return out;
+    }
+
+    /** "$2" as a clip id = the clip operation 2 made (all of them where a list of ids is asked for); "$2.1" = its first one. */
+    private static JsonObject made(JsonObject args, JsonArray results) {
+        JsonObject out = args.deepCopy();
+        for (String key : new String[]{"id", "from", "first", "second"}) {
+            if (!out.has(key) || !out.get(key).isJsonPrimitive() || !out.get(key).getAsString().startsWith("$")) continue;
+            List<String> ids = madeBy(out.get(key).getAsString(), results);
+            out.addProperty(key, ids.get(0));
+        }
+        if (out.has("ids") && out.get("ids").isJsonArray()) {
+            JsonArray ids = new JsonArray();
+            for (JsonElement x : out.getAsJsonArray("ids")) {
+                if (x.isJsonPrimitive() && x.getAsString().startsWith("$")) madeBy(x.getAsString(), results).forEach(ids::add); else ids.add(x);
+            }
+            out.add("ids", ids);
+        }
+        return out;
+    }
+
+    private static List<String> madeBy(String ref, JsonArray results) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\$(\\d{1,4})(?:\\.(\\d{1,5}))?").matcher(ref);
+        int n = m.matches() ? Integer.parseInt(m.group(1)) : 0;
+        if (n < 1 || n > results.size()) throw new McpTools.ToolError("\"" + ref + "\" must name an earlier operation of this batch, e.g. \"$1\".");
+        JsonObject r = results.get(n - 1).getAsJsonObject();
+        List<String> ids = new ArrayList<>();
+        if (r.has("clipId")) ids.add(r.get("clipId").getAsString());
+        else if (r.has("clips") && r.get("clips").isJsonArray()) for (JsonElement c : r.getAsJsonArray("clips")) ids.add(c.getAsJsonObject().get("clipId").getAsString());
+        if (m.group(2) != null) {
+            int k = Integer.parseInt(m.group(2));
+            ids = k >= 1 && k <= ids.size() ? List.of(ids.get(k - 1)) : List.of();
+        }
+        if (ids.isEmpty()) throw new McpTools.ToolError("\"" + ref + "\": that operation has no such clip.");
+        return ids;
     }
 
     // ── the operations ────────────────────────────────────────────────────────────────────────────────
@@ -218,7 +279,7 @@ final class McpWriteTools {
     }
 
     private static JsonObject addMedia(JsonObject args, McpEditor e, McpOps.Recorder rec) {
-        if (!McpSettings.get().mediaAccess()) throw new McpTools.ToolError("The user has not allowed AI apps to use the project's media (Settings > AI (MCP) > Media).");
+        if (!McpSettings.get().mayUse(e.mcpProjectPath(), str(args, "media"))) throw new McpTools.ToolError("The user has not allowed AI apps to use the project's media (Settings > AI (MCP) > Media). You can ask them for files with import_media.");
         String name = str(args, "media");
         ProjectLibrary.Item found = null;
         for (ProjectLibrary.Item it : ProjectLibrary.scan(e.mcpProjectPath())) if (it.name.equals(name)) { found = it; break; }
@@ -260,6 +321,15 @@ final class McpWriteTools {
         }
         if (clips.isEmpty()) throw new McpTools.ToolError("\"ids\" is empty.");
         rec.run(new DeleteClipsCommand(e.mcpTimeline(), clips, null));
+        if (args.has("closeGap") && args.get("closeGap").getAsBoolean()) {
+            List<MoveClipsCommand.Entry> later = new ArrayList<>();
+            for (Track t : e.mcpTimeline().tracks) for (Clip c : t.clips) {
+                float left = 0;
+                for (Clip gone : clips) if (gone.trackIndex == t.timelineIndex && gone.startTime < c.startTime) left += gone.duration;
+                if (left > 0) later.add(new MoveClipsCommand.Entry(c, c.startTime, Math.max(0f, c.startTime - left), c.trackIndex, c.trackIndex));
+            }
+            if (!later.isEmpty()) rec.run(new MoveClipsCommand(e.mcpTimeline(), later, null));
+        }
         JsonObject out = new JsonObject();
         out.addProperty("deleted", clips.size());
         return out;
@@ -311,6 +381,7 @@ final class McpWriteTools {
         if (!args.has("value")) throw new McpTools.ToolError("\"value\" is required.");
         float value = (float) num(args, "value", 0);
         if (!Float.isFinite(value)) throw new McpTools.ToolError("\"value\" must be a number.");
+        McpSections.checked(type, value);
         int fps = e.mcpVideoSettings().frameRate;
         boolean keyed = c.keyframes != null && c.keyframes.isAnimated(type);
         if (args.has("at")) {
@@ -378,18 +449,11 @@ final class McpWriteTools {
     private static JsonObject setEffect(JsonObject args, McpEditor e, McpCtx ctx, McpOps.Recorder rec) {
         Clip c = clipArg(args, e, ctx, "id");
         String id = str(args, "effect");
-        if (id == null || id.isEmpty() || id.equalsIgnoreCase("none")) {
-            rec.edit("AI: remove effect", c, () -> c.clipEffect = null);
-            return clipResult(c);
-        }
-        EffectCatalog.Style style = EffectCatalog.find(id);
-        if (style == null) throw new McpTools.ToolError("Unknown effect \"" + id + "\". Call list_effects.");
-        rec.edit("AI: effect " + style.title, c, () -> {
-            EffectTemplate t = new EffectTemplate(style.key, 0f, 0f);
-            t.offset = 0.0;
-            if (style.hasIntensity()) t.setIntensity(EffectCatalog.clampIntensity(style, (float) num(args, "strength", 1)));
-            c.clipEffect = t;
-        });
+        boolean off = id == null || id.isEmpty() || id.equalsIgnoreCase("none");
+        JsonObject fx = new JsonObject();
+        if (!off) fx.addProperty("id", id);
+        for (String k : new String[]{"strength", "from", "length"}) if (args.has(k)) fx.add(k, args.get(k));
+        rec.edit("AI: effect", c, () -> McpSections.write(c, "effect", off ? com.google.gson.JsonNull.INSTANCE : fx, new McpSections.Place(e)));
         return clipResult(c);
     }
 
@@ -506,7 +570,7 @@ final class McpWriteTools {
     }
 
     /** The first change an AI session makes to a project: the project is saved as a version first, so the user can always go back. */
-    private static void snapshotBeforeFirstChange(McpEditor e, McpCtx ctx) {
+    static void snapshotBeforeFirstChange(McpEditor e, McpCtx ctx) {
         String key = e.mcpProjectPath();
         if (!ctx.snapshotted.add(key)) return;
         try {
@@ -568,7 +632,7 @@ final class McpWriteTools {
             for (com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation t : com.vanvatcorporation.doubleclips.SharedPackage.textAnimations(d)) {
                 JsonObject o = new JsonObject();
                 o.addProperty("id", t.id);
-                o.addProperty("title", t.name);
+                o.addProperty("title", t.title());
                 arr.add(o);
             }
             out.add("text_" + d.json, arr);
@@ -588,7 +652,7 @@ final class McpWriteTools {
     private static VideoProperties.ValueType propertyType(String name) {
         if (name == null) throw new McpTools.ToolError("\"property\" is required.");
         VideoProperties.ValueType t = VideoProperties.ValueType.fromChannelName(name);
-        if (t == null || t.isChroma()) throw new McpTools.ToolError("Unknown property \"" + name + "\".");
+        if (t == null) throw new McpTools.ToolError("Unknown property \"" + name + "\".");
         return t;
     }
 
@@ -640,8 +704,8 @@ final class McpWriteTools {
 
     // ── schema helpers ────────────────────────────────────────────────────────────────────────────────
 
-    private static JsonObject read(String name, String title, String description, JsonObject schema) { return tool(name, title, description, schema, true); }
-    private static JsonObject write(String name, String title, String description, JsonObject schema) { return tool(name, title, description, schema, false); }
+    static JsonObject read(String name, String title, String description, JsonObject schema) { return tool(name, title, description, schema, true); }
+    static JsonObject write(String name, String title, String description, JsonObject schema) { return tool(name, title, description, schema, false); }
 
     private static JsonObject tool(String name, String title, String description, JsonObject schema, boolean readOnly) {
         JsonObject t = new JsonObject();
@@ -657,7 +721,7 @@ final class McpWriteTools {
         return t;
     }
 
-    private static JsonObject obj(Object... propsAndRequired) {
+    static JsonObject obj(Object... propsAndRequired) {
         JsonObject s = new JsonObject();
         s.addProperty("type", "object");
         JsonObject props = new JsonObject();
@@ -671,13 +735,13 @@ final class McpWriteTools {
         return s;
     }
 
-    private static JsonObject p(String name, String type, String description) {
+    static JsonObject p(String name, String type, String description) {
         JsonObject d = new JsonObject();
         d.addProperty("type", type);
         d.addProperty("description", description);
         if (type.equals("array")) {
             JsonObject items = new JsonObject();
-            items.addProperty("type", name.equals("ids") ? "string" : "object");
+            items.addProperty("type", name.equals("ids") || name.equals("sections") || name.equals("files") ? "string" : name.equals("curve") ? "array" : name.equals("auto") || name.equals("balance") || name.equals("match") ? "number" : "object");
             d.add("items", items);
         }
         JsonObject wrap = new JsonObject();
