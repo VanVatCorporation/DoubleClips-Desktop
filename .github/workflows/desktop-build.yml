@@ -2,7 +2,7 @@
 # Runs on a version tag (v1.4.0 ...) or by hand from the Actions tab. The installers are attached to the run, and to a draft
 # GitHub release for a tag.
 #
-# Needs: the ffmpeg binaries committed under bin/<platform>/ (what copyFfmpegBinaries already expects).
+# FFmpeg isn't in the repository: scripts/get-ffmpeg.sh downloads it into bin/<platform>/, where copyFfmpegBinaries expects it.
 # If this desktop project lives in a sub-folder of the repository, set DESKTOP_DIR below and move this file to the repository's
 # own .github/workflows/.
 
@@ -41,7 +41,10 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          # 25 compiles and packages the app; the last one runs Gradle, and Gradle 8.13 can't run on 25
+          java-version: |
+            25
+            17
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -59,8 +62,22 @@ jobs:
         if: runner.os != 'Windows'
         run: chmod +x gradlew
 
+      - name: Get FFmpeg
+        shell: bash
+        run: bash scripts/get-ffmpeg.sh
+
       - name: Build the installer
-        run: ./gradlew jpackage --no-daemon
+        shell: bash
+        run: ./gradlew jpackage --no-daemon -Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64,JAVA_HOME_25_ARM64
+
+      # Without it every export fails on a computer that has no FFmpeg of its own
+      - name: Check that FFmpeg is in the app
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          found=$(find build/jpackage -path '*app/bin/*' \( -name ffmpeg -o -name ffmpeg.exe \) | sed -n 1p)
+          test -n "$found" || { echo "FFmpeg is missing from the app"; exit 1; }
+          "$found" -hide_banner -version | sed -n 1p
 
       - uses: actions/upload-artifact@v4
         with:

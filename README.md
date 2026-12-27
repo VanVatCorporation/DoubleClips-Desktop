@@ -1,95 +1,81 @@
-<div style="display: flex; align-items: center; justify-content: space-between; font-family: sans-serif; padding: 10px;">
-  <div style="flex: 1; padding-right: 20px;">
-    <h1 style="margin: 0; font-size: 2em; color: #666;">OpenEditz (prev: DoubleClips)</h1>
-    <p style="margin: 5px 0 0; font-size: 1.1em; color: #555;">
-      🎥 A free, open-source, cross-platform video editor for creators.
-    </p>
-    <p style="margin: 5px 0 0; font-size: 0.9em; color: #888;">
-      Built with ❤️ for creators, coders, and communities.
-    </p>
-  </div>
-  <div style="flex-shrink: 0;">
-    <img src="src/main/resources/icons/app.png" alt="DoubleClips Logo" width="100"
-      style="border-radius: 8px; box-shadow: 0 0 8px rgba(0,0,0,0.05);" />
-  </div>
+<div align="center">
+  <img src="src/main/resources/icons/app.png" alt="OpenEditz logo" width="110" />
+  <h1>OpenEditz for Desktop</h1>
+  <p>🎥 A free, open-source video editor for Android, iPhone, Mac, Windows and Linux.<br/>
+  <sub>Previously known as DoubleClips. Built with ❤️ for creators, coders, and communities.</sub></p>
+
+[![Discord](https://img.shields.io/discord/1402598564152086538?label=Discord&logo=discord&logoColor=fff&color=5865F2&style=flat)](https://discord.gg/aT3MDFKpMj)
+[![X](https://img.shields.io/badge/follow-%40openeditz-000?logo=x&logoColor=fff&style=flat)](https://x.com/openeditz)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-green?style=flat)](LICENSE)
+
+[Android](https://github.com/VanVatCorporation/DoubleClips) · [iPhone](https://github.com/VanVatCorporation/DoubleClips-iOS) · [Desktop](https://github.com/VanVatCorporation/DoubleClips-Desktop)
 </div>
 
-
-OpenEditz (prev: DoubleClips) is an open-source, ready-to-use video editor with functionality similar to CapCut. It offers Community Templates, Cross-platform rendering, Multitrack editing, and a variety of effects!
-
-
-
-[<img src="https://img.buymeacoffee.com/button-api/?text=Feed%20me&emoji=%F0%9F%8D%9A&slug=viet2007ht&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt='Feed me' height="60">](https://www.buymeacoffee.com/viet2007ht)
-[<img height='50' style='border:0px;height:50px;' src='https://storage.ko-fi.com/cdn/kofi6.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' />](https://ko-fi.com/W7W11RA9FH)
+OpenEditz is a multitrack video editor in the spirit of CapCut. Edit with keyframes, effects and templates, export without a watermark, and move your projects between your phone and your computer.
 
 ## ⚙️ Install
-[<img src="./assets/get-it-on-github.png" alt='Get it on GitHub' height="80">](https://github.com/VanVatCorporation/DoubleClips-Desktop/releases/latest)
 
-## 🚜 Current Features
+[<img src="./assets/get-it-on-github.png" alt="Get it on GitHub" height="80">](https://github.com/VanVatCorporation/DoubleClips-Desktop/releases/latest)
 
-- 120% of all Android features.
+- **Mac and Windows:** download the latest release.
+- **Linux:** there is no download yet. You can build it yourself, see [Contributing](#-contributing).
 
-## ✅ Requirements
+## ✨ Features
 
-### 👨‍💻 Windows / MacOS / Linux
+**Editing**
+- Multitrack timeline with real-time preview, keyframes and easing for almost every property
+- Speed curves, velocity effects, reverse, freeze frame and smooth slow-mo
+- Crop, zoom and pan, perspective, masks, blend modes, green screen and background removal
+- Motion tracking: make a clip follow an object in a video
+- Color grading and a full Adjust panel
+- Presets: save clips with their look and reuse them in any project
 
-- FFmpeg Support (You can check if your device supports it by opening the app).
+**Effects and text**
+- Hundreds of effects, transitions, clip animations and text animations, with search
+- Styles are plain JSON files, so you can make your own and give them translated names
+- Animated images such as GIFs as clips
 
-And that’s about it! High-end devices render faster, low-end devices take longer, but the functionality stays the same!
+**Sound**
+- Voice-over recording, 30 voice filters, voice cleanup, ducking and volume keyframes
+- Automatic captions and text translation (they need an account and use its daily credits)
 
-## 🤝 Contributing
+**Share and export**
+- Community templates, assets and creator pages
+- Export to MP4, MOV, MKV, AVI, GIF, MP3, M4A or WAV
+- Projects as a zip file, to move them between devices
 
-We’re excited for contributions! While we’re busy developing and refactoring certain parts, there are still plenty of great ways to help out. 
-
-~~Check out our Contributing Guide for setup steps, dev guidelines, and full focus area details.~~
-
-Quick start: 
- - Fork the repo, clone it locally.
- - ~~Follow CONTRIBUTING.md~~
- - Create a feature branch, and open a PR.
+**Only on desktop**
+- **Edit with your own AI app:** a built-in MCP server lets it read and edit your project, or learn the style of a finished one. Exports, imports and anything that uses credits need your OK first.
+- **Version history** for projects, synced through VanVat Drive
+- **Live collaboration** on shared Drive projects, or hosted on your local network
+- Full control over the export, with an FFmpeg command you can change
 
 ## 🚀 Roadmap
 
+What's next for desktop:
+- 🚧 Ready-made Linux downloads
+- 💡 Team chat inside projects
+- 💡 3D scenes
 
-### 🎥 Actually using Rajawali to edit 3D scenes? (WIP)
+The [main roadmap](https://github.com/VanVatCorporation/DoubleClips#-roadmap) covers all OpenEditz apps.
 
-Right now, the project includes Rajawali, but it isn’t fully functional across the app. The idea is to let you modify 3D scenes and edit them like any other Clip instance, with Rajawali’s JSON structure attached. Once implemented, DoubleClips should be able to use Rajawali alongside the traditional FFmpeg, potentially supporting 3D text and other features, making the app more powerful for video editing.
+## 🤝 Contributing
 
-### 🤖 AI-generated content? 
+Contributions are welcome: code, bug reports, translations, templates and effects.
 
-If you’ve used CapCut, you might have noticed some templates now support it. Guess what? DoubleClips can do it too! However, running text generation AI takes a lot of resources, and our current machine can’t handle it on its own. So how would it manage a single prompt for a video? Without a powerful server, we need your help to tame this beast, upgrade the API, and more. Check out the *Donate* section below for details.
+Quick start:
+1. Fork and clone the repo. Install JDK 25 for compiling the app, and JDK 17 or 21 for running Gradle (point `JAVA_HOME` at that one).
+2. Get FFmpeg, which isn't in the repo. On Mac and Windows, run `scripts/get-ffmpeg.sh` (in Git Bash on Windows). On Linux, install the `ffmpeg` package.
+3. Run `./gradlew run`.
 
-Alongside AI-generated content, we also plan to implement an AI agent for editing. For example, it could offer text suggestions, recommend effects, or edit project properties in JSON.
-
-### 💼 iOS/MacOS/Windows/Linux Support? (WIP - https://github.com/VanVatCorporation/DoubleClips-Desktop)
-
-Of course, we plan to expand beyond Android. Imagine not needing a mobile device to use the template system, unlike CapCut (correct me if I’m wrong). With DoubleClips, any device will have the same functionality, with the only difference being video rendering speed. You also won’t need a CapCut subscription for cloud storage to move projects from mobile to PC. Instead, you can simply export your project as a zip file, transfer it to your PC, and reimport it—switching between platforms with just a few clicks!
-
-### 🎬 Version Control like Github? Team Chat, Realtime remote edit like Figma, Canva?
-
-Imagine DoubleClips as a cross-platform video editor that integrates version control like GitHub, supports private team projects for organizations, includes built-in team chat, and offers real-time collaborative editing with visible cursors, just like Google Docs, Figma, or Canva. It could become a more advanced yet free video editing software, combining these powerful features to enhance teamwork and creativity.
-
-### ✨ Split Application Distribution?
-
-Right now, DoubleClips is being developed by just one person, but in the future, anyone will be able to contribute, so the project could be split into two versions. Similar to Visual Studio Professional and Visual Studio Community, we could have DoubleClips and DoubleClips Community. DoubleClips would be distributed through all major stores like Google Play Store (Android), App Store (MacOS/iOS), and Microsoft Store (Windows), while DoubleClips Community would be available via its own GitHub repository and our website, with .apk for Android, .exe for Windows, and .dmg for MacOS. DoubleClips could also adopt the Community version’s distribution methods. New features from DoubleClips Community could be added to DoubleClips if users vote in favor, and if more than 50% agree, the feature’s code would be reviewed by our supervisor for malware or harm before being released across all stores with proper attribution. For example, in the Google Play Store’s “New features” section:
-
-**[New features]**
-```
-[Main]
-New feature 1.
-New feature 2.
-[Community]
-[some-nice-guy-in-github-1] Add some new feature.
-[some-nice-guy-in-github-1] Optimize code.
-[some-nice-guy-in-github-2] Fix Track.
-```
-Some stores may limit the length of new feature descriptions, so our website would display the full list in the same format.
-
-
+Then create a feature branch and open a pull request. The [contributor guide](https://github.com/VanVatCorporation/DoubleClips/blob/main/CONTRIBUTING.md) of the Android app has the general rules. For bigger changes, open an issue or ask on [Discord](https://discord.gg/aT3MDFKpMj) first.
 
 ## 💰 Donate
 
-Most open-source projects are nearly non-profitable, which means we rely on your support to survive this harsh reality. Instead of asking for subscriptions — no, we don’t do that here — why not consider donating so the project can develop faster?
+OpenEditz is made by a very small team, and most open-source projects earn next to nothing. If it helps you, a small donation helps us develop it faster.
+
+[<img src="https://img.buymeacoffee.com/button-api/?text=Feed%20me&emoji=%F0%9F%8D%9A&slug=viet2007ht&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt='Feed me' height="60">](https://www.buymeacoffee.com/viet2007ht)
+[<img height='50' style='border:0px;height:50px;' src='https://storage.ko-fi.com/cdn/kofi6.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' />](https://ko-fi.com/W7W11RA9FH)
 
 Send me a cup of coffee via:
 - Ko-fi: https://ko-fi.com/viet2007ht
@@ -99,17 +85,10 @@ Send me a cup of coffee via:
 - Solana: GfsHviuLtKWuX6jVLh9pCup2w36bmZgTFbsN6K3RowxE
 - USDT: 0x40D247A8d5a9733613BbEB857bB34Ee051e2BB22
 
-
 ## 📃 License
 
-[GNU LICENSE](LICENSE)
+[GNU General Public License v3.0](LICENSE)
 
----
 ## ⭐️ Star History
 
 ![Star History Chart](https://api.star-history.com/svg?repos=VanVatCorporation/DoubleClips-Desktop&type=Date)
-
-
-## Abbreviation
-- WIP = Work in progress
-

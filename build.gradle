@@ -170,6 +170,11 @@ runtime {
                 '--type', 'exe'
             ]
             installerType = 'exe'
+        } else {
+            // No FFmpeg inside: the package asks for the distribution's own
+            imageOptions = ['--icon', project.file('src/main/resources/icons/app.png').absolutePath]
+            installerOptions = ['--vendor', 'VanVat Corporation', '--linux-shortcut', '--linux-package-deps', 'ffmpeg']
+            installerType = 'deb'
         }
     }
 }
