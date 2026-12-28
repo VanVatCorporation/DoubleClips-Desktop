@@ -21,7 +21,7 @@ public final class GpuTilePreviews {
 
     /** Pictures are made in the tile's own size and shape, so they fill it. */
     public static final int WIDTH = TileGridDialog.TILE_WIDTH, HEIGHT = TileGridDialog.PICTURE_HEIGHT;
-    /** Transition: frames from progress 0 to 1, plus a short rest on A and on B; the loop then plays back from B to A. */
+    /** Transition: frames from progress 0 to 1, plus a short rest on A and on B; the loop then goes on from B into A. */
     private static final int TRANSITION_RAMP = 20, TRANSITION_REST = 3;
     /** Effect: frames over its 2.4 s loop (12 per second, the tiles' clock). */
     private static final int EFFECT_FRAMES = 29, EFFECT_STILL_FRAME = 11;
@@ -62,14 +62,18 @@ public final class GpuTilePreviews {
         return frames[data == null ? frames.length / 2 : Math.round((frames.length - 1) * data.stillProgress())];
     }
 
-    /** The loop of a transition: rest on A, A into B, rest on B, and back the same way, so it never jumps from B to A. Null for a style the renderer does not draw. Blocks. */
+    /** The loop of a transition: rest on A, A into B, rest on B, then the same transition forward again from B into A, so it never jumps or runs backwards. Null for a style the renderer does not draw. Blocks. */
     public Image[] transitionLoop(String style) {
         Image[] ramp = frames("transition", style, 1f, TRANSITION_RAMP, transitionKey(style));
         if (ramp == null) return null;
+        Image[] back = frames("transition-back", style, 1f, TRANSITION_RAMP, "transition-back|" + style);
+        if (back == null) return null;
         int oneWay = ramp.length + 2 * TRANSITION_REST;
         Image[] loop = new Image[oneWay * 2];
         for (int i = 0; i < oneWay; i++) {
-            loop[i] = loop[loop.length - 1 - i] = ramp[Math.max(0, Math.min(ramp.length - 1, i - TRANSITION_REST))];
+            int at = Math.max(0, Math.min(ramp.length - 1, i - TRANSITION_REST));
+            loop[i] = ramp[at];
+            loop[oneWay + i] = back[at];
         }
         return loop;
     }

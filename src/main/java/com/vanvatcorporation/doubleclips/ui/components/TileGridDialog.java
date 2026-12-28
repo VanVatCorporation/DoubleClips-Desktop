@@ -242,7 +242,7 @@ public final class TileGridDialog {
             clip.setArcHeight(12);
             picture.setClip(clip);
             picture.getChildren().add(view);
-            if (tile.animation != null) animator.add(view, tile.animation);
+            if (tile.animation != null) animator.add(view, tile.animation, tile.thumbnail);
         }
 
         VBox box = new VBox(3);

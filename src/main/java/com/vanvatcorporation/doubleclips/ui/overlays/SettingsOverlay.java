@@ -216,7 +216,39 @@ public class SettingsOverlay extends StackPane {
             edgeValue.setText(settings.getEdgeScrollSpeed() + "%");
         });
         edgeRow.getChildren().addAll(edgeSlider, edgeValue);
-        editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(), edgeRow);
+        // What clips catch while they are moved or trimmed on the timeline
+        HBox snappingRow = createSettingRow(I18n.t("Clip snapping"),
+                I18n.t("What clips catch when moved or trimmed. Nearby: the playhead, the same track and its neighbors. All: every track, clip edges and keyframes"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MAGNET));
+        ComboBox<String> snappingBox = new ComboBox<>();
+        snappingBox.setId("clip-snapping");
+        snappingBox.getItems().addAll(AppSettings.CLIP_SNAPPINGS);
+        snappingBox.setValue(settings.getClipSnapping());
+        snappingBox.setMinWidth(Region.USE_PREF_SIZE);
+        snappingBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(String mode) {
+                if (mode == null) return "";
+                return switch (mode) {
+                    case "none" -> I18n.t("None");
+                    case "all" -> I18n.t("All tracks");
+                    default -> I18n.t("Nearby tracks");
+                };
+            }
+            @Override public String fromString(String text) { return settings.getClipSnapping(); }
+        });
+        snappingBox.valueProperty().addListener((obs, was, now) -> settings.setClipSnapping(now));
+        snappingRow.getChildren().add(snappingBox);
+        // The tiles of the pickers
+        HBox autoplayRow = createSettingRow(I18n.t("Play previews in pickers"),
+                I18n.t("Transitions, effects and animations play by themselves while you choose. Off: only the one under the mouse plays"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAY_BOX_MULTIPLE_OUTLINE));
+        CheckBox autoplayCheck = new CheckBox();
+        autoplayCheck.setId("picker-autoplay");
+        autoplayCheck.setSelected(settings.isPickerAutoplay());
+        autoplayCheck.selectedProperty().addListener((obs, was, now) -> settings.setPickerAutoplay(now));
+        autoplayRow.getChildren().add(autoplayCheck);
+        editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(),
+                snappingRow, new Separator(), autoplayRow, new Separator(), edgeRow);
 
         VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
         com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);

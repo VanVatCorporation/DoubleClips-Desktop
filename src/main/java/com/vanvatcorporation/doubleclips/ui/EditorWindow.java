@@ -5767,9 +5767,12 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
     /**
      * Apply playhead + clip-edge snapping to a proposed ghost X position.
-     * Mirrors Android: snaps start-to-end and end-to-start on ±1 neighbour tracks.
+     * Mirrors Android: snaps start-to-end and end-to-start on ±1 neighbour tracks, or what Settings > "Clip snapping" says.
      */
     private double applySnap(double ghostX, double ghostWidth, int currentTrackIdx) {
+        String mode = AppSettings.getInstance().getClipSnapping();
+        if (mode.equals("none")) return ghostX;
+        if (mode.equals("all")) return applySnapToAll(ghostX, ghostWidth, currentTrackIdx);
         double ghostEnd = ghostX + ghostWidth;
 
         // 1. Snap to playhead
@@ -5798,29 +5801,63 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return ghostX;
     }
 
+    /** "All tracks": the nearest of everything there is to line up with, either end of the ghost. */
+    private double applySnapToAll(double ghostX, double ghostWidth, int currentTrackIdx) {
+        double playheadX = currentTime * pixelsPerSecond;
+        List<Double> places = new ArrayList<>(List.of(0.0, playheadX, playheadX - ghostWidth));
+        // The rows the dragged clips land on: there they can only meet another clip end to end.
+        boolean group = !activeDrag.isNewClip && !activeDrag.members.isEmpty();
+        int first = group ? activeDrag.minMemberTrack + currentTrackIdx - activeDrag.anchorTrack : currentTrackIdx;
+        int last = group ? activeDrag.maxMemberTrack + currentTrackIdx - activeDrag.anchorTrack : currentTrackIdx;
+        for (int j = 0; j < timeline.tracks.size(); j++) {
+            for (Clip other : timeline.tracks.get(j).clips) {
+                if (other == activeDrag.clip || activeDrag.members.contains(other)) continue;
+                double start = other.startTime * pixelsPerSecond, end = (other.startTime + other.duration) * pixelsPerSecond;
+                places.add(end);
+                places.add(start - ghostWidth);
+                if (j >= first && j <= last) continue;
+                places.add(start);
+                places.add(end - ghostWidth);
+                for (Keyframe k : other.keyframes.keyframes) {
+                    double at = k.getGlobalTime(other) * pixelsPerSecond;
+                    places.add(at);
+                    places.add(at - ghostWidth);
+                }
+            }
+        }
+        double best = ghostX, distance = SNAP_THRESHOLD;
+        for (double place : places) {
+            double d = Math.abs(place - ghostX);
+            if (place >= 0 && d < distance) { distance = d; best = place; }
+        }
+        return best;
+    }
+
     /**
      * A trimmed clip edge (timeline seconds) pulled to the nearest of: the playhead, and the start / end of every other clip on the
-     * clip's own track and the tracks right above and below it - within SNAP_THRESHOLD pixels at the current zoom. The edge as given
-     * when nothing is that near.
+     * clip's own track and the tracks right above and below it (or what Settings > "Clip snapping" says) - within SNAP_THRESHOLD
+     * pixels at the current zoom. The edge as given when nothing is that near.
      */
     private float snapTrimEdge(Clip clip, float edge) {
-        final double threshold = SNAP_THRESHOLD / pixelsPerSecond;
-        float best = edge;
-        double bestDist = threshold;
-
-        double d = Math.abs(edge - currentTime);
-        if (d < bestDist) { bestDist = d; best = currentTime; }
-
+        String mode = AppSettings.getInstance().getClipSnapping();
+        if (mode.equals("none")) return edge;
+        boolean all = mode.equals("all");
+        List<Float> places = new ArrayList<>(List.of(currentTime));
+        if (all) places.add(0f);
         for (int j = 0; j < timeline.tracks.size(); j++) {
-            if (Math.abs(j - clip.trackIndex) > 1) continue;
+            if (!all && Math.abs(j - clip.trackIndex) > 1) continue;
             for (Clip other : timeline.tracks.get(j).clips) {
                 if (other == clip) continue;
-                float start = other.startTime, end = other.startTime + other.duration;
-                d = Math.abs(edge - start);
-                if (d < bestDist) { bestDist = d; best = start; }
-                d = Math.abs(edge - end);
-                if (d < bestDist) { bestDist = d; best = end; }
+                places.add(other.startTime);
+                places.add(other.startTime + other.duration);
+                if (all) for (Keyframe k : other.keyframes.keyframes) places.add(k.getGlobalTime(other));
             }
+        }
+        float best = edge;
+        double distance = SNAP_THRESHOLD / pixelsPerSecond;
+        for (float place : places) {
+            double d = Math.abs(edge - place);
+            if (d < distance) { distance = d; best = place; }
         }
         return best;
     }

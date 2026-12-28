@@ -89,7 +89,10 @@ public final class TileRenderer {
      * {@code frames} pictures of a transition from progress 0 to 1 (BGRA, top row first), or null when the renderer
      * does not draw this style (an FFmpeg-only one).
      */
-    byte[][] transition(String style, int frames) {
+    byte[][] transition(String style, int frames) { return transition(style, frames, false); }
+
+    /** {@code swapped}: the same transition from picture B into picture A. */
+    byte[][] transition(String style, int frames, boolean swapped) {
         boolean builtIn = OpenGLEdit.SUPPORTED_TRANSITION_STYLES.contains(style);
         TransitionStyle data = TransitionStyleLoader.get(style);
         if (!builtIn && data == null) return null;
@@ -100,16 +103,18 @@ public final class TileRenderer {
         Timeline timeline = new Timeline();
         Track track = new Track();
         timeline.addTrack(track);
-        clipA = new Clip("A", 0f, aDuration, 0, ClipType.IMAGE, false, width, height);
-        clipB = new Clip("B", aDuration, bDuration, 0, ClipType.IMAGE, false, width, height);
+        Clip first = new Clip("A", 0f, aDuration, 0, ClipType.IMAGE, false, width, height);
+        Clip second = new Clip("B", aDuration, bDuration, 0, ClipType.IMAGE, false, width, height);
+        clipA = swapped ? second : first;      // which picture each one shows, see draw()
+        clipB = swapped ? first : second;
         clipCard = null;
-        track.addClip(clipA);
-        track.addClip(clipB);
-        TransitionClip transition = new TransitionClip(clipA, clipB, d);
+        track.addClip(first);
+        track.addClip(second);
+        TransitionClip transition = new TransitionClip(first, second, d);
         transition.effect = new EffectTemplate(style, d, transition.startTime);
         transition.setTiming(TransitionTiming.Mode.END_FIRST, 0f); // the window ends at the cut
-        clipA.endTransition = transition;
-        clipA.endTransitionEnabled = true;
+        first.endTransition = transition;
+        first.endTransitionEnabled = true;
         timeline.duration = aDuration + bDuration;
 
         float windowStart = aDuration - d;

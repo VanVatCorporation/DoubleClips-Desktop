@@ -89,6 +89,7 @@ public final class PreviewGizmo {
     /** Edge handles only appear when the edge is at least this long on screen (they'd sit on the corners otherwise). */
     private static final double EDGE_MIN_SCREEN_LENGTH = 40;
     private static final double EDGE_HIT = 9;
+    private static final double PIVOT_HIT = 14;
     /** Snapping pulls within this many SCREEN pixels, so it feels the same at any preview zoom. */
     private static final double SNAP_SCREEN_PX = 7;
 
@@ -974,18 +975,21 @@ public final class PreviewGizmo {
         return hits;
     }
 
-    /** How near the pivot a press takes it: less in a small box, so that there is room to move the clip, and less on top of a corner or edge handle. */
-    private static double pivotReach(double[] s, Point2D pivot) {
-        double reach = HANDLE_HIT;
-        for (int i = 0; i < 4; i++) {
-            int j = (i + 1) % 4;
-            reach = Math.min(reach, Math.hypot(s[j * 2] - s[i * 2], s[j * 2 + 1] - s[i * 2 + 1]) * 0.15);
-        }
+    /**
+     * True when a press takes the pivot and not the box or a handle near it: it wins wherever it is nearer than the nearest handle, with less
+     * room in a small box so that the box can still be moved. Right on top of a handle, its middle is the pivot's and the ring around it
+     * the handle's. The same rule as on the phones (GizmoMath.takesPivot).
+     */
+    static boolean takesPivot(double[] s, double x, double y, double pivotX, double pivotY, double handleDistance, double full) {
+        double reach = full, toHandle = Double.MAX_VALUE;
         for (int h = 0; h < 8; h++) {
             double[] at = handlePoint(s, h);
-            if (Math.hypot(at[0] - pivot.getX(), at[1] - pivot.getY()) < HANDLE_HIT) return reach / 2;
+            toHandle = Math.min(toHandle, Math.hypot(at[0] - pivotX, at[1] - pivotY));
+            if (h < 4) reach = Math.min(reach, Math.hypot(s[(h + 1) % 4 * 2] - s[h * 2], s[(h + 1) % 4 * 2 + 1] - s[h * 2 + 1]) * 0.25);
         }
-        return reach;
+        double distance = Math.hypot(x - pivotX, y - pivotY);
+        if (distance > reach) return false;
+        return toHandle < reach / 2 ? distance <= reach * 0.6 : distance <= handleDistance;
     }
 
     /** Which handle of {@code clip} is under an overlay point: 0-3 a corner, 4-7 an edge, HANDLE_ROTATE, HANDLE_PIVOT, or -1. */
@@ -1000,8 +1004,15 @@ public final class PreviewGizmo {
         }
         GizmoMode kind = GizmoMode.of(clip);
         Point2D pivot = pivotOnScreen(clip, resolve(clip, host.currentTime()));
-        if (pivot != null && Math.hypot(ox - pivot.getX(), oy - pivot.getY()) <= pivotReach(s, pivot)) return HANDLE_PIVOT;
         double[] h = rotateHandleScreen(s);
+        if (pivot != null) {
+            double nearest = kind == GizmoMode.BOX ? Math.hypot(ox - h[0], oy - h[1]) : Double.MAX_VALUE;
+            for (int i = 0; i < 8; i++) {
+                double[] at = handlePoint(s, i);
+                nearest = Math.min(nearest, Math.hypot(ox - at[0], oy - at[1]));
+            }
+            if (takesPivot(s, ox, oy, pivot.getX(), pivot.getY(), nearest, PIVOT_HIT)) return HANDLE_PIVOT;
+        }
         if (kind == GizmoMode.BOX && Math.hypot(ox - h[0], oy - h[1]) <= HANDLE_HIT) return HANDLE_ROTATE;
         for (int i = 0; i < 4; i++) {
             if (Math.hypot(ox - s[i * 2], oy - s[i * 2 + 1]) <= HANDLE_HIT) return i;

@@ -2325,3 +2325,9 @@
 "Default Text" = "Văn bản mặc định";
 "Small Text" = "Chữ nhỏ";
 "Big Text" = "Chữ lớn";
+"Clip snapping" = "Bắt dính clip";
+"What clips catch when moved or trimmed. Nearby: the playhead, the same track and its neighbors. All: every track, clip edges and keyframes" = "Clip bắt dính vào đâu khi di chuyển hoặc cắt. Gần: đầu phát, track hiện tại và track liền kề. Mọi track: tất cả track, mép clip và keyframe";
+"Nearby tracks" = "Track gần";
+"All tracks" = "Mọi track";
+"Play previews in pickers" = "Phát bản xem trước khi chọn";
+"Transitions, effects and animations play by themselves while you choose. Off: only the one under the mouse plays" = "Chuyển cảnh, hiệu ứng và hoạt ảnh tự phát trong lúc bạn chọn. Tắt: chỉ mục dưới con trỏ chuột được phát";

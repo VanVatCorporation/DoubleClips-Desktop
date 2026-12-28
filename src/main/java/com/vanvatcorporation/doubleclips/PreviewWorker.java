@@ -49,7 +49,7 @@ import static org.lwjgl.system.MemoryUtil.NULL;
  *   {"cmd":"livechroma","track":i,"clip":j,"keys":[ChromaKey]}          (chroma-key slider in flight: replaces ONE clip's whole
  *                                                                         key list, with the keyframed sliders resolved at the
  *                                                                         playhead, in the worker's copy only)
- *   {"cmd":"tile","req":n,"kind":"transition"|"effect","style":id,"frames":n,"side":px,"intensity":x}
+ *   {"cmd":"tile","req":n,"kind":"transition"|"transition-back"|"effect","style":id,"frames":n,"side":px,"intensity":x}
  *                                                                        (picker tiles, see TileRenderer; answered with
  *                                                                         `frames` packets whose seq is tileSeq(req, i))
  *   {"cmd":"render","seq":n,"t":seconds,"playing":bool}                (only the newest is ever rendered)
@@ -413,6 +413,7 @@ public final class PreviewWorker {
             byte[][] pictures = null;
             if (style != null) {
                 if ("transition".equals(kind)) pictures = renderer.transition(style, count);
+                else if ("transition-back".equals(kind)) pictures = renderer.transition(style, count, true);
                 else if ("effect".equals(kind)) pictures = renderer.effect(style, intensity, count);
                 else if ("animation".equals(kind)) pictures = renderer.animation(style, count);
                 else if (kind != null && kind.startsWith("text-")) {

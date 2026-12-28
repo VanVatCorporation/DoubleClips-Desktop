@@ -342,13 +342,15 @@ final class SpeedSection {
         });
     }
 
-    /** A little landscape that plays the look over a speed ramp while the mouse is on it; still, it shows the look at its strongest. */
+    /** A little landscape that plays the look over a speed ramp, always or while the mouse is on it (AppSettings.isPickerAutoplay); still, it shows the look at its strongest. */
     private static final class Sample extends Canvas {
         private final String id;
-        private long from;
+        private long from, shown;
         private final AnimationTimer timer = new AnimationTimer() {
             @Override public void handle(long now) {
                 if (from == 0) from = now;
+                if (now - shown < 45_000_000L) return;     // about 20 pictures a second
+                shown = now;
                 show((now - from) / 1e9 % 1.6);
             }
         };
@@ -359,8 +361,12 @@ final class SpeedSection {
             show(0.62);
             setClip(new javafx.scene.shape.Rectangle(76, 46));
             setOnMouseEntered(e -> { from = 0; timer.start(); });
-            setOnMouseExited(e -> { timer.stop(); show(0.62); });
-            sceneProperty().addListener((o, was, now) -> { if (now == null) timer.stop(); });
+            boolean autoplay = com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().isPickerAutoplay();
+            setOnMouseExited(e -> { if (!autoplay) { timer.stop(); show(0.62); } });
+            sceneProperty().addListener((o, was, now) -> {
+                if (now == null) timer.stop();
+                else if (autoplay) timer.start();
+            });
         }
 
         /** 1x, up to 5x around 0.8 s, and back. */
