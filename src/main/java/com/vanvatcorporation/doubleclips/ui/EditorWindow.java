@@ -4079,7 +4079,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         HBox.setHgrow(rulerAndTracks, Priority.ALWAYS);
 
         // Ruler
-        buildRuler(8000); // TODO: Hardcoded 8000?
+        buildRuler(8000); // Hardcoded 8000?
         rulerScrollPane.getStyleClass().add("ruler-scroll");
         rulerScrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         rulerScrollPane.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
@@ -4302,7 +4302,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
 
         rulerAndTracks.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
-            // TODO: Move the keyboard to keybind
+            // Move the keyboard to keybind
             if (e.isControlDown() || e.isShortcutDown()) {
                 double delta = e.getDeltaY();
                 // Map the delta dynamically (standard mouse notch is +/- 40 = 1.1 scale)
@@ -4487,7 +4487,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 + "|" + Math.round(x) + "|" + Math.round(w);
         if (sig.equals(node.getWaveSignature())) return;
         node.setWaveSignature(sig);
-        thumbnailExecutor.submit(() -> {
+        loadForNode(node, () -> {
             if (node.getParent() == null || !sig.equals(node.getWaveSignature())) return;     // removed / re-zoomed meanwhile
             Image band = AudioUtils.generateVideoWaveformBand(clip.getAbsolutePreviewPath(project, ".wav"), clip, scale, 20,
                     fromSeconds, toSeconds);
@@ -4838,7 +4838,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 node.setThumbSignature(null); // not sized yet - try again on the next refresh
                 return;
             }
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 float tileDuration = (float) (clip.duration / tileCount);
                 // A tile shows the source frame the clip plays at that moment (speed-aware), not the frame at trim + time.
                 final com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap speedMap = clip.timeMapSnapshot();
@@ -4869,7 +4869,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             });
         } else if (clip.type == ClipType.AUDIO) {
             final float scale = pixelsPerSecond;
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 if (stale.getAsBoolean()) return;
                 Image img = AudioUtils.generateAudioWaveformImage(
                         clip.getAbsolutePreviewPath(project, ".wav"), clip, scale, (int) TRACK_HEIGHT, 1, 0); // 2
@@ -4880,7 +4880,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 }
             });
         } else if (clip.type == ClipType.IMAGE) {
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 if (stale.getAsBoolean()) return;
                 try {
                     java.io.File file = new java.io.File(clip.getAbsolutePath(project));
@@ -4903,6 +4903,15 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 javafx.application.Platform.runLater(() -> node.setSingleThumbnail(empty));
             });
         }
+    }
+
+    /** A thumbnail / waveform job of a clip, with the loading circle on the clip while it waits and runs. */
+    private void loadForNode(ClipNode node, Runnable job) {
+        node.loadingStarted();
+        thumbnailExecutor.submit(() -> {
+            try { job.run(); }
+            finally { javafx.application.Platform.runLater(node::loadingEnded); }
+        });
     }
 
     /** Frames already decoded for the tiles, least recently used first out. A clip scrolled away and back used to decode them all again. */

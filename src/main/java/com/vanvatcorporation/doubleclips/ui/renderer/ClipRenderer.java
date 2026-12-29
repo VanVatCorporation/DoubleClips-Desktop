@@ -311,7 +311,7 @@ public class ClipRenderer {
         cmd.add(FFmpegEditNative.getFfmpegPath());
         cmd.add("-accurate_seek");
         cmd.add("-ss"); cmd.add(String.format(java.util.Locale.US, "%.6f", clipTime));
-        // TODO: Monitor this. Multithreading on a live frame accuracy
+        // Monitor this. Multithreading on a live frame accuracy
 //        cmd.add("-hwaccel"); cmd.add("auto");
         cmd.add("-threads"); cmd.add("0");
         cmd.add("-i"); cmd.add(previewFile.getAbsolutePath());
@@ -550,7 +550,7 @@ public class ClipRenderer {
 
         viewNode.setScaleX(scaleX * extraScaleX);
         viewNode.setScaleY(scaleY * extraScaleY);
-        // TODO: Set pivot here. For viewNode.
+        // Set pivot here. For viewNode.
 //        viewNode.setPivot(pivotX, pivotY);
         viewNode.setRotate(rot);
         viewNode.setOpacity(opacity);

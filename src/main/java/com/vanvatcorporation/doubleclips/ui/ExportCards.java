@@ -279,6 +279,8 @@ final class ExportCards extends StackPane {
         folder.setVisible(false);
         copyLog.setVisible(false);
         copyLog.setText(I18n.t("Copy the log"));
+        show(percent, true);
+        show(stepChips, true);
         update("");
         slide(setup, progress, true);
     }
@@ -314,6 +316,8 @@ final class ExportCards extends StackPane {
         if (steps == null) return;
         steps.finish();
         update("");
+        show(percent, false);       // nothing is left to follow
+        show(stepChips, false);
         headline.setText(I18n.t("Export Completed! \u2713"));
         detail.setText(file == null ? "" : file.getPath());
         finishedFile = file;

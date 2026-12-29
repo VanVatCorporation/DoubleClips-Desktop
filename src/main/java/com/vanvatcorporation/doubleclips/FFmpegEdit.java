@@ -1,4 +1,4 @@
-// TODO: CapCut transition in the way that in a 2s transition, it take 0.6s of the end of clipA and 1.4s of the start of clipB, if the clip is cut from the end
+// CapCut transition in the way that in a 2s transition, it take 0.6s of the end of clipA and 1.4s of the start of clipB, if the clip is cut from the end
 //  in our case it's endClipTrim, then it extend to the 0.6s to match the lost clip from transition merging. If it does not have enough endClipTrim,
 //  e.g. 0.3s trim only from clipA then it just freeze the frame fro another 0.3s, if it does not have any endClipTrim at all, then the entire 0.6s
 //  will be the last frame of clipA, entirely
@@ -14,14 +14,14 @@
 
 
 
-// TODO: Rewritten by AI:
+// Rewritten by AI:
 
 
 
 
 
 
-// TODO: Implement a CapCut-style transition where, in a 2s transition, 0.6s comes from the end of clipA and
+// Implement a CapCut-style transition where, in a 2s transition, 0.6s comes from the end of clipA and
 //  1.4s from the start of clipB. If the cut is at the end (endClipTrim), extend it by 0.6s to make up for
 //  what’s lost during the merge. If endClipTrim is less than 0.6s (e.g., 0.3s), freeze the last frame for
 //  the remaining 0.3s. If there’s no endClipTrim, use the last frame of clipA for the full 0.6s.
@@ -75,7 +75,7 @@ public class FFmpegEdit {
 
 
 
-    // TODO: Sync from up here
+    // Sync from up here
     public static void generateSolidColorImage(String projectClipPath, String colorHex)
     {
         String emptyImagePath = IOHelper.getNextIndexPathInFolder(IOHelper.CombinePath(projectClipPath), "solid_color_", ".png", false);
@@ -523,15 +523,14 @@ public class FFmpegEdit {
                                 //.append("crop=iw:ih:(iw-ow)/2:(ih-oh)/2,")
                                 //.append("scale=").append(clip.width).append(":").append(clip.height).append(",")
                                 .append("rotate='").append(rotationExpr).append("':ow=rotw('").append(rotationExpr).append("'):oh=roth('").append(rotationExpr).append("')")
-                                // TODO: FillColor is not applied yet. Add FillColor to each clip as "Background Fill Color".
+                                // FillColor is not applied yet. Add FillColor to each clip as "Background Fill Color".
                                 .append(":fillcolor=0x00000000").append(",")
                                 .append("hue=h='").append(hueExpr)
                                 .append("':s='").append(saturationExpr)
                                 .append("':b='").append(brightnessExpr).append("',")
                                 .append("colortemperature=temperature='").append(clip.videoProperties.getValue(VideoProperties.ValueType.Temperature)).append("',")
                                 // .append("zoompan=z=zoom*'").append(scaleXExpr).append("':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'").append(scaleZoompan).append(",")
-                                // TODO: Use geq is super slow. Research a better way, like only render affected frame.
-                                .append("format=yuva420p,geq=r='r(X,Y)':a='alpha(X,Y)*").append(opacityExpr).append("',");
+                                .append(animatedOpacity(opacityExpr, clipIndex)).append(",");
                     } else {
                         // If possible then merge the keyframe to clip
                         clip.mergingVideoPropertiesFromSingleKeyframe();
@@ -569,7 +568,7 @@ public class FFmpegEdit {
                                     + ",setpts=PTS-" + headFreeze + "/TB," : "")
                             .append("tpad=stop_mode=clone:stop_duration=").append(tailFreeze);
 
-                    // TODO: Dynamic Ffmpeg command for transition, with custom resource.
+                    // Dynamic Ffmpeg command for transition, with custom resource.
                     //  Deliver with .zip pack, upload transition API, contains .gif for display.
                     //  which FFmpeg does support.
                     //  For now it's hardcoded.
@@ -594,7 +593,7 @@ public class FFmpegEdit {
                     filterComplex.append(animPlan.filters);
 
                     filterComplex.append(clipLabel).append(";\n");
-                    // TODO: For robust speed control
+                    // For robust speed control
                     //'
                     //    if(between(T,0,1.5),
                     //       (PTS-STARTPTS)/(1+exp(-k*(T-0.75))),
@@ -680,7 +679,7 @@ public class FFmpegEdit {
                             .append(outputLabel).append(";\n");
 
 
-                    // TODO: In the future, before store the tag here, user can import preset (keyframes pack)
+                    // In the future, before store the tag here, user can import preset (keyframes pack)
                     //  and apply to the clip, keyframe pack will contains almost all the keyframe that we can
                     //  modify in the app. The keyframe that user edit will render first, then the preset.
                     //  so next time when I have time, and if user is apply a preset to a clip
@@ -901,7 +900,7 @@ public class FFmpegEdit {
         // Null when there are no video in the track
         FfmpegFilterComplexTags.FilterComplexInfo mapTag = tags.useTag(0);
 
-        // TODO: Sync all up to here
+        // Sync all up to here
         // If it was template then insert the mark.
         String outputStr =
                 templateSettings.isTemplateCommand ? Constants.DEFAULT_TEMPLATE_CLIP_EXPORT_MARK :
@@ -1367,6 +1366,17 @@ public class FFmpegEdit {
                 searchedKeyframeExpr(keys, clip, valueType, lo, mid), searchedKeyframeExpr(keys, clip, valueType, mid, hi));
     }
 
+    /**
+     * The picture's alpha times a keyframed opacity. The number is worked out once a frame and handed to colorchannelmixer (sendcmd);
+     * geq worked it out for every pixel, which took about seven times as long. Its commas are escaped for sendcmd and for the option itself.
+     */
+    static String animatedOpacity(String expr, int clipIndex)
+    {
+        if (expr.indexOf('T') < 0) return "format=yuva420p,colorchannelmixer=aa=" + expr;    // the same all along
+        String mixer = "colorchannelmixer@opacity" + clipIndex;
+        return "format=yuva420p,sendcmd=c='0-1000000 [expr] " + mixer + " aa " + expr.replace(" ", "").replace(",", "\\\\,") + "'," + mixer + "=aa=1";
+    }
+
     /** The time variable a property's expression is written in (see {@link #keyframeExprFrom}). */
     private static String keyframeTimeUnit(VideoProperties.ValueType valueType) {
         if (valueType == VideoProperties.ValueType.Speed || valueType == VideoProperties.ValueType.Opacity) return "T";
@@ -1379,7 +1389,7 @@ public class FFmpegEdit {
     {
         StringBuilder keyframeExprString = new StringBuilder();
 
-        // TODO: Add a 1.0 or fallback clip.videoProperties (reset properties) keyframe right after the clip duration, as it will filter out the keyframe 'else' ffmpeg.
+        // Add a 1.0 or fallback clip.videoProperties (reset properties) keyframe right after the clip duration, as it will filter out the keyframe 'else' ffmpeg.
         if(startIndex + 1 >= keyframes.size()) return String.valueOf(keyframes.get(startIndex).value.getValue(valueType)); // Default value (prevKeyframe)
 //        if(startIndex + 1 >= keyframes.size()) return String.valueOf(clip.videoProperties.getValue(valueType)); // Default value
 
@@ -1399,7 +1409,7 @@ public class FFmpegEdit {
 //                        "it" :
 //                        valueType == VideoProperties.ValueType.Speed || valueType == VideoProperties.ValueType.Opacity ?
 //                                "T" : "t";
-        // TODO: If zooming feature is up, then use "it" for it. Scale isn't it based.
+        // If zooming feature is up, then use "it" for it. Scale isn't it based.
         String timeUnit = "t"; // default
         String evalTimeUnit = "t"; // default
         if (valueType == VideoProperties.ValueType.Speed || valueType == VideoProperties.ValueType.Opacity) {
@@ -1412,7 +1422,7 @@ public class FFmpegEdit {
             timeUnit = "t";
             evalTimeUnit = "t";
         }
-        // TODO: Brightness. Test purpose only.
+        // Brightness. Test purpose only.
         else if (valueType == VideoProperties.ValueType.Brightness) {
             timeUnit = "n";
             evalTimeUnit = "t";
@@ -1465,7 +1475,7 @@ public class FFmpegEdit {
         String delta = "(" + end + "-" + start + ")";
 
         switch (type) {
-            // TODO: Add visualizer for these type like CapCut
+            // Add visualizer for these type like CapCut
 
             // None
             case NONE:

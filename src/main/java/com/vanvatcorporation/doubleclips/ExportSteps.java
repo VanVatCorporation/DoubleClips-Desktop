@@ -66,6 +66,7 @@ public final class ExportSteps {
     }
 
     public double total() {
+        if (finished) return 1;     // the shares add up to a hair less than 1: the screen stayed at 99%
         double total = 0;
         for (int i = 0; i < steps.size(); i++) total += share(i) * done(i);
         return Math.min(1, total);

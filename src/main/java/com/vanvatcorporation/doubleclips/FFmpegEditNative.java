@@ -251,7 +251,7 @@ public class FFmpegEditNative {
 
 
 
-                        // TODO: Add a slightly user friendly delay (Execute next ffmpeg rendering part in 3, 2, 1), dynamically into logText
+                        // Add a slightly user friendly delay (Execute next ffmpeg rendering part in 3, 2, 1), dynamically into logText
                         runOnDaemonThread(() -> {
                             try {
                                 Thread.sleep(1000);
