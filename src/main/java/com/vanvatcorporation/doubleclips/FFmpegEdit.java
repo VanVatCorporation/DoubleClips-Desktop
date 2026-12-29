@@ -1210,6 +1210,8 @@ public class FFmpegEdit {
                     if (dataDriven != null && !FXCommandEmitter.FXRegistry.transitionFXMap.containsKey(
                             FXCommandEmitter.FXRegistry.normalizeTransitionStyle(clip.endTransition.effect.style))) {
                         found.add(I18n.f("The '%s' transition style (OpenGL only: FFmpeg just cuts from one clip to the next)", dataDriven.getName()));
+                    } else if (dataDriven != null && dataDriven.hasStrength() && clip.endTransition.strength() != 1f) {
+                        found.add(I18n.t("Transition strength (OpenGL only: FFmpeg plays the transition as designed)"));
                     }
                 }
                 if (clip.type == ClipType.EFFECT && clip.effect != null && EffectCatalog.find(clip.effect.style) != null) {

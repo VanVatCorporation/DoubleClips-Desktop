@@ -22,7 +22,7 @@ import javafx.scene.layout.VBox;
 import java.util.Locale;
 
 /**
- * The strength slider (0 ... 2, 1 = as designed) of a clip's In or Out animation, with a keyframe diamond: the "animInStrength" /
+ * The strength slider (0 ... 2, in Advanced 10; 1 = as designed) of a clip's In or Out animation, with a keyframe diamond: the "animInStrength" /
  * "animOutStrength" keyframe channel (it also shows as knots on the clip and in the keyframe list). Not animated, the slider edits
  * {@link AnimationClip#strength}; animated, it edits the key at the playhead (adding one there when none is) and follows the
  * playhead. Every change is ONE undo step that puts back the strength AND the keyframes.
@@ -51,7 +51,7 @@ final class AnimStrengthRow {
         final java.util.function.Function<Float, String> shown = t -> peers.text(clip, c -> text(AnimStrength.at(c, in, t)));
         Label number = new Label(shown.apply(shownTime));
         number.setStyle("-fx-font-size: 11px;");
-        Slider slider = new Slider(AnimStrength.MIN, AnimStrength.MAX, value);
+        Slider slider = new Slider(AnimStrength.MIN, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(2f, AnimStrength.MAX, value), value);
         slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);

@@ -65,6 +65,12 @@ public final class PropertyRanges {
         revision.set(revision.get() + 1);
     }
 
+    /** Where a slider ends that goes further in Advanced. A value past the simple end already keeps its place on the slider. */
+    public static float max(float simple, float advanced, float value) {
+        float far = Math.max(simple, advanced);
+        return isAdvanced() ? far : value > simple ? Math.min(value, far) : simple;
+    }
+
     public static boolean isAdvanced() { return PREFS.getBoolean("properties_advanced", false); }
     public static void setAdvanced(boolean v) { PREFS.putBoolean("properties_advanced", v); }
     public static boolean isUniformScale() { return PREFS.getBoolean("properties_uniform_scale", true); }

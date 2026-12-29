@@ -356,7 +356,7 @@ final class McpSections {
                 SharedPackage.TextAnimation t = none ? null : SharedPackage.textAnimation(type);
                 if (!none && (t == null || t.part(d) == null)) throw bad("Unknown animation \"" + type + "\" for " + s + ". Call list_animations.");
                 made = none ? null : new AnimationClip(type, num(a, "duration", t.defaultSeconds(d), 0.05f, 600));
-                if (made != null) made.strength = num(a, "strength", 1, 0, 2);
+                if (made != null) made.strength = num(a, "strength", 1, 0, 10);
                 c.setTextAnimation(d, made);
                 continue;
             }
@@ -364,7 +364,7 @@ final class McpSections {
                 throw bad("Unknown animation \"" + type + "\" for " + s + ". Call list_animations.");
             }
             made = new AnimationClip(none ? AnimationChoices.NONE : type, none ? 0.5f : num(a, "duration", Math.max(0.1f, AnimationChoices.defaultDurationOf(type)), 0.05f, 600));
-            made.strength = num(a, "strength", 1, 0, 2);
+            made.strength = num(a, "strength", 1, 0, 10);
             if (s.equals("in")) c.inAnimation = made; else c.outAnimation = made;   // a combo is an "in" that lasts the whole clip
         }
     }
@@ -382,6 +382,7 @@ final class McpSections {
         o.addProperty("duration", r(t.duration));
         o.addProperty("mode", t.timing().name().toLowerCase(Locale.ROOT));
         if (t.custom) o.addProperty("offset", r(t.offsetSeconds()));
+        if (t.strength() != 1f) o.addProperty("strength", r(t.strength()));
         return o;
     }
 
@@ -394,7 +395,7 @@ final class McpSections {
         }
         if (next == null) throw bad("No clip starts where this one ends on its track, so there is nothing to blend into. Move the clips together first.");
         JsonObject o = object(v, "transition");
-        only(o, "transition", "style", "duration", "mode", "offset");
+        only(o, "transition", "style", "duration", "mode", "offset", "strength");
         TransitionClip t = c.endTransition == null ? new TransitionClip(c, next, 0.5f) : c.endTransition;
         if (has(o, "style")) {
             List<TransitionStyleCatalog.Entry> all = TransitionTiles.entries(null);
@@ -410,6 +411,7 @@ final class McpSections {
         t.duration = Math.min(num(o, "duration", t.duration, 0.03f, 60), most);
         t.trackIndex = c.trackIndex;
         t.startTime = next.startTime - t.duration / 2;
+        if (has(o, "strength") && t.effect != null) t.effect.setIntensity(num(o, "strength", 1, 0, 10));
         if (t.effect != null) { t.effect.duration = t.duration; t.effect.startTime = t.startTime; }
         c.endTransition = t;
         c.endTransitionEnabled = true;
@@ -445,7 +447,7 @@ final class McpSections {
         f.style = style.key;
         if (has(o, "strength")) {
             if (!style.hasIntensity()) throw bad("\"" + style.title + "\" has no strength.");
-            f.setIntensity(num(o, "strength", 1, style.intensityMin, style.intensityMax));
+            f.setIntensity(num(o, "strength", 1, style.intensityMin, EffectCatalog.STRENGTH_MAX));
         }
         if (c.type == ClipType.EFFECT) {
             if (has(o, "from") || has(o, "length")) throw bad("An effect clip shows its effect for its whole length: move or trim the clip.");

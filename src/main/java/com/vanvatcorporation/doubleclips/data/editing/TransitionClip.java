@@ -43,6 +43,9 @@ public class TransitionClip implements Serializable, UnknownKeysHolder {
         return com.vanvatcorporation.doubleclips.TransitionTiming.Mode.valueOf(mode.name());
     }
 
+    /** How far the looks of its two sides go: {@code effect.params["intensity"]}, 1 = as designed. */
+    public float strength() { return effect == null ? 1f : AnimStrength.clamp(effect.intensity()); }
+
     /** The custom offset, 0 when there is none. */
     public float offsetSeconds() { return offset == null ? 0f : offset; }
 

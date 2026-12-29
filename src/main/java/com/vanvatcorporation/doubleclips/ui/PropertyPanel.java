@@ -562,12 +562,12 @@ public class PropertyPanel extends VBox {
     }
 
     private void buildClipEffectTab(Clip clip) {
-        getChildren().addAll(tabTitle(I18n.t("Effect")), clipEffectSection.build(clip));
+        getChildren().addAll(tabTitle(I18n.t("Effect")), buildModeSwitch(), clipEffectSection.build(clip));
     }
 
     /** In / out animations, the packs dialog, and the shortcut to the transition at this clip's end. */
     private void buildAnimationTab(Clip selectedClip) {
-        VBox fields = new VBox(10);
+        VBox fields = new VBox(10, buildModeSwitch());     // how far the strengths go
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.IN);
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.OUT);
         Clip text = null;
@@ -604,7 +604,7 @@ public class PropertyPanel extends VBox {
         Label between = new Label(clipA.getClipName() + "  \u2192  " + (clipB != null ? clipB.getClipName() : "?"));
         between.getStyleClass().add("text-muted");
         between.setWrapText(true);
-        getChildren().addAll(title, between, buildTransitionSection(clipA), buildApplyToAll(clipA));
+        getChildren().addAll(title, between, buildModeSwitch(), buildTransitionSection(clipA), buildApplyToAll(clipA));
     }
 
     /**
@@ -1826,6 +1826,7 @@ public class PropertyPanel extends VBox {
                 }
             }
             commitTransitionEdit("Change Transition Type", tc, before);
+            rebuildLater();      // another style may have a strength, or none
         };
         typeButton.setOnAction(e -> showTransitionBrowser(styleEntries, plainTitle,
                 tc.effect != null ? tc.effect.style : null, pick));
@@ -1957,6 +1958,16 @@ public class PropertyPanel extends VBox {
         durBox.getChildren().addAll(durLabel, durSpinner, fitLabel);
 
         box.getChildren().addAll(typePicker, modePicker, offsetBox, durBox);
+        com.vanvatcorporation.doubleclips.TransitionStyle moving = tc.effect == null ? null : com.vanvatcorporation.doubleclips.TransitionStyleLoader.get(tc.effect.style);
+        if (moving != null && moving.hasStrength()) {
+            float max = PropertyRanges.max(2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, tc.strength());
+            box.getChildren().add(new PropertySlider(I18n.t("Strength"), tc.strength(), 0f, max, 2, null, v -> {
+                if (v == tc.strength()) return;
+                com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+                tc.effect.setIntensity(v);
+                commitTransitionEdit("Change Transition Strength", tc, before);
+            }));
+        }
         return box;
     }
 

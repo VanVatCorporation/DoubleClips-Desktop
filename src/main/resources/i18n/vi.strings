@@ -2431,3 +2431,9 @@
 "This model can't be opened. Use a .glb or .obj file, exported without compression." = "Không thể mở mô hình này. Hãy dùng tệp .glb hoặc .obj, xuất không nén.";
 "This picture can't be opened." = "Không thể mở ảnh này.";
 "A 3D scene uses it and will lose it. This can't be undone." = "Một cảnh 3D đang dùng tệp này và sẽ mất nó. Không thể hoàn tác.";
+
+// Track height, strengths
+"Track height" = "Chiều cao track";
+"%d px" = "%d px";
+"Change Transition Strength" = "Đổi cường độ chuyển cảnh";
+"Transition strength (OpenGL only: FFmpeg plays the transition as designed)" = "Cường độ chuyển cảnh (chỉ OpenGL: FFmpeg phát chuyển cảnh như thiết kế)";

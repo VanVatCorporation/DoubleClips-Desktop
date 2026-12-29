@@ -138,7 +138,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // (every clip, thumbnail tile, knot ...) once per lookup.
     private final java.util.Map<Integer, Rectangle> trackBands = new java.util.HashMap<>();
     private final java.util.Map<Clip, TransitionKnot> transitionCubes = new java.util.IdentityHashMap<>();
-    private final float TRACK_HEIGHT = 70f;
+    /** Settings > Track height. */
+    private float TRACK_HEIGHT = AppSettings.getInstance().getTrackHeight();
+    private final javafx.beans.value.ChangeListener<Number> trackHeightChanged = (o, was, now) -> applyTrackHeight(now.floatValue());
     /** The track headers' column. */
     private static final double TRACK_SIDEBAR_WIDTH = 150;
     private final float TRACK_SPACING = 5f;
@@ -509,6 +511,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         dock.addPanel("Preview", previewPanel, 640, 360, 4000, true, 360);
         dock.addPanel("Properties", rightPanel, 320, 220, 720, false, 240);
         dock.addBottomPanel("Timeline", timelineArea, 280, 160, 900);
+        AppSettings.getInstance().trackHeightProperty().addListener(trackHeightChanged);
         dock.start(); // applies the layout remembered from last time (floating windows included)
 
         this.setScene(scene);
@@ -1456,6 +1459,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             processingListener = null;
         }
         if (voiceover != null) voiceover.shutdown();   // before the dock goes: a running take is dropped, not turned into a clip
+        AppSettings.getInstance().trackHeightProperty().removeListener(trackHeightChanged);
         if (dock != null) dock.shutdown();
         stopPlayback();
         saveProjectNow();
@@ -4073,6 +4077,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         trackHeadersScrollPane.setFitToWidth(true);
 
         VBox.setVgrow(trackHeadersScrollPane, Priority.ALWAYS);
+        sidebarTop.setMinHeight(Region.USE_PREF_SIZE);     // tall tracks squeezed it: the headers slid up beside their rows
         trackSidebar.getChildren().addAll(sidebarTop, trackHeadersScrollPane);
 
         // Right: ruler + scrollable tracks
@@ -7651,13 +7656,24 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return java.util.Collections.max(counts.entrySet(), java.util.Map.Entry.comparingByValue()).getKey();
     }
 
+    /** Settings > Track height was changed: rows, headers and clips take it; pictures are made again for it. */
+    private void applyTrackHeight(float height) {
+        if (height == TRACK_HEIGHT) return;
+        TRACK_HEIGHT = height;
+        for (Rectangle band : trackBands.values()) band.setHeight(height);
+        for (Clip clip : timeline.getAllClips()) if (clip.viewRef instanceof ClipNode node) node.setThumbSignature(null);
+        refreshTrackHeaders();
+        refreshTimelineUI();
+    }
+
     private HBox buildTrackHeader(String name, int index) {
         final Track track = index >= 0 && index < timeline.tracks.size() ? timeline.tracks.get(index) : null;
         final boolean selected = isTrackSelected(track);
         HBox header = new HBox(7);
         header.setAlignment(Pos.CENTER_LEFT);
-        header.setPrefHeight(75);
-        header.setMaxHeight(75);
+        header.setMinHeight(TRACK_HEIGHT + TRACK_SPACING);
+        header.setPrefHeight(TRACK_HEIGHT + TRACK_SPACING);
+        header.setMaxHeight(TRACK_HEIGHT + TRACK_SPACING);
         header.getStyleClass().add("track-header");
         if (selected) header.getStyleClass().add("track-header-selected");
 

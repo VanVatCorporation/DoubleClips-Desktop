@@ -693,7 +693,7 @@ public class OpenGLEdit {
                 boolean showA = dataHit.style.showsFrom(p);
                 DrawCommand styled = buildDrawCommand(showA ? dataHit.clipA : dataHit.clipB, outputTimeSeconds,
                         canvasWidth, canvasHeight, stretchToFull, projection,
-                        dataHit.style.frameAt(p), showA ? dataHit.window : null);
+                        dataHit.style.frameAt(p).scaledDeviation(dataHit.strength()), showA ? dataHit.window : null);
                 if (styled != null) {
                     addFill(layers, showA ? dataHit.clipA : dataHit.clipB, null, 0f);
                     addClipLayers(layers, showA ? dataHit.clipA : dataHit.clipB, java.util.Collections.singletonList(styled), outputTimeSeconds);
@@ -763,8 +763,8 @@ public class OpenGLEdit {
                                            boolean stretchToFull, float[] projection) {
         float p = w.window.progressAt(t);
         TransitionStyle style = w.style;
-        ClipAnimationFrame fromLook = style.usesMask() && style.getFrom().channels().isEmpty() ? null : style.getFrom().evaluate(p);
-        ClipAnimationFrame toLook = style.usesMask() && style.getTo().channels().isEmpty() ? null : style.getTo().evaluate(p);
+        ClipAnimationFrame fromLook = style.usesMask() && style.getFrom().channels().isEmpty() ? null : style.getFrom().evaluate(p).scaledDeviation(w.strength());
+        ClipAnimationFrame toLook = style.usesMask() && style.getTo().channels().isEmpty() ? null : style.getTo().evaluate(p).scaledDeviation(w.strength());
         DrawCommand a = buildDrawCommand(w.clipA, t, canvasWidth, canvasHeight, stretchToFull, projection, fromLook, w.window);
         DrawCommand b = buildDrawCommand(w.clipB, t, canvasWidth, canvasHeight, stretchToFull, projection, toLook, null);
         if (a == null && b == null) return false;
@@ -869,6 +869,9 @@ public class OpenGLEdit {
         DataWindow(int aIndex, Clip clipA, Clip clipB, TransitionStyle style, TransitionTiming.Window window) {
             this.aIndex = aIndex; this.clipA = clipA; this.clipB = clipB; this.style = style; this.window = window;
         }
+
+        /** The transition's strength ({@link TransitionClip#strength}). */
+        float strength() { return clipA.endTransition.strength(); }
     }
 
     private static boolean isPicture(Clip clip) {

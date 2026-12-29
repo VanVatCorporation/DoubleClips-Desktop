@@ -92,10 +92,13 @@ public final class EffectCatalog {
         return es == null ? null : fromData(es);
     }
 
-    /** A strength value inside the style's range (a value from another editor, or a hand-edited file, can be anything). */
+    /** How far a strength goes in Advanced, whatever the style's own slider says. */
+    public static final float STRENGTH_MAX = 10f;
+
+    /** A strength that can be drawn: up to {@link #STRENGTH_MAX}, past the style's own slider (Advanced). A hand-edited file can hold anything. */
     public static float clampIntensity(Style style, float value) {
         if (style == null || !style.hasIntensity()) return 1f;
         if (Float.isNaN(value) || Float.isInfinite(value)) return 1f;
-        return Math.max(style.intensityMin, Math.min(style.intensityMax, value));
+        return Math.max(style.intensityMin, Math.min(Math.max(STRENGTH_MAX, style.intensityMax), value));
     }
 }

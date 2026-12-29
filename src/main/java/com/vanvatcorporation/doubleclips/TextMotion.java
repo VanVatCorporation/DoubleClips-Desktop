@@ -25,7 +25,7 @@ public final class TextMotion {
             SharedPackage.TextAnimation style = SharedPackage.textAnimation(id);
             ClipAnimation animation = style == null ? null : style.part(direction);
             if (animation == null || !(seconds > 0f)) return null;
-            return new Slot(style, animation, seconds, Float.isNaN(strength) ? 1f : Math.max(0f, Math.min(2f, strength)));
+            return new Slot(style, animation, seconds, Float.isNaN(strength) ? 1f : com.vanvatcorporation.doubleclips.data.editing.AnimStrength.clamp(strength));
         }
     }
 

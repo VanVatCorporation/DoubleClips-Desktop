@@ -248,7 +248,7 @@ public class SettingsOverlay extends StackPane {
         autoplayCheck.selectedProperty().addListener((obs, was, now) -> settings.setPickerAutoplay(now));
         autoplayRow.getChildren().add(autoplayCheck);
         editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(),
-                snappingRow, new Separator(), autoplayRow, new Separator(), edgeRow);
+                snappingRow, new Separator(), com.vanvatcorporation.doubleclips.ui.TrackHeightRow.build(), new Separator(), autoplayRow, new Separator(), edgeRow);
 
         // --- EXPORT ---
         VBox exportGroup = createGroup(I18n.t("EXPORT"));
