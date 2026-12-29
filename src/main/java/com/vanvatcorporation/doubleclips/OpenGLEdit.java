@@ -626,7 +626,34 @@ public class OpenGLEdit {
         static FrameLayer of(TransitionCommand t) { return new FrameLayer(null, t, null, null, false, 0); }
         static FrameLayer of(EffectCommand e) { return new FrameLayer(null, null, e, null, false, 0); }
         static FrameLayer beginClipEffect(EffectCommand e, int blendMode) { return new FrameLayer(null, null, null, e, false, blendMode); }
+        /** A clip's background fill: the whole canvas in this colour (r, g, b, 0 ... 1), under the clip. Such a layer has nothing else. */
+        public float[] fill;
+        static FrameLayer fill(float[] rgb) {
+            FrameLayer layer = new FrameLayer(null, null, null, null, false, 0);
+            layer.fill = rgb;
+            return layer;
+        }
         static FrameLayer endClipEffect() { return new FrameLayer(null, null, null, null, true, 0); }
+    }
+
+    /** The colour of a clip's background fill ("#RRGGBB"), or null when it has none. */
+    static float[] fillOf(Clip clip) {
+        String hex = clip == null ? null : clip.backgroundFill;
+        if (hex == null || !hex.matches("#[0-9a-fA-F]{6}")) return null;
+        int rgb = Integer.parseInt(hex.substring(1), 16);
+        return new float[]{(rgb >> 16 & 255) / 255f, (rgb >> 8 & 255) / 255f, (rgb & 255) / 255f};
+    }
+
+    /** The fill under a track's picture; in a transition ({@code b} not null) it goes from A's colour to B's. */
+    private static void addFill(List<FrameLayer> layers, Clip a, Clip b, float progress) {
+        float[] from = fillOf(a), to = fillOf(b);
+        if (b == null) to = from;
+        float[] rgb = progress < 0.5f ? from : to;
+        if (from != null && to != null) {
+            rgb = new float[3];
+            for (int i = 0; i < 3; i++) rgb[i] = from[i] + (to[i] - from[i]) * Math.max(0f, Math.min(1f, progress));
+        }
+        if (rgb != null) layers.add(FrameLayer.fill(rgb));
     }
 
     /**
@@ -671,6 +698,7 @@ public class OpenGLEdit {
                         canvasWidth, canvasHeight, stretchToFull, projection,
                         dataHit.style.frameAt(p), showA ? dataHit.window : null);
                 if (styled != null) {
+                    addFill(layers, showA ? dataHit.clipA : dataHit.clipB, null, 0f);
                     addClipLayers(layers, showA ? dataHit.clipA : dataHit.clipB, java.util.Collections.singletonList(styled), outputTimeSeconds);
                     continue;
                 }
@@ -685,6 +713,7 @@ public class OpenGLEdit {
                     TransitionCommand blend = new TransitionCommand(cmdA, cmdB, window.style, window.progress);
                     blend.clipAEffect = ownEffectOf(window.clipA, outputTimeSeconds);
                     blend.clipBEffect = ownEffectOf(window.clipB, outputTimeSeconds);
+                    addFill(layers, window.clipA, window.clipB, window.progress);
                     layers.add(FrameLayer.of(blend));
                     continue;
                 }
@@ -705,6 +734,7 @@ public class OpenGLEdit {
             // Per-character / word / line text animation: one layer per unit, in reading order.
             List<DrawCommand> unitCommands = buildTextUnitCommands(activeClip, outputTimeSeconds, canvasWidth, canvasHeight, projection);
             if (unitCommands != null) {
+                addFill(layers, activeClip, null, 0f);
                 addClipLayers(layers, activeClip, unitCommands, outputTimeSeconds);
                 continue;
             }
@@ -712,7 +742,10 @@ public class OpenGLEdit {
             DataWindow outgoing = windowOfA(dataWindows, activeIndex);
             DrawCommand cmd = buildDrawCommand(activeClip, outputTimeSeconds, canvasWidth, canvasHeight, stretchToFull, projection,
                     null, outgoing == null ? null : outgoing.window);
-            if (cmd != null) addClipLayers(layers, activeClip, java.util.Collections.singletonList(cmd), outputTimeSeconds);
+            if (cmd != null) {
+                addFill(layers, activeClip, null, 0f);
+                addClipLayers(layers, activeClip, java.util.Collections.singletonList(cmd), outputTimeSeconds);
+            }
         }
 
         return layers;
@@ -738,6 +771,7 @@ public class OpenGLEdit {
         DrawCommand a = buildDrawCommand(w.clipA, t, canvasWidth, canvasHeight, stretchToFull, projection, fromLook, w.window);
         DrawCommand b = buildDrawCommand(w.clipB, t, canvasWidth, canvasHeight, stretchToFull, projection, toLook, null);
         if (a == null && b == null) return false;
+        addFill(layers, w.clipA, w.clipB, p);
         if (style.usesMask() && a != null && b != null) {
             TransitionCommand tc = new TransitionCommand(a, b, new MaskSpec(style.getMask(), p, style.isCrop(), (float) style.getCut()), p);
             tc.clipAEffect = ownEffectOf(w.clipA, t);

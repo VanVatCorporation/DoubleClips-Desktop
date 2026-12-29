@@ -62,6 +62,9 @@ public final class OpenGLTimelineExporter {
         /** Clears the canvas to opaque black and sets blending up, once per output frame. */
         void beginFrame();
 
+        /** The whole main canvas in one colour (a clip's background fill). */
+        default void fill(float[] rgb) { }
+
         /**
          * Draws one clip. {@code newPixels} is non-null only when the layer's
          * contents changed since it was last drawn (top row first, RGBA,
@@ -268,6 +271,11 @@ public final class OpenGLTimelineExporter {
         // blurred and transitioning layers must interleave correctly rather than
         // be grouped into separate passes (see OpenGLEdit.computeFrameForTimestamp).
         for (OpenGLEdit.FrameLayer layer : layers) {
+            if (layer.fill != null) {
+                compositor.fill(layer.fill);
+                backdrop = true;
+                continue;
+            }
             if (layer.beginClipEffect != null) {
                 compositor.beginClipGroup();
                 inGroup = true;

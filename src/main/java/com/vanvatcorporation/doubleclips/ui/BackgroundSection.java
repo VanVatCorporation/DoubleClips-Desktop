@@ -338,6 +338,8 @@ final class BackgroundSection {
             startCutout(c, toggle);
         }
 
+        box.getChildren().add(fillRow(clip));
+
         // ---- the chroma keys
         List<ChromaKey> keys = clip.chromaKeys == null ? new ArrayList<>() : clip.chromaKeys;
         Label title = new Label(I18n.t("Chroma key"));
@@ -364,6 +366,44 @@ final class BackgroundSection {
 
         box.getChildren().add(note(I18n.t("The keys filter the clip's own picture before its colour grade and masks. Drawn by the OpenGL engine (the FFmpeg export skips them).")));
         return box;
+    }
+
+    /** "Background fill": a switch and the colour laid behind the clip, over the whole canvas. */
+    private VBox fillRow(Clip clip) {
+        Label label = new Label(I18n.t("Background fill"));
+        label.getStyleClass().add("text-muted");
+        label.setStyle("-fx-font-size: 11px;");
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        ToggleButton on = new ToggleButton();
+        on.getStyleClass().add("pill-toggle");
+        final boolean differ = peers.mixed(clip, c -> c.backgroundFill == null ? "" : c.backgroundFill);
+        ClipPeers.show(on, label, differ, clip.backgroundFill != null);
+        ColorPicker picker = new ColorPicker(clip.backgroundFill == null ? Color.BLACK : Color.web(clip.backgroundFill, 1.0));
+        picker.setVisible(clip.backgroundFill != null);
+        on.setOnAction(e -> setFill(clip, on.isSelected() ? "#000000" : null));
+        picker.setOnAction(e -> {
+            Color c = picker.getValue();
+            if (c != null) setFill(clip, ChromaKey.toHex((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue()));
+        });
+        HBox row = new HBox(8, label, gap, picker, on);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return new VBox(4, row, note(I18n.t("A colour behind the clip: it fills the canvas around a smaller picture and shows through transparent parts.")));
+    }
+
+    private void setFill(Clip clip, String color) {
+        peers.each(clip, c -> {
+            final String before = c.backgroundFill;
+            if (java.util.Objects.equals(before, color)) return;
+            context.executePropertyChange("Background fill", () -> fillChanged(c, color), () -> fillChanged(c, before));
+        });
+    }
+
+    private void fillChanged(Clip clip, String color) {
+        clip.backgroundFill = color;
+        context.refreshTimelineUI();
+        context.saveProject();
+        context.updatePropertiesPaneSoon();
     }
 
     // ---- one key -------------------------------------------------------------------------------

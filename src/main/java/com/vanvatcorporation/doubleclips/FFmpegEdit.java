@@ -280,7 +280,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
 
@@ -322,7 +322,7 @@ public class FFmpegEdit {
                     }
                     break;
                 case SCENE_3D:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
 
@@ -333,7 +333,7 @@ public class FFmpegEdit {
                     cmd.append("-i \"").append(inputPath).append("\" ");
                     break;
                 case TEXT:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
                     break;
@@ -1364,6 +1364,12 @@ public class FFmpegEdit {
         int mid = (lo + hi) >>> 1;
         return getIfExpr(getConditionTwo(timeUnit, "<", String.valueOf(getTimeInTimebase(timeUnit, valueType, keys.get(mid), clip))),
                 searchedKeyframeExpr(keys, clip, valueType, lo, mid), searchedKeyframeExpr(keys, clip, valueType, mid, hi));
+    }
+
+    /** What a clip is laid on, as large as the canvas: nothing, or its background fill. */
+    private static String clipCanvas(Clip clip)
+    {
+        return OpenGLEdit.fillOf(clip) == null ? "nullsrc=" : "color=c=0x" + clip.backgroundFill.substring(1) + ":";
     }
 
     /**

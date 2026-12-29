@@ -6172,7 +6172,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         MenuItem rotate = new MenuItem(I18n.t("Rotate 90\u00B0"));
         rotate.setDisable(pictures.isEmpty());
         rotate.setOnAction(e -> handleRotate90());
-        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, new SeparatorMenuItem(), group, ungroup, join,
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, keyframePresetMenu(), new SeparatorMenuItem(), group, ungroup, join,
                 new SeparatorMenuItem(), crop, tracking, freeze, reverse, mirrorH, mirrorV, rotate,
                 new SeparatorMenuItem(), savePreset, exportClip, importClip);
         menu.show(anchor, screenX, screenY);
@@ -6192,12 +6192,68 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return clipboard.hasString() ? KeyframeClipboard.parse(clipboard.getString()) : null;
     }
 
+    private static final java.io.File KEYFRAME_PRESETS = new java.io.File(com.vanvatcorporation.doubleclips.data.storage.StorageHelper.getAppDirectory(), "keyframe-presets");
+
+    /** Right-click "Keyframe presets": the ready-made motions, the user's own, and saving / deleting those. */
+    private Menu keyframePresetMenu() {
+        Menu menu = new Menu(I18n.t("Keyframe presets"));
+        List<Clip> clips = new ArrayList<>(orderedSelection());
+        clips.removeIf(c -> !KeyframePresets.suits(c));
+        for (int i = 0; i < KeyframePresets.BUILT_IN.length; i++) {
+            final int which = i;
+            MenuItem item = new MenuItem(I18n.t(KeyframePresets.BUILT_IN[i]));
+            item.setDisable(clips.isEmpty());
+            item.setOnAction(e -> changeKeyframes("Keyframe preset", clips, c ->
+                    KeyframePresets.applyBuiltIn(which, c, videoSettings.videoWidth, videoSettings.videoHeight, videoSettings.frameRate)));
+            menu.getItems().add(item);
+        }
+        menu.getItems().add(new SeparatorMenuItem());
+        List<java.io.File> own = KeyframePresets.saved(KEYFRAME_PRESETS);
+        Menu delete = new Menu(I18n.t("Delete preset"));
+        for (java.io.File file : own) {
+            MenuItem item = new MenuItem(KeyframePresets.nameOf(file));
+            item.setMnemonicParsing(false);
+            item.setDisable(selectedClips.isEmpty());
+            item.setOnAction(e -> changeKeyframes("Keyframe preset", orderedSelection(), c -> {
+                List<Keyframe> keys = KeyframePresets.load(file, c.duration);
+                if (keys != null) KeyframeClipboard.apply(c, keys, videoSettings.frameRate);
+            }));
+            menu.getItems().add(item);
+            MenuItem gone = new MenuItem(KeyframePresets.nameOf(file));
+            gone.setMnemonicParsing(false);
+            gone.setOnAction(e -> {
+                Alert ask = new Alert(Alert.AlertType.CONFIRMATION, I18n.f("Delete the preset \"%s\"? This can't be undone.", KeyframePresets.nameOf(file)));
+                ask.setHeaderText(null);
+                if (ask.showAndWait().filter(b -> b == ButtonType.OK).isPresent()) file.delete();
+            });
+            delete.getItems().add(gone);
+        }
+        MenuItem save = new MenuItem(I18n.t("Save keyframes as a preset..."));
+        save.setDisable(selectedClips.size() != 1 || !KeyframeClipboard.canCopy(selectedClip));
+        save.setOnAction(e -> {
+            TextInputDialog name = new TextInputDialog();
+            name.setTitle(I18n.t("Keyframe presets"));
+            name.setHeaderText(null);
+            name.setContentText(I18n.t("Name"));
+            name.showAndWait().ifPresent(n -> {
+                try { KeyframePresets.save(KEYFRAME_PRESETS, n, selectedClip); }
+                catch (java.io.IOException failed) { new Alert(Alert.AlertType.ERROR, I18n.t("The preset could not be saved.")).show(); }
+            });
+        });
+        menu.getItems().add(save);
+        if (!own.isEmpty()) menu.getItems().add(delete);
+        return menu;
+    }
+
     /** Right-click "Paste keyframes": every selected clip gets the copied keyframes in place of its own. One undo step. */
     private void handlePasteKeyframes() {
         List<Keyframe> keys = keyframesOnClipboard();
-        List<Clip> clips = orderedSelection();
-        if (keys == null || clips.isEmpty()) return;
-        final int fps = videoSettings.frameRate;
+        if (keys != null) changeKeyframes("Paste keyframes", orderedSelection(), c -> KeyframeClipboard.apply(c, keys, videoSettings.frameRate));
+    }
+
+    /** One undo step that changes the clips' keyframes. */
+    private void changeKeyframes(String name, List<Clip> clips, java.util.function.Consumer<Clip> change) {
+        if (clips.isEmpty()) return;
         final java.util.Map<Clip, KeyframesSnapshot> before = new java.util.LinkedHashMap<>();
         final java.util.Map<Clip, Float> lengths = new java.util.HashMap<>();
         for (Clip c : clips) {
@@ -6205,8 +6261,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             lengths.put(c, c.duration);
         }
         Runnable changed = () -> { updateCurrentClipEnd(); syncPreview(); refreshTimelineUI(); saveProject(); updatePropertiesPane(); };
-        executePropertyChange("Paste keyframes", () -> {
-            for (Clip c : clips) KeyframeClipboard.apply(c, keys, fps);
+        executePropertyChange(name, () -> {
+            for (Clip c : clips) change.accept(c);
             changed.run();
         }, () -> {
             for (Clip c : clips) {
