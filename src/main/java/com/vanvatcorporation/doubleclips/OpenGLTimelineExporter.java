@@ -894,6 +894,10 @@ public final class OpenGLTimelineExporter {
             }
         }
 
+        private com.vanvatcorporation.doubleclips.scene3d.Scene3dSource scenes;
+        private final Map<Clip, Layer> sceneLayers = new java.util.IdentityHashMap<>();
+        private ByteBuffer scenePixels;
+
         /** Returns true if something was actually drawn. */
         boolean render(OpenGLEdit.DrawCommand cmd, float outputTimeSeconds) {
             Clip clip = cmd.clip;
@@ -973,6 +977,22 @@ public final class OpenGLTimelineExporter {
                 ByteBuffer upload = text.pixelsUntilUploaded;
                 text.pixelsUntilUploaded = null;
                 compositor.draw(text.layer, upload, cmd);
+                return true;
+            }
+
+            if (clip.type == ClipType.SCENE_3D) {
+                if (scenes == null) scenes = com.vanvatcorporation.doubleclips.scene3d.Scenes.source(projectData.getProjectPath(), m -> log(listener, m));
+                int w = Math.max(2, clip.width), h = Math.max(2, clip.height);
+                Layer layer = sceneLayers.get(clip);
+                boolean fresh = layer == null;
+                if (fresh) sceneLayers.put(clip, layer = compositor.createLayer(w, h));
+                if (fresh || !scenes.still(scenes.scene(clip.sceneConfig))) {
+                    byte[] rgba = scenes.render(clip.sceneConfig, cmd.localSourceTimeSeconds, w, h);
+                    if (scenePixels == null || scenePixels.capacity() < rgba.length) scenePixels = ByteBuffer.allocateDirect(rgba.length);
+                    scenePixels.clear();
+                    scenePixels.put(rgba).flip();
+                    compositor.draw(layer, scenePixels, cmd);
+                } else compositor.draw(layer, null, cmd);
                 return true;
             }
 

@@ -321,7 +321,18 @@ public class PropertyPanel extends VBox {
             addEffectFields(fields, selectedClip);
         }
 
-        if (selectedClip.type != ClipType.EFFECT && selectedClip.type != ClipType.AUDIO) {
+        if (selectedClip.type == ClipType.SCENE_3D) {   // everything in the scene has a window of its own
+            VBox scene = section(fields, "3D scene");
+            javafx.scene.control.Button edit = new javafx.scene.control.Button(I18n.t("Edit 3D scene..."));
+            edit.setMaxWidth(Double.MAX_VALUE);
+            edit.setOnAction(e -> Scene3dWindow.open(context, selectedClip));
+            Label about = new Label(I18n.t("Objects, textures, lights, the camera and their keyframes are edited in a window of their own."));
+            about.setWrapText(true);
+            about.getStyleClass().add("text-muted");
+            scene.getChildren().addAll(edit, about);
+        }
+
+        if (selectedClip.type != ClipType.EFFECT && selectedClip.type != ClipType.AUDIO && selectedClip.type != ClipType.SCENE_3D) {
             VBox transform = section(fields, "Transform", selectedClip, TRANSFORM_TYPES);
             addKeyframeableField(transform, I18n.t("Position X"), VideoProperties.ValueType.PosX, selectedClip);
             addKeyframeableField(transform, I18n.t("Position Y"), VideoProperties.ValueType.PosY, selectedClip);

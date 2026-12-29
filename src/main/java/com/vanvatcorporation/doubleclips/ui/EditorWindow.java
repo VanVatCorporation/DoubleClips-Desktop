@@ -573,6 +573,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         Menu insert = AppMenus.menu("Insert",
                 menus.item("Text", null, this::handleAddText),
+                menus.item("3D scene", null, this::handleAddScene),
                 menus.item("Track", null, () -> addNewTrack("New Track")),
                 menus.item("Keyframe", null, any, this::handleAddKeyframe),
                 AppMenus.line(),
@@ -6559,6 +6560,17 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private static float defaultClipDuration() {
         return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getDefaultClipDuration();
     }
+    /** Insert > 3D scene: a new scene with one box, as large as the canvas. Its editor opens at once. */
+    private void handleAddScene() {
+        Clip c = new Clip(I18n.t("3D scene"), currentTime, defaultClipDuration(), 0, ClipType.SCENE_3D, false, videoSettings.videoWidth, videoSettings.videoHeight);
+        c.sceneConfig = com.vanvatcorporation.doubleclips.scene3d.Scene3d.fresh().toJson();
+        historyManager.execute(new AddClipCommand(timeline, c, 0, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+        Scene3dWindow.open(this, c);
+    }
+
     private void handleAddText() {
         Clip textClip = new Clip("Text", currentTime, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
         textClip.textContent = "New Text";

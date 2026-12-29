@@ -153,9 +153,6 @@ public class OpenGLEdit {
                         // Effects are drawn (see buildEffectCommand); only one this version doesn't know is skipped.
                         if (clip.effect != null && EffectCatalog.find(clip.effect.style) == null) found.add("Effects this version doesn't know");
                         break;
-                    case SCENE_3D:
-                        found.add("3D scene clips");
-                        break;
                     case TRANSITION:
                         found.add("Transition clips");
                         break;
@@ -875,7 +872,7 @@ public class OpenGLEdit {
     }
 
     private static boolean isPicture(Clip clip) {
-        return clip != null && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE);
+        return clip != null && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE || clip.type == ClipType.SCENE_3D);
     }
 
     /**
@@ -1291,8 +1288,8 @@ public class OpenGLEdit {
                                           int canvasWidth, int canvasHeight, boolean stretchToFull, float[] projection,
                                           ClipAnimationFrame styleLook, TransitionTiming.Window outWindow) {
         boolean isText = clip.type == ClipType.TEXT;
-        if (clip.type != ClipType.VIDEO && clip.type != ClipType.IMAGE && !isText) {
-            return null; // audio has no picture; effects/3D: see getUnsupportedFeatures
+        if (clip.type != ClipType.VIDEO && clip.type != ClipType.IMAGE && clip.type != ClipType.SCENE_3D && !isText) {
+            return null; // audio has no picture; effects: see getUnsupportedFeatures
         }
         // A text clip is a bitmap of its own text box, centred on the canvas (drawtext's x=(w-text_w)/2),
         // then moved by PosX/PosY. Its size comes from the platform's text measurer.

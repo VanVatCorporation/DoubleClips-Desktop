@@ -596,7 +596,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
 
     /** The clip is made from a media file, which it finds by its name: renaming the clip means renaming the file (RenameMediaCommand). */
     public boolean isMedia() {
-        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE || type == ClipType.SCENE_3D;
+        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE;
     }
 
     public String getAbsolutePath(ProjectData data) {

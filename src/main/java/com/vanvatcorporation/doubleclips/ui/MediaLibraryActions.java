@@ -229,7 +229,7 @@ public final class MediaLibraryActions {
 
     public void delete(Item item) {
         int used = ProjectLibrary.usage(host.timeline()).getOrDefault(item.name, 0);
-        String message = used > 0
+        String message = ProjectLibrary.inScene(host.timeline(), item.name) ? I18n.t("A 3D scene uses it and will lose it. This can't be undone.") : used > 0
                 ? I18n.f(used == 1 ? "It is used by %s clip on the timeline, which will be removed too. This can't be undone." : "It is used by %s clips on the timeline, which will be removed too. This can't be undone.", used)
                 : I18n.t("This can't be undone.");
         if (!confirm(I18n.f("Delete %s?", item.name), message)) return;
@@ -304,6 +304,12 @@ public final class MediaLibraryActions {
         int updated = 0, shortened = 0;
         for (Track track : host.timeline().tracks) {
             for (Clip clip : track.clips) {
+                if (ProjectLibrary.sceneFiles(clip).contains(old.name)) {
+                    com.vanvatcorporation.doubleclips.scene3d.Scene3d scene = com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(clip.sceneConfig);
+                    scene.renameFile(old.name, newName);
+                    clip.sceneConfig = scene.toJson();
+                    updated++;
+                }
                 if (ProjectLibrary.usesFile(clip, old.name)) {
                     if (ProjectLibrary.repoint(clip, newName, probe)) shortened++;
                     updated++;

@@ -326,7 +326,7 @@ public class FFmpegEdit {
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
 
-                    String scenePath = IOHelper.CombinePath(templateSettings.data.getProjectPath(), "temp_scenes", clip.getClipName().replace(".", "_")) + "/frame_%05d.png";
+                    String scenePath = com.vanvatcorporation.doubleclips.scene3d.Scenes.framesFolder(templateSettings.data.getProjectPath(), clip).getPath() + "/frame_%05d.png";
                     cmd.append("-framerate ").append(templateSettings.settings.getFrameRate()).append(" -i \"").append(scenePath).append("\" ");
                     break;
                 case AUDIO:
@@ -448,6 +448,8 @@ public class FFmpegEdit {
                                     Constants.DEFAULT_TEMPLATE_TRIM_MARK(clipIndex) :
                                     clip.type == ClipType.VIDEO ?
                                             "trim=start=" + (clip.startClipTrim - headMedia) + ":end=" + videoTrimEnd(clip, tailMedia) :
+                                    clip.type == ClipType.SCENE_3D ?
+                                            "trim=duration=" + com.vanvatcorporation.doubleclips.scene3d.Scenes.sourceSeconds(clip) :   // its pictures are in the scene's own time
                                             "trim=duration=" + clip.duration;
 
                     // First we declared the stream of video
@@ -803,6 +805,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
+                case SCENE_3D:
                     // inputLayerIndex is already incremented accordingly inside the case
                     inputMediaIndex++;
                     break;
@@ -850,6 +853,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
+                case SCENE_3D:
                 case TEXT:
                     filterComplex.append((layer == 0 ? baseInfo.tag : (tags.useTag(prevOutputLabel).tag))).append(tags.useTag(clip).tag)
                             .append("overlay=")

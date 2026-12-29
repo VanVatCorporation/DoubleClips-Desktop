@@ -238,6 +238,7 @@ final class PreviewFramePool {
         Clip clip = cmd.clip;
         if (clip.type == ClipType.IMAGE) return drawImage(clip, cmd, outputTimeSeconds);
         if (clip.type == ClipType.TEXT) return drawText(clip, cmd);
+        if (clip.type == ClipType.SCENE_3D) return drawScene(clip, cmd);
         if (clip.type != ClipType.VIDEO) return false;
         return drawVideo(clip, cmd, outputTimeSeconds);
     }
@@ -321,6 +322,8 @@ final class PreviewFramePool {
         for (AnimEntry a : animations.values()) { if (a.layer != null) compositor.destroyLayer(a.layer); a.future.cancel(true); }
         animations.clear();
         for (TextEntry e : texts.values()) compositor.destroyLayer(e.layer);
+        for (SceneEntry e : sceneEntries.values()) if (e.layer != null) compositor.destroyLayer(e.layer);
+        sceneEntries.clear();
         texts.clear();
         for (Future<ByteBuffer> f : decodes.values()) f.cancel(true);
         decodes.clear();
@@ -693,6 +696,53 @@ final class PreviewFramePool {
         ByteBuffer upload = entry.pixelsUntilUploaded;
         entry.pixelsUntilUploaded = null;
         compositor.draw(entry.layer, upload, cmd);
+        return true;
+    }
+
+    /** The last picture of a 3D clip, kept while neither the scene nor (when it moves) the moment changes. */
+    private static final class SceneEntry {
+        OpenGLTimelineExporter.Layer layer;
+        int w, h;
+        String config;
+        float time;
+        boolean still;
+        long used;
+    }
+    private final Map<String, SceneEntry> sceneEntries = new LinkedHashMap<>();
+    private com.vanvatcorporation.doubleclips.scene3d.Scene3dSource scenes;
+    private ByteBuffer scenePixels;
+
+    private boolean drawScene(Clip clip, OpenGLEdit.DrawCommand cmd) {
+        if (scenes == null) scenes = com.vanvatcorporation.doubleclips.scene3d.Scenes.source(project.getProjectPath(), log);
+        String key = clip.uid != null ? clip.uid : clip.trackIndex + "@" + clip.startTime;
+        SceneEntry e = sceneEntries.computeIfAbsent(key, k -> new SceneEntry());
+        int w = Math.max(2, Math.round(clip.width * renderScale)), h = Math.max(2, Math.round(clip.height * renderScale));
+        String config = clip.sceneConfig == null ? "" : clip.sceneConfig;
+        boolean fresh = e.layer == null || e.w != w || e.h != h;
+        if (fresh) {
+            if (e.layer != null) compositor.destroyLayer(e.layer);
+            e.layer = compositor.createLayer(w, h);
+            e.w = w;
+            e.h = h;
+        }
+        ByteBuffer upload = null;
+        if (fresh || !config.equals(e.config) || !e.still && e.time != cmd.localSourceTimeSeconds) {
+            byte[] rgba = scenes.render(config, cmd.localSourceTimeSeconds, w, h);
+            if (scenePixels == null || scenePixels.capacity() < rgba.length) scenePixels = ByteBuffer.allocateDirect(rgba.length);
+            scenePixels.clear();
+            scenePixels.put(rgba).flip();
+            upload = scenePixels;
+            e.config = config;
+            e.time = cmd.localSourceTimeSeconds;
+            e.still = scenes.still(scenes.scene(config));
+        }
+        e.used = frameCounter;
+        compositor.draw(e.layer, upload, cmd);
+        if (sceneEntries.size() > 6) {
+            String oldest = null;
+            for (Map.Entry<String, SceneEntry> x : sceneEntries.entrySet()) if (oldest == null || x.getValue().used < sceneEntries.get(oldest).used) oldest = x.getKey();
+            if (!oldest.equals(key) && sceneEntries.get(oldest).used < frameCounter) compositor.destroyLayer(sceneEntries.remove(oldest).layer);
+        }
         return true;
     }
 
