@@ -203,6 +203,9 @@ public final class OpenGLTimelineExporter {
      */
     private static final int ZERO_COPY_FRAMES_IN_FLIGHT = 2;
 
+    /** A canvas above this (8K) isn't read back just to be looked at. */
+    private static final long MAX_SHOWN_PIXELS = 7680L * 4320L;
+
     /** The canvas converted to NV12 and written into an IOSurface on the GPU, see GlYuv.SurfaceWriter. */
     public interface SurfaceTarget {
         /** Starts writing the finished canvas into {@code ioSurface}; returns a fence for {@link #await}. */
@@ -368,6 +371,12 @@ public final class OpenGLTimelineExporter {
 
         /** frameIndex counts from 0; totalFrames is the whole export. */
         void onProgress(int frameIndex, int totalFrames);
+
+        /** Asked once per frame: should the finished canvas be handed to {@link #onFrame}? */
+        default boolean wantsFrame() { return false; }
+
+        /** The canvas as it goes to the encoder: RGBA, bottom row first, only valid during this call. */
+        default void onFrame(ByteBuffer rgba, int width, int height) {}
     }
 
     /** True when the export should stop at the next frame boundary. */
@@ -495,6 +504,7 @@ public final class OpenGLTimelineExporter {
         long openBase = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get();
         int reportFrames = 0;
 
+        ByteBuffer shown = null;        // the frame the export window shows
         int frameIndex = 0;
         int lookFrame = 0;
         java.util.ArrayDeque<List<OpenGLEdit.FrameLayer>> ahead = new java.util.ArrayDeque<>();
@@ -537,6 +547,12 @@ public final class OpenGLTimelineExporter {
                 renderer.releaseInactiveUnits(stillActive);
 
                 drawFrameLayers(compositor, layers, outputTimeSeconds, 1f, renderer::render);
+                if (listener != null && (long) width * height <= MAX_SHOWN_PIXELS && listener.wantsFrame()) {
+                    if (shown == null) shown = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+                    compositor.readFrame(shown);
+                    shown.rewind();
+                    listener.onFrame(shown, width, height);
+                }
                 long t1 = System.nanoTime();
                 long readNanos = 0, encoderWaitNanos = 0;
 

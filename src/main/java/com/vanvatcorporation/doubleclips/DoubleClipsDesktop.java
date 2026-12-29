@@ -429,6 +429,7 @@ public class DoubleClipsDesktop extends Application {
 
     public static void main(String[] args) {
         if (AppLinks.start(args)) return;     // only a link for the app that is already running
+        FastStart.begin();
         launch(args);
     }
 }

@@ -61,12 +61,12 @@ final class McpTasks {
                 obj(p("format", "string", "mp4, mov, mkv, avi, gif, mp3, m4a or wav (default: the project's)."))));
         list.add(McpWriteTools.write("move_media", "Move media files", "Moves files into a folder of the project's media (made when it isn't there); clips keep playing them. One undo step." + asks,
                 obj(p("files", "array", "Names from list_media."), p("folder", "string", "The folder, e.g. \"Trip/Day 1\"; \"\" = the top."), "files", "folder")));
-        list.add(McpWriteTools.write("generate_captions", "Generate captions", "Listens to the timeline and adds its speech as text clips, timed. Spends the user's daily computing credits." + asks,
+        list.add(McpWriteTools.write("generate_captions", "Generate captions", "Listens to the timeline and adds its speech as text clips, timed. Spends the user's daily compute points." + asks,
                 obj(p("language", "string", "The spoken language, e.g. \"en\" (default: detect it, costs a little more)."), p("translateTo", "string", "Also translate to this language (costs more)."),
                         p("keepOriginal", "boolean", "With translateTo: show both lines."), p("wordsPerCaption", "integer", "At most this many words per caption, 1 to 15; 0 = by sentence."),
                         p("ids", "array", "Only listen to these clips (default: the whole timeline)."), p("lookFrom", "string", "A text clip whose look, place and animations the captions get."),
                         p("replaceOld", "boolean", "Take the place of the captions made before."))));
-        list.add(McpWriteTools.write("translate_text", "Translate text clips", "Translates text clips with the app's translation service. Spends the user's daily computing credits; writing the translation yourself with set_text_style costs them nothing, so prefer that when you know the language." + asks,
+        list.add(McpWriteTools.write("translate_text", "Translate text clips", "Translates text clips with the app's translation service. Spends the user's daily compute points; writing the translation yourself with set_text_style costs them nothing, so prefer that when you know the language." + asks,
                 obj(p("from", "string", "Language of the text, e.g. \"en\"."), p("to", "string", "Language to translate to."), p("ids", "array", "The text clips (default: all)."),
                         p("keepOriginal", "boolean", "Add the translation on a new track instead of replacing the text."), "from", "to")));
         list.add(McpWriteTools.read("check_task", "How a task is going", "State of an import, export, caption or translation task; waits up to " + WAIT_SECONDS + " seconds for it to end.", obj(p("task", "string", "The task id."), "task")));
@@ -306,7 +306,7 @@ final class McpTasks {
             });
             if (run == null) { task.end("failed", "The export window could not start: media is missing or another export is running.", null); return; }
             task.progress = run::progress;
-            task.cancel = () -> { if (!run.cancel()) task.message = "This export can't be stopped: the FFmpeg engine runs to its end."; };
+            task.cancel = run::cancel;
         });
     }
 
@@ -315,8 +315,8 @@ final class McpTasks {
     private static String credits(double c) { return QuotaUi.credits(Math.ceil(c * 10) / 10.0); }
 
     private static void price(McpPermission.Request ask, double estimate, double left) {
-        if (estimate > left) throw bad("This needs about " + credits(estimate) + " credits and the user has " + credits(left) + " left today.");
-        ask.warning = I18n.f("This can cost about %s of your computing quota (%s credits left today). Go ahead at your own risk.", credits(estimate), credits(left));
+        if (estimate > left) throw bad("This needs about " + credits(estimate) + " points and the user has " + credits(left) + " left today.");
+        ask.warning = I18n.f("This can cost about %s of your computing quota (%s points left today). Go ahead at your own risk.", credits(estimate), credits(left));
     }
 
     private static String language(List<SttClient.Language> all, String code, String what) {
@@ -427,7 +427,7 @@ final class McpTasks {
     private static void ended(Task task, String outcome, String message, List<Clip> clips, double charged, McpEditor e) {
         e.mcpTimeline().ensureIds();
         JsonObject r = clips.isEmpty() ? new JsonObject() : McpTimelineTools.clipsResult(clips);
-        if (charged > 0) r.addProperty("creditsSpent", r(charged));
+        if (charged > 0) r.addProperty("pointsSpent", r(charged));
         task.end(outcome, message, r);
     }
 }

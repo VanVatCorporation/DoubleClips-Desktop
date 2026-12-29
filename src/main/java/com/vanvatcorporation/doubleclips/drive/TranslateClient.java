@@ -57,12 +57,14 @@ public final class TranslateClient {
     /** GET /me: today's compute (credits), whether the engine is up, the limits of one request and the price. */
     public static final class Me {
         public double creditsUsed, creditsLimit;
+        /** What usage credits can pay on top of the daily limit. */
+        public double creditsExtra;
         public Instant resetsAt;
         public boolean ready;
         public int maxItems = 20, maxCharsPerItem = 500, maxCharsPerRequest = 1500;
         public double creditsPerOutputToken, estimatedTokensPerChar = 0.6;
 
-        public double remaining() { return Math.max(0, creditsLimit - creditsUsed); }
+        public double remaining() { return Math.max(0, creditsLimit - creditsUsed) + creditsExtra; }
 
         /** The estimate the server reserves for this many characters (it settles with the real size afterwards). */
         public double estimate(long chars) { return chars * estimatedTokensPerChar * creditsPerOutputToken; }
@@ -81,6 +83,7 @@ public final class TranslateClient {
         if (compute != null) {
             m.creditsUsed = DriveJson.dbl(compute, "used", 0);
             m.creditsLimit = DriveJson.dbl(compute, "limit", 0);
+            m.creditsExtra = DriveJson.dbl(compute, "extra", 0);
             m.resetsAt = DriveJson.date(compute, "resetsAt");
         }
         m.ready = DriveJson.bool(o, "ready");

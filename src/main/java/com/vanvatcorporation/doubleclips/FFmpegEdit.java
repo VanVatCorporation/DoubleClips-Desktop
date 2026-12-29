@@ -61,6 +61,13 @@ public class FFmpegEdit {
         FFmpegEditNative.runAnyCommand(cmd, taskName, "Ran command!", "Command failed: ", true, onSuccessRunnable, onFailRunnable, onLogRunnable, onStatisticsRunnable);
     }
 
+    /** Like the one above, for a command {@code owner} can stop: see {@link FfmpegRenderQueue#cancel}. */
+    public static void runAnyCommand(Object owner, String cmd, String taskName,
+                                     Runnable onSuccessRunnable, Runnable onFailRunnable,
+                                     java.util.function.Consumer<String> onLogRunnable, java.util.function.Consumer<FFmpegEditNative.FfmpegStatistics> onStatisticsRunnable) {
+        FFmpegEditNative.runAnyCommand(owner, cmd, taskName, "Ran command!", "Command failed: ", onSuccessRunnable, onFailRunnable, onLogRunnable, onStatisticsRunnable);
+    }
+
     public static void runAnyCommand(String cmd, String taskName, String successMessage, String failMessage, boolean includeFullReport) {
         FFmpegEditNative.runAnyCommand(cmd, taskName, successMessage, failMessage, includeFullReport, () -> {}, () -> {}, s -> {}, stats -> {});
     }
@@ -910,6 +917,16 @@ public class FFmpegEdit {
         if (templateSettings.audioOnly) {
             graphText = AudioGraphSlicer.slice(graphText, "[aout]");
         }
+        // Optical flow for the whole video: the last filter before the picture leaves the graph.
+        final String pictureTag = mapTag != null ? mapTag.tag : "[base]";
+        final boolean smooth = !templateSettings.audioOnly && !templateSettings.isTemplateCommand && templateSettings.isFinal
+                && ExportSmoothing.applies(templateSettings.settings.exportOpticalFlow, templateSettings.settings.exportOpticalFlowFps,
+                        templateSettings.settings.getFrameRate(), ExportFormat.of(templateSettings.settings.exportFormat), false);
+        if (smooth) {
+            String graph = graphText.stripTrailing();
+            graphText = graph + (graph.isEmpty() || graph.endsWith(";") ? "" : ";")
+                    + ExportSmoothing.filter(pictureTag, "[smooth]", templateSettings.settings.exportOpticalFlowFps);
+        }
         cmd.append("-filter_complex \"").append(graphText).append("\" ");
 
         if (templateSettings.audioOnly) {
@@ -918,7 +935,7 @@ public class FFmpegEdit {
             // FFmpeg's filtergraph optimizer skips running them.
             cmd.append(audioMaps).append("-vn ");
         } else {
-            cmd.append("-map \"").append( (mapTag != null ? mapTag.tag : "[base]") ).append("\" ")
+            cmd.append("-map \"").append(smooth ? "[smooth]" : pictureTag).append("\" ")
                     .append(audioMaps);
             // A sped up clip's stream still "ends" at its source's time, and the fps filter repeats the last picture up to there
             // (a 480x clip of 9.5 s went on for 4560 s), so the length is said here; -shortest alone only stops it with the sound.
@@ -1618,103 +1635,29 @@ public class FFmpegEdit {
                         .toString();
 
 
-            // TODO: Bounce easing error. Code too long to fix.
-            // Bounce (using piecewise bounceOut)
-            case EASE_OUT_BOUNCE: {
-                // bounceOut piecewise
-//                String bo =
-//                        "(" + r + "<" + (1f/2.75f) + "?" +
-//                                (7.5625f) + "*" + r + "*" + r +
-//                                ":" + r + "<" + (2f/2.75f) + "?" +
-//                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f +
-//                                ":" + r + "<" + (2.5f/2.75f) + "?" +
-//                                (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f +
-//                                ":" +
-//                                (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f +
-//                                ")";
-                String bo = getIfExpr(getConditionTwo(r, "<", Float.toString(1f/2.75f)),
-                        (7.5625f) + "*" + r + "*" + r,
-                        getIfExpr(getConditionTwo(r, "<", Float.toString(2f/2.75f)),
-                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f,
-                                getIfExpr(getConditionTwo(r, "<", Float.toString(2.5f/2.75f)),
-                                        (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f,
-                                        (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f
-                                )));
-                return expr.append(start).append("+").append(delta).append("*").append(bo).toString();
-            }
+            // Bounce: the same curve as the preview, built from one bounceOut.
+            case EASE_OUT_BOUNCE:
+                return expr.append(start).append("+").append(delta).append("*").append(bounceOutExpr(r)).toString();
             case EASE_IN_BOUNCE:
-                // 1 - bounceOut(1 - r)
-                return expr.append(start).append("+").append(delta).append("*")
-//                        .append("(1-(")
-//                        .append("(").append("(").append("1-").append(r).append(")<").append(1f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append(",2):")
-//                        .append("(").append("1-").append(r).append(")<").append(2f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(1.5f/2.75f).append(",2)+0.75:")
-//                        .append("(").append("1-").append(r).append(")<").append(2.5f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(2.25f/2.75f).append(",2)+0.9375:").
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(2.625f/2.75f).append(",2)+0.984375")
-//                        .append(")")
-//                        .append("))")
-
-                        .append(getIfExpr(getConditionTwo("(1-(((1-" + r + ")", "<", Float.toString(1f/2.75f)),
-                                7.5625f + "*pow(1-" + r + ",2)",
-                                getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2f/2.75f)),
-                                        7.5625f + "*pow(1-" + r + "-" + (1.5f/2.75f) + ",2)+0.75",
-                                        getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2.5f/2.75f)),
-                                                7.5625f + "*pow(1-" + r + "-" + (2.25f/2.75f) + ",2)+0.9375",
-                                                7.5625f + "*pow(1-" + r + "-" + (2.625f/2.75f) + ",2)+0.984375"
-                                        )
-                                )
-                        ))
-                        .toString();
+                return expr.append(start).append("+").append(delta).append("*(1-").append(bounceOutExpr("(1-" + r + ")")).append(")").toString();
             case EASE_IN_OUT_BOUNCE:
-                String bo = getIfExpr(getConditionTwo(r, "<", Float.toString(1f/2.75f)),
-                        (7.5625f) + "*" + r + "*" + r,
-                        getIfExpr(getConditionTwo(r, "<", Float.toString(2f/2.75f)),
-                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f,
-                                getIfExpr(getConditionTwo(r, "<", Float.toString(2.5f/2.75f)),
-                                        (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f,
-                                        (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f
-                                )));
-                String bi = getIfExpr(getConditionTwo("(1-(((1-" + r + ")", "<", Float.toString(1f/2.75f)),
-                        7.5625f + "*pow(1-" + r + ",2)",
-                        getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2f/2.75f)),
-                                7.5625f + "*pow(1-" + r + "-" + (1.5f/2.75f) + ",2)+0.75",
-                                getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2.5f/2.75f)),
-                                        7.5625f + "*pow(1-" + r + "-" + (2.25f/2.75f) + ",2)+0.9375",
-                                        7.5625f + "*pow(1-" + r + "-" + (2.625f/2.75f) + ",2)+0.984375"
-                                )
-                        )
-                );
-
-
                 return expr.append(start).append("+").append(delta).append("*")
-                        .append("(").append(r).append("<0.5?(1-(")
-                        .append("(").append("1-2*").append(r).append(")<").append(1f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append(",2):")
-                        .append("(").append("1-2*").append(r).append(")<").append(2f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(1.5f/2.75f).append(",2)+0.75:")
-                        .append("(").append("1-2*").append(r).append(")<").append(2.5f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(2.25f/2.75f).append(",2)+0.9375:")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(2.625f/2.75f).append(",2)+0.984375")
-                        .append(")")
-                        .append("))/2:(1+(")
-                        .append("(").append("2*").append(r).append("-1)<").append(1f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1,2):")
-                        .append("(").append("2*").append(r).append("-1)<").append(2f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(1.5f/2.75f).append(",2)+0.75:")
-                        .append("(").append("2*").append(r).append("-1)<").append(2.5f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(2.25f/2.75f).append(",2)+0.9375:")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(2.625f/2.75f).append(",2)+0.984375")
-                        .append(")")
-                        .append("))/2)")
-
-                        .append(getIfExpr(getConditionTwo(r, "<", "0.5"), bi, bo))
+                        .append(getIfExpr(getConditionTwo(r, "<", "0.5"),
+                                "(1-" + bounceOutExpr("(1-2*" + r + ")") + ")/2",
+                                "(1+" + bounceOutExpr("(2*" + r + "-1)") + ")/2"))
                         .toString();
 
             default:
                 return expr.append(start).append("+").append(delta).append("*").append(r).toString();
         }
+    }
+
+    /** The bouncing-ball curve at {@code x} (0..1), as an FFmpeg expression: four parabolas, each lower than the one before. */
+    private static String bounceOutExpr(String x) {
+        return getIfExpr(getConditionTwo(x, "<", Float.toString(1f / 2.75f)), "7.5625*" + x + "*" + x,
+                getIfExpr(getConditionTwo(x, "<", Float.toString(2f / 2.75f)), "(7.5625*pow(" + x + "-" + (1.5f / 2.75f) + ",2)+0.75)",
+                getIfExpr(getConditionTwo(x, "<", Float.toString(2.5f / 2.75f)), "(7.5625*pow(" + x + "-" + (2.25f / 2.75f) + ",2)+0.9375)",
+                        "(7.5625*pow(" + x + "-" + (2.625f / 2.75f) + ",2)+0.984375)")));
     }
 
     public static String getClipRatio(float offset, float duration, String timeUnit)
@@ -2020,7 +1963,7 @@ public class FFmpegEdit {
 
         public int totalQueue = 0, queueDone = 0;
 
-        public void enqueue(FfmpegRenderQueueInfo task) {
+        public synchronized void enqueue(FfmpegRenderQueueInfo task) {
             taskQueue.add(task);
             totalQueue++;
             if (!isRunning) {
@@ -2028,7 +1971,7 @@ public class FFmpegEdit {
             }
         }
 
-        private void runNext() {
+        private synchronized void runNext() {
             FfmpegRenderQueueInfo task = taskQueue.poll();
             if (task == null) {
                 isRunning = false;
@@ -2046,22 +1989,70 @@ public class FFmpegEdit {
         public void taskCompleted() {
             runNext();
         }
-        public void cancelAllTask()
-        {
-            isRunning = false;
-            taskQueue.clear();
-            totalQueue = 0;
-            queueDone = 0;
-            // TODO: Android equivalent is FFmpegKit.cancel();
-            //  find a way to do the same with desktop version.
-            // No direct way to cancel native process without keeping track of them.
-            // For now, clear the queue. Future: Add process tracking.
-        }
 
+        /**
+         * Stops what {@code owner} started: its waiting commands are dropped and its running one is ended. Other commands (a
+         * thumbnail, the sound for captions) go on. onFail is told once: by the command that was running, or by the first
+         * dropped one when none was.
+         */
+        public void cancel(Object owner) {
+            FfmpegRenderQueueInfo running = null, dropped = null;
+            synchronized (this) {
+                for (Iterator<FfmpegRenderQueueInfo> it = taskQueue.iterator(); it.hasNext(); ) {
+                    FfmpegRenderQueueInfo task = it.next();
+                    if (task.owner != owner) continue;
+                    it.remove();
+                    totalQueue--;
+                    if (dropped == null) dropped = task;
+                }
+                if (isRunning && currentRenderQueue != null && currentRenderQueue.owner == owner) running = currentRenderQueue;
+            }
+            if (running != null && running.stop()) return;
+            if (dropped != null) dropped.onFail.run();
+        }
 
         public static class FfmpegRenderQueueInfo {
             Runnable task;
             public String taskName;
+            /** Who may stop it, null when nobody can. */
+            Object owner;
+            Runnable onFail = () -> {};
+            private Process process;
+            private boolean stopped, ended;
+
+            /** The command runs as {@code p} now. */
+            synchronized void started(Process p) {
+                process = p;
+                if (stopped) kill(p);
+            }
+
+            /** The process is over: true when it was stopped before that. From here on {@link #stop} is too late. */
+            synchronized boolean ended() {
+                ended = true;
+                return stopped;
+            }
+
+            /** False when the command is over already. */
+            synchronized boolean stop() {
+                if (ended) return false;
+                stopped = true;
+                if (process != null) kill(process);
+                return true;
+            }
+
+            /** Politely first, so ffmpeg can close its files. */
+            private static void kill(Process p) {
+                p.destroy();
+                Thread killer = new Thread(() -> {
+                    try {
+                        if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }, "ffmpeg-cancel");
+                killer.setDaemon(true);
+                killer.start();
+            }
 
             Consumer<String> onLog = s -> {};
             Consumer<FFmpegEditNative.FfmpegStatistics> onStatistics = stats -> {};

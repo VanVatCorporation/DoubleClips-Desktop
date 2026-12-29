@@ -37,7 +37,7 @@ OpenEditz is a multitrack video editor in the spirit of CapCut. Edit with keyfra
 
 **Sound**
 - Voice-over recording, 30 voice filters, voice cleanup, ducking and volume keyframes
-- Automatic captions and text translation (they need an account and use its daily credits)
+- Automatic captions and text translation (they need an account and use its daily compute points)
 
 **Share and export**
 - Community templates, assets and creator pages
@@ -45,7 +45,7 @@ OpenEditz is a multitrack video editor in the spirit of CapCut. Edit with keyfra
 - Projects as a zip file, to move them between devices
 
 **Only on desktop**
-- **Edit with your own AI app:** a built-in MCP server lets it read and edit your project, or learn the style of a finished one. Exports, imports and anything that uses credits need your OK first.
+- **Edit with your own AI app:** a built-in MCP server lets it read and edit your project, or learn the style of a finished one. Exports, imports and anything that uses compute points need your OK first.
 - **Version history** for projects, synced through VanVat Drive
 - **Live collaboration** on shared Drive projects, or hosted on your local network
 - Full control over the export, with an FFmpeg command you can change

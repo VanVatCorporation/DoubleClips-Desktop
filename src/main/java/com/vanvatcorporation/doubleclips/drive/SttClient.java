@@ -75,6 +75,8 @@ public final class SttClient {
     public static final class Me {
         public String planName = "";
         public double creditsUsed, creditsLimit;
+        /** What usage credits can pay on top of the daily limit. */
+        public double creditsExtra;
         public Instant resetsAt;
         public boolean ready, translateReady;
         public long maxUploadBytes;
@@ -82,7 +84,7 @@ public final class SttClient {
         public double creditsPerAudioMinute, minBilledSeconds, autoDetectSurchargeCredits, wordTimestampsMultiplier = 1;
         public double translateCreditsPerAudioMinute;
 
-        public double remaining() { return Math.max(0, creditsLimit - creditsUsed); }
+        public double remaining() { return Math.max(0, creditsLimit - creditsUsed) + creditsExtra; }
     }
 
     public static final class Language {
@@ -178,6 +180,7 @@ public final class SttClient {
         if (compute != null) {
             m.creditsUsed = DriveJson.dbl(compute, "used", 0);
             m.creditsLimit = DriveJson.dbl(compute, "limit", 0);
+            m.creditsExtra = DriveJson.dbl(compute, "extra", 0);
             m.resetsAt = DriveJson.date(compute, "resetsAt");
         }
         m.ready = DriveJson.bool(o, "ready");

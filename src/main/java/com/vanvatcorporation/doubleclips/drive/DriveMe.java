@@ -24,6 +24,8 @@ public final class DriveMe {
     /** Account-wide compute credits shared with every Van Vat service; {@code hasCompute} false when absent. */
     public final boolean hasCompute;
     public final double computeUsed, computeLimit;
+    /** What usage credits can pay on top of the daily limits (0 with automatic spending off, or from older servers). */
+    public final long uploadExtra, downloadExtra;
 
     /** Image thumbnails in the lists: on unless the account turned them off (shared with the web and the Drive apps). */
     public final boolean previewThumbnails;
@@ -61,6 +63,8 @@ public final class DriveMe {
         hasCompute = usage != null && usage.has("computeLimit") && !usage.get("computeLimit").isJsonNull();
         computeUsed = DriveJson.dbl(usage, "computeUsed", 0);
         computeLimit = DriveJson.dbl(usage, "computeLimit", 0);
+        uploadExtra = DriveJson.lng(usage, "uploadExtra", 0);
+        downloadExtra = DriveJson.lng(usage, "downloadExtra", 0);
     }
 
     /** True when the user must accept the current Terms of Service / Privacy Policy before using Drive. */
@@ -68,9 +72,9 @@ public final class DriveMe {
 
     public long freeBytes() { return Math.max(0, quotaBytes - usedBytes); }
 
-    /** Room left in today's upload allowance (unlimited when the server did not say). */
-    public long uploadFree() { return hasUsage ? Math.max(0, uploadLimit - uploadedBytes) : Long.MAX_VALUE; }
+    /** Room left in today's upload allowance, with what usage credits can pay on top (unlimited when the server did not say). */
+    public long uploadFree() { return hasUsage ? Math.max(0, uploadLimit - uploadedBytes) + uploadExtra : Long.MAX_VALUE; }
 
-    /** Room left in today's download allowance (unlimited when the server did not say). */
-    public long downloadFree() { return hasUsage ? Math.max(0, downloadLimit - downloadedBytes) : Long.MAX_VALUE; }
+    /** Room left in today's download allowance, with what usage credits can pay on top (unlimited when the server did not say). */
+    public long downloadFree() { return hasUsage ? Math.max(0, downloadLimit - downloadedBytes) + downloadExtra : Long.MAX_VALUE; }
 }

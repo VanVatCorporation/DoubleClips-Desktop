@@ -74,7 +74,7 @@ public final class Snap {
     }
 
     /** What belongs to the computer, not to the project: never versioned, never sent to anybody. */
-    private static final java.util.Set<String> LOCAL_SETTINGS = java.util.Set.of("useHardwareAccel", "clipCap", "renderEngine", "renderEngineChosen", "exportFormat", "exportGifSize");
+    private static final java.util.Set<String> LOCAL_SETTINGS = java.util.Set.of("useHardwareAccel", "clipCap", "renderEngine", "renderEngineChosen", "exportFormat", "exportGifSize", "exportOpticalFlow", "exportOpticalFlowFps");
 
     /** The project's video settings (project.settings: canvas, frame rate, quality) without this computer's own choices. */
     public static JsonObject settingsOf(VideoSettings settings) {

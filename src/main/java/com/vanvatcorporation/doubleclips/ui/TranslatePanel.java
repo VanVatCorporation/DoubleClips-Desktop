@@ -138,7 +138,7 @@ public final class TranslatePanel extends VBox {
         help.setMaxSize(18, 18);
         help.setStyle("-fx-border-color: -color-fg-muted; -fx-border-radius: 9; -fx-background-radius: 9; -fx-font-size: 11px;"
                 + " -fx-text-fill: -color-fg-muted; -fx-cursor: hand;");
-        Tooltip helpTip = new Tooltip(I18n.t("Computing quota: translation spends compute credits from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more."));
+        Tooltip helpTip = new Tooltip(I18n.t("Computing quota: translation spends compute points from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more."));
         helpTip.setWrapText(true);
         helpTip.setMaxWidth(280);
         helpTip.setShowDelay(javafx.util.Duration.millis(80));
@@ -265,7 +265,7 @@ public final class TranslatePanel extends VBox {
         if (m != null) {
             quotaBar.setProgress(m.creditsLimit > 0 ? Math.min(1, m.creditsUsed / m.creditsLimit) : 0);
             QuotaUi.applyTone(quotaBar, m.creditsUsed, m.creditsLimit);
-            quotaText.setText(QuotaUi.credits(m.remaining()) + " " + I18n.t("credits left"));
+            quotaText.setText(QuotaUi.credits(m.remaining()) + " " + I18n.t("points left"));
         } else {
             quotaBar.setProgress(0);
             quotaText.setText(signedIn ? I18n.t("Checking quota…") : "");
@@ -282,7 +282,7 @@ public final class TranslatePanel extends VBox {
         if (m != null && !plan.texts.isEmpty()) {
             double estimate = m.estimate(plan.chars);
             boolean over = estimate > m.remaining();
-            cost.setText("≈ " + QuotaUi.credits(Math.ceil(estimate * 10) / 10.0) + " " + I18n.t("credits"));
+            cost.setText("≈ " + QuotaUi.credits(Math.ceil(estimate * 10) / 10.0) + " " + I18n.t("points"));
             cost.setStyle("-fx-font-size: 11px;" + (over ? " -fx-text-fill: #e5534b;" : ""));
         } else {
             cost.setText("");
@@ -427,12 +427,12 @@ public final class TranslatePanel extends VBox {
 
     private String quotaMessage(SttClient.SttError q) {
         if (!q.fitsOnAnotherDay) {
-            return String.format(I18n.t("This needs about %s credits, more than the %s your plan allows in one day. Select less text, or get more resources."),
+            return String.format(I18n.t("This needs about %s points, more than the %s your plan allows in one day. Select less text, or get more resources."),
                     QuotaUi.credits(q.neededCredits), QuotaUi.credits(q.dailyLimitCredits));
         }
         String when = q.resetsAt == null ? "" : " " + String.format(I18n.t("It refills %s."),
                 DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(q.resetsAt));
-        return String.format(I18n.t("This needs about %s credits and you have %s left today."),
+        return String.format(I18n.t("This needs about %s points and you have %s left today."),
                 QuotaUi.credits(q.neededCredits), QuotaUi.credits(q.remainingCredits)) + when;
     }
 
@@ -467,7 +467,7 @@ public final class TranslatePanel extends VBox {
                     made.addAll(newText.keySet());
                 }
                 message = String.format(I18n.t("%d text clips translated"), newText.size())
-                        + (charged > 0 ? " • " + QuotaUi.credits(charged) + " " + I18n.t("credits") : "");
+                        + (charged > 0 ? " • " + QuotaUi.credits(charged) + " " + I18n.t("points") : "");
                 if (failure != null) message += "\n" + failure + " " + I18n.t("The rest was not translated.");
                 else if (canceled) message += "\n" + I18n.t("Canceled before the end: the rest was not translated.");
                 if (plan.tooLong > 0) message += "\n" + String.format(I18n.t("%d texts were too long to translate and were left as they are."), plan.tooLong);

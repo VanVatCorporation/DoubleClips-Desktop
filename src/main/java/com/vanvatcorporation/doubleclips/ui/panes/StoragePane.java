@@ -7,6 +7,7 @@ import com.vanvatcorporation.doubleclips.constants.Constants;
 import com.vanvatcorporation.doubleclips.data.ProjectRepository;
 import com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive;
 import com.vanvatcorporation.doubleclips.drive.DriveError;
+import com.vanvatcorporation.doubleclips.drive.DriveClient;
 import com.vanvatcorporation.doubleclips.drive.DriveMe;
 import com.vanvatcorporation.doubleclips.drive.DriveNode;
 import com.vanvatcorporation.doubleclips.drive.OpenEditzClient;
@@ -31,6 +32,7 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
@@ -90,6 +92,7 @@ public class StoragePane extends VBox {
     private final ObservableList<DriveNode> items = FXCollections.observableArrayList();
     private final AtomicInteger loadSeq = new AtomicInteger();
     private DriveMe me;
+    private DriveClient.Credits credits;                               // null = not known (offline, or an older server)
     private final BooleanProperty signedIn = new SimpleBooleanProperty(false);
 
     // ui
@@ -99,6 +102,9 @@ public class StoragePane extends VBox {
     private final ProgressBar quotaBar = new ProgressBar(0);
     private final Label quotaLabel = new Label();
     private final VBox usageBox = new VBox(10);
+    private final Label creditsLabel = new Label();
+    private final CheckBox autoSpend = new CheckBox(I18n.t("Spend credits automatically"));
+    private final VBox creditsBox = new VBox(6);
     private final com.vanvatcorporation.doubleclips.ui.components.PlanLogo planLogo = new com.vanvatcorporation.doubleclips.ui.components.PlanLogo(18);
     private final VBox uploadRows = new VBox(8);
     private final VBox uploadsBox = new VBox(8);
@@ -157,7 +163,14 @@ public class StoragePane extends VBox {
         quotaBar.getStyleClass().add("storage-bar");
         quotaBar.setMaxWidth(Double.MAX_VALUE);
         // Minimalist: only the storage bar shows; the arrow slides the plan, daily limits and upgrade link open.
-        VBox quotaDetails = new VBox(10, planLogo, usageBox, QuotaUi.moreResourcesLink());
+        creditsLabel.getStyleClass().add("storage-section-title");
+        Label creditsNote = new Label(I18n.t("Over a daily limit, work goes on and is paid with your usage credits. Off: it stops until the next day."));
+        creditsNote.getStyleClass().add("storage-meta");
+        creditsNote.setWrapText(true);
+        autoSpend.setOnAction(e -> saveAutoSpend(autoSpend.isSelected()));
+        creditsBox.getChildren().addAll(creditsLabel, autoSpend, creditsNote);
+        renderCredits();
+        VBox quotaDetails = new VBox(10, planLogo, usageBox, creditsBox, QuotaUi.moreResourcesLink());
         javafx.scene.control.Button quotaArrow = QuotaUi.collapseArrow(quotaDetails);
         VBox quotaCard = new VBox(10, new HBox(8, quotaTitle, quotaSpacer, quotaLabel, quotaArrow), quotaBar, quotaDetails);
         quotaCard.getStyleClass().add("storage-card");
@@ -221,6 +234,8 @@ public class StoragePane extends VBox {
             trail.clear();
             items.clear();
             me = null;
+            credits = null;
+            renderCredits();
             clearMessage();
             reload();
         });
@@ -292,6 +307,7 @@ public class StoragePane extends VBox {
             setEmptyText(I18n.t("Nothing here yet"), I18n.t("Back up a project or upload files and they show up here."));
             renderQuota();
             clearMessage();
+            loadCredits();
         }, err -> {
             if (seq != loadSeq.get()) return;
             setEmptyText(I18n.t("Couldn't load this folder"), "");
@@ -316,9 +332,48 @@ public class StoragePane extends VBox {
             usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: \u2191 %s / %s", ProjectBackup.formatBytes(me.uploadedBytes), ProjectBackup.formatBytes(me.uploadLimit)), me.uploadedBytes, me.uploadLimit));
             usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: \u2193 %s / %s", ProjectBackup.formatBytes(me.downloadedBytes), ProjectBackup.formatBytes(me.downloadLimit)), me.downloadedBytes, me.downloadLimit));
             if (me.hasCompute) {
-                usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: compute %s / %s credits", QuotaUi.credits(me.computeUsed), QuotaUi.credits(me.computeLimit)), me.computeUsed, me.computeLimit));
+                usageBox.getChildren().add(QuotaUi.usageRow(I18n.f("Today: compute %s / %s points", QuotaUi.credits(me.computeUsed), QuotaUi.credits(me.computeLimit)), me.computeUsed, me.computeLimit));
             }
         }
+    }
+
+    // ---- usage credits: shown to people who have some, never sold here
+
+    private void loadCredits() {
+        final int seq = loadSeq.get();
+        background(() -> {
+            try { return DoubleClipsDrive.client.credits(); } catch (IOException e) { return null; }       // offline, or an older server
+        }, fresh -> {
+            if (seq != loadSeq.get()) return;
+            credits = fresh;
+            renderCredits();
+        }, err -> {});
+    }
+
+    private void saveAutoSpend(boolean on) {
+        autoSpend.setDisable(true);
+        background(() -> {
+            DoubleClipsDrive.client.setAutoSpend(on);
+            return DoubleClipsDrive.client.me();                       // what is left today changes with the switch
+        }, fresh -> {
+            autoSpend.setDisable(false);
+            me = fresh;
+            renderQuota();
+            loadCredits();
+        }, err -> {
+            autoSpend.setDisable(false);
+            handle(err);
+            loadCredits();
+        });
+    }
+
+    private void renderCredits() {
+        boolean show = credits != null && credits.balance() > 0;
+        creditsBox.setManaged(show);
+        creditsBox.setVisible(show);
+        if (!show) return;
+        creditsLabel.setText(I18n.t("Usage credits") + ": " + java.text.NumberFormat.getIntegerInstance().format((long) credits.balance()));
+        autoSpend.setSelected(credits.autoSpend());
     }
 
     private void renderBreadcrumb() {

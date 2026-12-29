@@ -3,6 +3,8 @@ package com.vanvatcorporation.doubleclips.ui;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.ExportEstimate;
 import com.vanvatcorporation.doubleclips.ExportFormat;
+import com.vanvatcorporation.doubleclips.ExportSmoothing;
+import com.vanvatcorporation.doubleclips.ExportSteps;
 import javafx.scene.layout.GridPane;
 
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
@@ -50,7 +52,8 @@ import com.vanvatcorporation.doubleclips.constants.Constants;
 
 
 /**
- * Desktop equivalent of Android's ExportActivity.
+ * Desktop equivalent of Android's ExportActivity. Two layouts (Settings): "Overhaul", the two cards of {@link ExportCards}, and
+ * "Legacy", described here. Both export the same way, and closing the window stops a running export.
  * <p>
  * Sections:
  *  - Top bar   : back, settings (video properties), export-as-template, export
@@ -84,11 +87,29 @@ public class ExportWindow extends Stage {
 
     // ── Action buttons ────────────────────────────────────────────────────────
     private final Button exportButton = new Button(I18n.t("Export"));
+    /** Only there while an export runs. */
+    private final Button cancelButton = new Button(I18n.t("Cancel export"));
     /** Ticked: the export becomes a template instead of a file (its preview is always an .mp4). Not remembered. */
     private final CheckBox exportAsTemplateCheckBox = new CheckBox(I18n.t("Export as Template"));
 
+    // ── Optical flow for the whole video ──────────────────────────────────────
+    private final CheckBox opticalFlowCheckBox = new CheckBox();
+    private final TextField opticalFlowFps = new TextField();
+    private final HBox opticalFlowRow = new HBox(10, opticalFlowCheckBox, opticalFlowFps, new Label(I18n.t("fps")));
+
+    // ── Overhaul layout ───────────────────────────────────────────────────────
+    /** Null in the Legacy layout. */
+    private ExportCards cards;
+    /** The running (or last) export's tasks. */
+    private ExportSteps steps = new ExportSteps(ExportSteps.Step.RENDER);
+    /** Why the last export failed, in a line or two. */
+    private String failure;
+
     // ── State ─────────────────────────────────────────────────────────────────
     private boolean isExporting = false;
+    /** The running export was asked to stop. Read by its threads. */
+    private volatile boolean cancelRequested = false;
+    private long exportStartedAt;
     /** The window's content, and the login over it. */
     private final StackPane windowRoot = new StackPane();
 
@@ -122,17 +143,33 @@ public class ExportWindow extends Stage {
         setTitle(I18n.f("Export — %s", project.getProjectTitle()));
         initOwner(owner);
         initModality(Modality.NONE);
-        setWidth(860);
+        final boolean overhaul = com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().isExportOverhaul();
+        setWidth(overhaul ? 600 : 860);
         setHeight(720);
-        setMinWidth(640);
+        setMinWidth(overhaul ? 480 : 640);
         setMinHeight(500);
+        // However it is closed (the back arrow, its close button, the editor closing): a running export stops with it.
+        addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, e -> requestCancel());
+        buildOpticalFlowRow();
 
         // ── Root ───────────────────────────────────────────────────────────
         VBox root = new VBox(0);
         root.getStyleClass().add("export-window-root");
 
         // ── Top bar ────────────────────────────────────────────────────────
-        root.getChildren().add(buildTopBar());
+        HBox topBar = buildTopBar();        // also sets the Export button up, for both layouts
+        if (overhaul) {
+            engineRow = buildRenderEngineRow();
+            engineRow.setPadding(Insets.EMPTY);
+            buildOutputPane();
+            buildLogPane();                 // not shown: "Copy the log" reads it
+            cards = new ExportCards(this, settings);
+            VBox.setVgrow(cards, Priority.ALWAYS);
+            root.getChildren().add(cards);
+            showIn(root);
+            return;
+        }
+        root.getChildren().add(topBar);
 
         // ── Render engine choice ──────────────────────────────────────────
         engineRow = buildRenderEngineRow();
@@ -161,7 +198,10 @@ public class ExportWindow extends Stage {
         scroll.setContent(body);
         root.getChildren().add(scroll);
 
-        // ── Scene ──────────────────────────────────────────────────────────
+        showIn(root);
+    }
+
+    private void showIn(VBox root) {
         refreshOutputSummary();
         focusedProperty().addListener((obs, was, focused) -> { if (focused) refreshOutputSummary(); });
 
@@ -170,6 +210,92 @@ public class ExportWindow extends Stage {
         scene.getStylesheets().add(
                 DoubleClipsDesktop.class.getResource("/style.css").toExternalForm());
         setScene(scene);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  What the Overhaul layout uses
+    // ─────────────────────────────────────────────────────────────────────────
+
+    Button exportButton() { return exportButton; }
+    javafx.scene.Node formatChoice() { return exportAsTemplateCheckBox.isSelected() ? new Label(ExportFormat.MP4.label) : formatBox; }
+    javafx.scene.Node gifSizeChoice() { return gifSizeBox; }
+    javafx.scene.Node templateChoice() { return exportAsTemplateCheckBox; }
+    javafx.scene.Node engineChoice() { return engineRow; }
+    javafx.scene.Node opticalFlowChoice() { return opticalFlowRow; }
+    ExportFormat exportFormat() { return exportAsTemplateCheckBox.isSelected() ? ExportFormat.MP4 : chosenFormat(); }
+    String logText() { return logTextArea.getText(); }
+
+    /** "0:42, about 12 MB", and the note about the format when there is one. */
+    String outputLine() {
+        String note = outputEstimateNote.getText();
+        return outputDuration.getText() + "  \u00B7  " + outputEstimate.getText() + (note.isEmpty() ? "" : "\n" + note);
+    }
+
+    /** Changes the project's video settings, saves them and tells the editor underneath when something it shows is different. */
+    void changeSettings(Runnable change) {
+        int w = settings.videoWidth, h = settings.videoHeight, fps = settings.frameRate;
+        String before = settingsKey();
+        change.run();
+        if (!before.equals(settingsKey())) {
+            ProjectRepository.getInstance().saveVideoSettings(project, settings);
+            boolean size = w != settings.videoWidth || h != settings.videoHeight, rate = fps != settings.frameRate;
+            if (getOwner() instanceof EditorWindow editor) editor.onVideoSettingsChanged(new VideoSettingsDialog.Change(size, rate, !size && !rate));
+        }
+        refreshOutputSummary();
+    }
+
+    private String settingsKey() {
+        return settings.videoWidth + "," + settings.videoHeight + "," + settings.frameRate + "," + settings.bitrate + "," + settings.crf + ","
+                + settings.clipCap + "," + settings.preset + "," + settings.tune + "," + settings.useHardwareAccel + "," + settings.isStretchToFull + ","
+                + settings.exportOpticalFlow + "," + settings.exportOpticalFlowFps;
+    }
+
+    /** The switch and the frame rate the whole video ends up with, in both layouts. */
+    private void buildOpticalFlowRow() {
+        opticalFlowCheckBox.setId("export-optical-flow");
+        opticalFlowFps.setId("export-optical-flow-fps");
+        opticalFlowRow.setAlignment(Pos.CENTER_LEFT);
+        opticalFlowFps.setPrefWidth(70);
+        opticalFlowCheckBox.setSelected(settings.exportOpticalFlow);
+        opticalFlowFps.setText(String.valueOf(ExportSmoothing.fps(settings.exportOpticalFlowFps)));
+        for (int i = 1; i < 3; i++) opticalFlowRow.getChildren().get(i).visibleProperty().bind(opticalFlowCheckBox.selectedProperty());
+        opticalFlowCheckBox.setTooltip(new Tooltip(I18n.t("Makes the frames in between for the whole video. This frame rate is the one the file gets.")));
+        opticalFlowCheckBox.selectedProperty().addListener((obs, was, now) -> changeSettings(() -> settings.exportOpticalFlow = now));
+        opticalFlowFps.setOnAction(e -> commitOpticalFlow());
+        opticalFlowFps.focusedProperty().addListener((obs, was, now) -> { if (!now) commitOpticalFlow(); });
+    }
+
+    private void commitOpticalFlow() {
+        int typed = ExportCards.parse(opticalFlowFps, 0);
+        int fps = typed > 0 ? typed : ExportSmoothing.fps(settings.exportOpticalFlowFps);
+        opticalFlowFps.setText(String.valueOf(fps));
+        if (fps != ExportSmoothing.fps(settings.exportOpticalFlowFps)) changeSettings(() -> settings.exportOpticalFlowFps = fps);
+    }
+
+    private boolean smooths(ExportFormat format, boolean asTemplate) {
+        return ExportSmoothing.applies(settings.exportOpticalFlow, settings.exportOpticalFlowFps, settings.getFrameRate(), format, asTemplate);
+    }
+
+    /** The frame rate of the finished file. */
+    private int finalFrameRate(ExportFormat format, boolean asTemplate) {
+        return smooths(format, asTemplate) ? ExportSmoothing.fps(settings.exportOpticalFlowFps) : settings.getFrameRate();
+    }
+
+    /** Where the export is, from any thread. {@code numbers} is what the step can count ("" = nothing). */
+    private void stepAt(ExportSteps.Step step, double done, String numbers) {
+        Platform.runLater(() -> {
+            if (!isExporting) return;
+            steps.at(step, done);
+            if (steps.count() > 1) {
+                globalProgressBar.setProgress(steps.total());
+                globalStatusLabel.setText(I18n.f("Remaining Task: %d/%d", steps.current() + 1, steps.count()));
+            }
+            if (cards != null && !cancelRequested) cards.update(numbers);
+        });
+    }
+
+    private static String frames(int frame, long total, float fps) {
+        return frame + "/" + total + " " + I18n.t("frames") + (fps > 0 ? " \u00B7 " + Math.round(fps) + " " + I18n.t("frames per second") : "");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -204,6 +330,8 @@ public class ExportWindow extends Stage {
         exportButton.setGraphic(new FontIcon(MaterialDesignU.UPLOAD_OUTLINE));
         exportButton.getStyleClass().add("export-button");
         exportButton.setOnAction(e -> {
+            commitOpticalFlow();
+            if (cards != null) cards.commit();
             if (!exportAsTemplateCheckBox.isSelected()) {
                 exportClipViaChosenEngine(false);
                 return;
@@ -222,7 +350,11 @@ public class ExportWindow extends Stage {
             exportClipViaChosenEngine(true);
         });
 
-        bar.getChildren().addAll(backBtn, settingsBtn, title, spacer, exportButton);
+        cancelButton.setVisible(false);
+        cancelButton.managedProperty().bind(cancelButton.visibleProperty());
+        cancelButton.setOnAction(e -> requestCancel());
+
+        bar.getChildren().addAll(backBtn, settingsBtn, title, spacer, cancelButton, exportButton);
         return bar;
     }
 
@@ -271,6 +403,7 @@ public class ExportWindow extends Stage {
             if (newToggle == null) return;
             settings.setRenderEngine((String) newToggle.getUserData());
             ProjectRepository.getInstance().saveVideoSettings(project, settings);
+            if (cards != null) refreshOutputSummary();
         });
 
         row.getChildren().addAll(ffmpegEngineRadio, openGlEngineRadio);
@@ -365,7 +498,12 @@ public class ExportWindow extends Stage {
     private void exportClipViaOpenGl(boolean exportAsTemplate) {
 
         if (isExporting) return;
-        startExportRendering();
+        final ExportFormat format = exportAsTemplate ? ExportFormat.MP4 : chosenFormat();
+        final boolean smooth = smooths(format, exportAsTemplate);
+        final int finalFps = finalFrameRate(format, exportAsTemplate);
+        final VideoSettings chosen = settings;
+        startExportRendering(new ExportSteps(reversedClips() ? ExportSteps.Step.PREPARE : null, ExportSteps.Step.RENDER,
+                smooth ? ExportSteps.Step.SMOOTH : null, format.hasSound() ? ExportSteps.Step.SOUND : null, ExportSteps.Step.FINISH));
         appendLog("\n>>> STARTING OPENGL EXPORT <<<");
 
         int width = settings.getRenderVideoWidth(false);
@@ -374,21 +512,17 @@ public class ExportWindow extends Stage {
 
         String videoOnlyPath = IOHelper.CombinePath(project.getProjectPath(), "opengl_video_only_tmp.mp4");
         String audioOnlyPath = IOHelper.CombinePath(project.getProjectPath(), "opengl_audio_only_tmp.m4a");
-        final ExportFormat format = exportAsTemplate ? ExportFormat.MP4 : chosenFormat();
+        final String smoothPath = IOHelper.CombinePath(project.getProjectPath(), "opengl_smooth_tmp.mp4");
         String finalPath = format.fileIn(project.getProjectPath()).getPath();
-
-        // Closing the window is the only cancel this screen has: without this the
-        // worker process would keep rendering (and holding the GPU) with nobody watching.
-        setOnCloseRequest(e -> {
-            OpenGLEditNative running = activeOpenGlExport;
-            if (running != null) running.cancel();
-        });
 
         Thread worker = new Thread(() -> {
             // Identity-keyed (Clip has no equals); filled by the reversed-clip pre-pass below.
             final java.util.Map<Clip, String> reversedClipPaths = new java.util.IdentityHashMap<>();
             final OpenGLEditNative gl = new OpenGLEditNative();
             activeOpenGlExport = gl;
+            gl.showFrames(cards != null && com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().isExportShowsFrames());
+            final ExportSteps.Step[] pass = {ExportSteps.Step.RENDER};      // which of the two GPU passes is running
+            if (cancelRequested) gl.cancel();       // asked before this thread got here
             // The sound is decoded while the video renders (a long recording takes as long as the video itself).
             final java.util.concurrent.atomic.AtomicBoolean audioUnwanted = new java.util.concurrent.atomic.AtomicBoolean();
             java.util.concurrent.Future<com.vanvatcorporation.doubleclips.ExportAudioSources.Result> audioDecode = null;
@@ -402,6 +536,11 @@ public class ExportWindow extends Stage {
                         Platform.runLater(() -> {
                             if (logCheckBox.isSelected()) appendLog("OpenGL: " + message);
                         });
+                    }
+
+                    @Override
+                    public void onFrame(byte[] jpeg) {
+                        Platform.runLater(() -> { if (cards != null) cards.frame(jpeg); });
                     }
 
                     @Override
@@ -421,11 +560,13 @@ public class ExportWindow extends Stage {
 
                         final String fpsStr = String.format(java.util.Locale.US, "%.2f", fps);
                         final String percentStr = String.format(java.util.Locale.US, "%.1f", percent);
+                        final ExportSteps.Step step = pass[0];
+                        stepAt(step, fraction, frames(frameIndex, totalFrames, fps));
                         Platform.runLater(() -> {
-                            taskProgressBar.setProgress(fraction * 0.85);
+                            taskProgressBar.setProgress(!smooth ? fraction * 0.85 : step == ExportSteps.Step.RENDER ? fraction * 0.45 : 0.45 + fraction * 0.4);
                             taskStatusLabel.setText(
                                     new StringBuilder()
-                                            .append(I18n.t("Compositing Video (OpenGL)")).append("...")
+                                            .append(I18n.t(step == ExportSteps.Step.SMOOTH ? "Optical flow" : "Compositing Video (OpenGL)")).append("...")
                                             .append(" (")
                                             .append(frameIndex)
                                             .append("/")
@@ -457,8 +598,17 @@ public class ExportWindow extends Stage {
                         () -> gl.isCancelled() || audioUnwanted.get(),
                         msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
                 Platform.runLater(() -> taskStatusLabel.setText(I18n.t("Compositing video (OpenGL)…")));
-                gl.exportTimeline(timeline, settings, project.getProjectPath(), width, height, frameRate, videoOnlyPath,
+                stepAt(ExportSteps.Step.RENDER, 0, "");
+                gl.exportTimeline(timeline, smooth ? chosen.forIntermediate() : chosen, project.getProjectPath(), width, height, frameRate, videoOnlyPath,
                         reversedClipPaths, listener);
+                if (smooth && !gl.isCancelled()) {
+                    pass[0] = ExportSteps.Step.SMOOTH;
+                    lastFrameIndex[0] = 0;
+                    lastProgressTimeMs[0] = System.currentTimeMillis();
+                    stepAt(ExportSteps.Step.SMOOTH, 0, "");
+                    gl.smoothVideo(videoOnlyPath, timeline.duration, chosen, project.getProjectPath(), width, height, finalFps, smoothPath, listener);
+                    if (!gl.isCancelled()) Files.move(Path.of(smoothPath), Path.of(videoOnlyPath), StandardCopyOption.REPLACE_EXISTING);
+                }
 
                 if (gl.isCancelled()) {
                     cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
@@ -485,6 +635,7 @@ public class ExportWindow extends Stage {
                     taskStatusLabel.setText(I18n.t("Mixing audio…"));
                     appendLog("OpenGL: mixing audio (native)...");
                 });
+                stepAt(ExportSteps.Step.SOUND, 0, "");
                 final com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources = audioDecode.get();
                 audioDecode = null;                     // its files are deleted below, not in the finally
                 final java.io.File mixWav = new java.io.File(IOHelper.CombinePath(project.getProjectPath(), "opengl_audio_only_tmp.wav"));
@@ -492,7 +643,7 @@ public class ExportWindow extends Stage {
                 if (!gl.isCancelled() && !sources.paths.isEmpty()) {
                     mixed = com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.renderMix(timeline, sources.paths,
                             timeline.duration, mixWav,
-                            fraction -> Platform.runLater(() -> taskProgressBar.setProgress(0.88 + 0.04 * fraction)),
+                            fraction -> { stepAt(ExportSteps.Step.SOUND, fraction, ""); Platform.runLater(() -> taskProgressBar.setProgress(0.88 + 0.04 * fraction)); },
                             gl::isCancelled,
                             msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); }));
                 }
@@ -516,8 +667,9 @@ public class ExportWindow extends Stage {
                     taskStatusLabel.setText(I18n.t("Finalizing…"));
                     appendLog("OpenGL: muxing...");
                 });
-                String muxCmd = format.muxCommand(videoOnlyPath, mixed ? mixWav.getPath() : null, finalPath, settings.getFrameRate());
-                FFmpegEdit.runAnyCommand(muxCmd, "OpenGL export — mux",
+                stepAt(ExportSteps.Step.FINISH, 0, "");
+                String muxCmd = format.muxCommand(videoOnlyPath, mixed ? mixWav.getPath() : null, finalPath, finalFps);
+                runFfmpeg(muxCmd, "OpenGL export — mux",
                         () -> {
                             mixWav.delete();
                             cleanupOpenGlTemp(videoOnlyPath, audioOnlyPath, reversedClipPaths);
@@ -549,10 +701,12 @@ public class ExportWindow extends Stage {
                         + "----------------------------------";
                 Platform.runLater(() -> {
                     appendLog(detail);
+                    failure = advice == null ? firstLine(e.getMessage()) : advice.summary + " " + advice.fix;
                     failOpenGlExport();
-                    if (advice != null) showOpenGlFailureAdvice(advice);
+                    if (advice != null && cards == null) showOpenGlFailureAdvice(advice);
                 });
             } finally {
+                deleteQuietly(smoothPath);
                 activeOpenGlExport = null;
                 if (audioDecode != null) {              // the video failed or was cancelled: stop the decode and delete what it made
                     audioUnwanted.set(true);
@@ -578,12 +732,16 @@ public class ExportWindow extends Stage {
             taskProgressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
             taskStatusLabel.setText(I18n.t("Finalizing…"));
         });
-        FFmpegEdit.runAnyCommand(command, taskName, onDone, onFail,
+        stepAt(ExportSteps.Step.FINISH, 0, "");
+        runFfmpeg(command, taskName, onDone, onFail,
                 log -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(log); }),
                 stats -> Platform.runLater(() -> {
                     double seconds = timeline.duration;
-                    if (isExporting && seconds > 0 && stats.getTimeInMs() > 0)
-                        taskProgressBar.setProgress(Math.min(1, stats.getTimeInMs() / 1000.0 / seconds));
+                    if (isExporting && seconds > 0 && stats.getTimeInMs() > 0) {
+                        double done = Math.min(1, stats.getTimeInMs() / 1000.0 / seconds);
+                        taskProgressBar.setProgress(done);
+                        stepAt(ExportSteps.Step.FINISH, done, "");
+                    }
                     showRemainingTasks();
                 }));
     }
@@ -617,23 +775,22 @@ public class ExportWindow extends Stage {
     /** MP3 / M4A / WAV: the project's sound, mixed as in the preview. No picture is rendered, so the engine doesn't matter. */
     private void exportSoundOnly(ExportFormat format) {
         if (isExporting) return;
-        startExportRendering();
+        startExportRendering(new ExportSteps(ExportSteps.Step.SOUND, format == ExportFormat.WAV ? null : ExportSteps.Step.FINISH));
         appendLog("\n>>> STARTING SOUND EXPORT <<<");
         final File out = format.fileIn(project.getProjectPath());
         final File mix = new File(project.getProjectPath(), "export_sound_only_tmp.wav");
-        final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
-        setOnCloseRequest(e -> closed.set(true));
 
         Thread worker = new Thread(() -> {
             com.vanvatcorporation.doubleclips.ExportAudioSources.Result sources = null;
             try {
                 java.util.function.Consumer<String> log = msg -> Platform.runLater(() -> { if (logCheckBox.isSelected()) appendLog(msg); });
                 Platform.runLater(() -> taskStatusLabel.setText(I18n.t("Mixing audio…")));
-                sources = com.vanvatcorporation.doubleclips.ExportAudioSources.prepare(timeline, project, closed::get, log);
-                boolean mixed = !closed.get() && !sources.paths.isEmpty()
+                sources = com.vanvatcorporation.doubleclips.ExportAudioSources.prepare(timeline, project, () -> cancelRequested, log);
+                boolean mixed = !cancelRequested && !sources.paths.isEmpty()
                         && com.vanvatcorporation.doubleclips.ui.renderer.AudioEngine.renderMix(timeline, sources.paths, timeline.duration, mix,
-                                fraction -> Platform.runLater(() -> taskProgressBar.setProgress(fraction)), closed::get, log);
-                if (closed.get()) {
+                                fraction -> { stepAt(ExportSteps.Step.SOUND, fraction, ""); Platform.runLater(() -> taskProgressBar.setProgress(fraction)); },
+                                () -> cancelRequested, log);
+                if (cancelRequested) {
                     mix.delete();
                     Platform.runLater(this::cancelOpenGlExport);
                     return;
@@ -664,6 +821,7 @@ public class ExportWindow extends Stage {
             } catch (Exception e) {
                 mix.delete();
                 Platform.runLater(() -> {
+                    failure = firstLine(e.getMessage());
                     appendLog("Sound export failed: " + e.getMessage());
                     failOpenGlExport();
                 });
@@ -727,6 +885,7 @@ public class ExportWindow extends Stage {
         strPreviewFiles.add(preview.getAbsolutePath());
 
         finishExportRendering();
+        if (cards != null) cards.succeeded(null);
         taskStatusLabel.setText(I18n.t("Export Completed! ✓"));
         taskProgressBar.setProgress(1.0);
         appendLog("\n>>> EXPORT FINISHED SUCCESSFULLY <<<");
@@ -748,9 +907,15 @@ public class ExportWindow extends Stage {
         finishExportRendering();
         taskStatusLabel.setText(I18n.t("Export Failed ✗"));
         appendLog("\n>>> TEMPLATE EXPORT FAILED <<<");
+        if (cards != null) cards.stopped(false, null);
     }
 
     private void finishOpenGlExportSuccess(String finalPath, boolean asTemplate) {
+        if (cancelRequested) {          // the window was closed while the last command was ending
+            deleteQuietly(finalPath);
+            cancelOpenGlExport();
+            return;
+        }
 
         if (asTemplate) {
             finishTemplateExport();
@@ -781,6 +946,10 @@ public class ExportWindow extends Stage {
             }
 
             tellEnded(shownPath.equals(finalPath) ? "saved in the project" : "saved");
+            if (cards != null) {        // the card says it, without another window
+                cards.succeeded(new File(shownPath));
+                return;
+            }
             Alert alert = new Alert(Alert.AlertType.INFORMATION);
             alert.initOwner(this);
             alert.setTitle(I18n.t("Export Complete"));
@@ -810,9 +979,11 @@ public class ExportWindow extends Stage {
     }
 
     private void failOpenGlExport() {
+        if (cancelRequested) { cancelOpenGlExport(); return; }     // its command was stopped, that is no failure
         finishExportRendering();
         taskStatusLabel.setText(I18n.t("Export Failed ✗"));
         appendLog("\n>>> EXPORT FAILED <<<");
+        if (cards != null) cards.stopped(false, failure);
         tellEnded("failed");
     }
 
@@ -821,6 +992,7 @@ public class ExportWindow extends Stage {
         taskStatusLabel.setText(I18n.t("Export Cancelled"));
         taskProgressBar.setProgress(0);
         appendLog("\n>>> EXPORT CANCELLED <<<");
+        if (cards != null) cards.stopped(true, null);
         tellEnded("cancelled");
     }
 
@@ -874,6 +1046,7 @@ public class ExportWindow extends Stage {
         row = addOutputRow(outputGrid, row, new Label(I18n.t("Format")),
                 exportAsTemplateCheckBox.isSelected() ? new Label(format.label) : formatBox);
         if (format.isGif()) row = addOutputRow(outputGrid, row, new Label(I18n.t("Size")), gifSizeBox);
+        if (format.isVideo() && !exportAsTemplateCheckBox.isSelected()) row = addOutputRow(outputGrid, row, new Label(I18n.t("Optical flow")), opticalFlowRow);
         if (format.isVideo()) {
             row = addOutputRow(outputGrid, row, new Label(I18n.t("Resolution")), outputResolution);
             row = addOutputRow(outputGrid, row, new Label(I18n.t("Frame rate")), outputFrameRate);
@@ -950,10 +1123,11 @@ public class ExportWindow extends Stage {
         } catch (RuntimeException ignored) {
             // no way to probe the encoders: assume the software one
         }
-        ExportEstimate estimate = ExportEstimate.of(settings.videoWidth, settings.videoHeight, settings.frameRate,
+        final int fileFps = finalFrameRate(exportFormat(), exportAsTemplateCheckBox.isSelected());
+        ExportEstimate estimate = ExportEstimate.of(settings.videoWidth, settings.videoHeight, fileFps,
                 settings.getCRF(), settings.getBitrate(), hardware, timeline.duration);
         outputResolution.setText(settings.videoWidth + " \u00D7 " + settings.videoHeight);
-        outputFrameRate.setText(settings.frameRate + " fps");
+        outputFrameRate.setText(fileFps + " fps");
         outputQualityName.setText(I18n.t(hardware ? "Bitrate (HW)" : "Quality (CRF)"));
         outputQuality.setText(hardware ? settings.getBitrate() + " Mbps" : String.valueOf(settings.getCRF()));
         outputDuration.setText(ExportEstimate.formatDuration(timeline.duration));
@@ -968,12 +1142,13 @@ public class ExportWindow extends Stage {
         outputEstimateNote.setText(note.isEmpty() ? "" : I18n.t(note));
         outputEstimateNote.setManaged(!note.isEmpty());
         outputEstimateNote.setVisible(!note.isEmpty());
-        showOutputRows(format);
+        if (cards == null) showOutputRows(format);
         soundOnly.set(format.isAudioOnly());
         if (engineRow != null) engineRow.setDisable(format.isAudioOnly());      // nothing is rendered
         // the sizes in the list follow the project's
         gifSizeBox.setButtonCell(new GifSizeCell());
         gifSizeBox.setCellFactory(list -> new GifSizeCell());
+        if (cards != null) cards.refresh();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1070,7 +1245,11 @@ public class ExportWindow extends Stage {
     //  Command generation (mirrors Android generateCommand / generateTemplateCommand)
     // ─────────────────────────────────────────────────────────────────────────
 
-    private String generateCommand() {
+    private String generateCommand() { return generateCommand(false); }
+
+    private String generateCommand(boolean forTemplatePreview) {
+        final boolean opticalFlow = settings.exportOpticalFlow;
+        if (forTemplatePreview) settings.exportOpticalFlow = false;     // a template's preview keeps the project's frame rate
         try {
             FFmpegEdit.RenderSettings rs = new FFmpegEdit.RenderSettings(
                     settings, timeline, new com.vanvatcorporation.doubleclips.data.editing.Clip[0],
@@ -1080,6 +1259,8 @@ public class ExportWindow extends Stage {
         } catch (Exception e) {
             appendLog("Error generating command: " + e.getMessage());
             return "";
+        } finally {
+            settings.exportOpticalFlow = opticalFlow;
         }
     }
 
@@ -1119,14 +1300,22 @@ public class ExportWindow extends Stage {
             Platform.runLater(this::failOpenGlExport);
         };
         if (format.isGif()) makeGif(mp4.getPath(), out.getPath(), done, failed);
-        else runFinalStep(format.remuxCommand(mp4.getPath(), out.getPath(), settings.getFrameRate()), format.ext.toUpperCase(java.util.Locale.ROOT), done, failed);
+        else runFinalStep(format.remuxCommand(mp4.getPath(), out.getPath(), finalFrameRate(format, false)), format.ext.toUpperCase(java.util.Locale.ROOT), done, failed);
     }
+
+    /** The command the app wrote itself, as the text area shows it. */
+    private String generatedCommand;
 
     private void exportClip(boolean asTemplate) {
         if (isExporting) return;
 
-        if (commandTextArea.getText().isBlank())
-            commandTextArea.setText(generateCommand());
+        // Written again for every export (the settings may have changed); a command changed by hand is run as it stands.
+        String shown = commandTextArea.getText();
+        if (shown.isBlank() || shown.equals(generatedCommand)) {
+            generatedCommand = generateCommand(asTemplate);
+            commandTextArea.setText(generatedCommand);
+            generatedCommand = commandTextArea.getText();
+        }
 
         String cmd = commandTextArea.getText().replace("\n", "");
         if (cmd.isBlank()) {
@@ -1137,17 +1326,19 @@ public class ExportWindow extends Stage {
         // Rendering is done to the project folder by default (export.mp4)
 
 
-        startExportRendering();
-        setOnCloseRequest(null);       // the one of an earlier OpenGL / sound export
+        final ExportFormat format = asTemplate ? ExportFormat.MP4 : chosenFormat();
+        final int fileFps = finalFrameRate(format, asTemplate);
+        startExportRendering(new ExportSteps(ExportSteps.Step.RENDER, format == ExportFormat.MP4 ? null : ExportSteps.Step.FINISH));
 
         String[] cmdAfterSplit = cmd.split(Constants.DEFAULT_MULTI_FFMPEG_COMMAND_REGEX);
         for (int i = 0; i < cmdAfterSplit.length; i++) {
+            final int part = i, parts = cmdAfterSplit.length;
 
             appendLog("\n>>> STARTING EXPORT " + i + "/" + cmdAfterSplit.length + " <<<");
             appendLog("Binary: " + FFmpegEditNative.getFfmpegPath() + "\n");
 
             String cmdEach = cmdAfterSplit[i];
-            FFmpegEdit.runAnyCommand(
+            runFfmpeg(
                     cmdEach,
                     I18n.f("Exporting — %s", project.getProjectTitle()),
                     (i == cmdAfterSplit.length - 1 ?
@@ -1155,12 +1346,11 @@ public class ExportWindow extends Stage {
                             () -> finishFfmpegRender(asTemplate) : () -> {}),
 
                     // onFail
-                    () -> Platform.runLater(() -> {
-                        finishExportRendering();
-                        taskStatusLabel.setText(I18n.t("Export Failed ✗"));
-                        appendLog("\n>>> EXPORT FAILED <<<");
-                        tellEnded("failed");
-                    }),
+                    () -> {
+                        File partial = ExportFormat.MP4.fileIn(project.getProjectPath());
+                        if (cancelRequested && partial.lastModified() >= exportStartedAt) partial.delete();     // not a finished export of earlier
+                        Platform.runLater(this::failOpenGlExport);
+                    },
                     // onLog
                     log -> Platform.runLater(() -> {
                         if (logCheckBox.isSelected()) {
@@ -1176,9 +1366,10 @@ public class ExportWindow extends Stage {
                             double fraction = progress / 100.0;
                             taskProgressBar.setProgress(fraction);
 
-                            long totalFrames = (long) (durationMs / 1000.0 * settings.getFrameRate());
+                            long totalFrames = (long) (durationMs / 1000.0 * (part == parts - 1 ? fileFps : settings.getFrameRate()));
                             int frameNumber = stats.getVideoFrameNumber();
                             float fps = stats.getVideoFps();
+                            stepAt(ExportSteps.Step.RENDER, (part + fraction) / parts, frames(frameNumber, totalFrames, fps));
                             String fpsStr = String.format(java.util.Locale.US, "%.2f", fps);
                             String percentStr = String.format(java.util.Locale.US, "%.1f", progress);
                             String taskName = FFmpegEdit.queue.currentRenderQueue != null
@@ -1212,8 +1403,16 @@ public class ExportWindow extends Stage {
     //  Export state helpers
     // ─────────────────────────────────────────────────────────────────────────
 
-    private void startExportRendering() {
+    private void startExportRendering(ExportSteps tasks) {
+        steps = tasks;
+        failure = null;
         isExporting = true;
+        cancelRequested = false;
+        exportStartedAt = System.currentTimeMillis();
+        // Closing the window stops the export too: without this it would keep rendering with nobody watching.
+        setOnCloseRequest(e -> requestCancel());
+        cancelButton.setDisable(false);
+        cancelButton.setVisible(true);
         exportButton.setDisable(true);
         exportAsTemplateCheckBox.setDisable(true);
         formatBox.setDisable(true);         // read again when the render is done: it can't change under a running export
@@ -1221,6 +1420,8 @@ public class ExportWindow extends Stage {
         taskProgressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
         taskStatusLabel.setText(I18n.t("Preparing export…"));
         globalStatusLabel.setText(I18n.t("Running…"));
+        opticalFlowRow.setDisable(true);
+        if (cards != null) cards.started(tasks, new File(project.getProjectPath(), "preview.png"));
     }
 
     /** Set by a caller that wants to know when a render finished successfully (e.g. "Use template" counts a use). */
@@ -1251,11 +1452,40 @@ public class ExportWindow extends Stage {
         return taskStatusLabel.getText() + (p > 0 ? " " + Math.round(p * 100) + "%" : "");
     }
 
-    /** Like closing the window. False: this one can't be stopped (the FFmpeg engine runs to its end). */
+    /** Like closing the window. */
     public boolean cancelExport() {
-        if (isExporting && getOnCloseRequest() == null) return false;
         fireEvent(new javafx.stage.WindowEvent(this, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST));
         return true;
+    }
+
+    /** Stops the running export, whichever engine or step it is at. It tells how it ended through {@link #cancelOpenGlExport}. */
+    void requestCancel() {
+        if (!isExporting || cancelRequested) return;
+        cancelRequested = true;
+        cancelButton.setDisable(true);
+        taskStatusLabel.setText(I18n.t("Cancelling…"));
+        if (cards != null) cards.cancelling();
+        OpenGLEditNative running = activeOpenGlExport;
+        if (running != null) running.cancel();
+        FFmpegEdit.queue.cancel(this);
+    }
+
+    /** An FFmpeg command of this export: {@link #requestCancel} stops it, and none starts after that. */
+    private void runFfmpeg(String command, String taskName, Runnable onDone, Runnable onFail,
+                           java.util.function.Consumer<String> onLog, java.util.function.Consumer<FFmpegEditNative.FfmpegStatistics> onStatistics) {
+        FFmpegEdit.runAnyCommand(this, command, taskName, onDone, onFail, onLog, onStatistics);
+        if (cancelRequested) FFmpegEdit.queue.cancel(this);     // asked while it was being queued
+    }
+
+    private static String firstLine(String message) {
+        if (message == null) return null;
+        String line = message.strip().lines().findFirst().orElse("");
+        return line.length() > 220 ? line.substring(0, 220) + "\u2026" : line;
+    }
+
+    private boolean reversedClips() {
+        for (var track : timeline.tracks) for (Clip clip : track.clips) if (OpenGLEditNative.needsReversedIntermediate(clip)) return true;
+        return false;
     }
 
     private void notifyExportSucceeded() {
@@ -1264,10 +1494,12 @@ public class ExportWindow extends Stage {
 
     private void finishExportRendering() {
         isExporting = false;
+        cancelButton.setVisible(false);
         exportButton.setDisable(false);
         exportAsTemplateCheckBox.setDisable(false);
         formatBox.setDisable(false);
         gifSizeBox.setDisable(false);
+        opticalFlowRow.setDisable(false);
         globalStatusLabel.setText(I18n.t("Done"));
     }
 

@@ -346,12 +346,12 @@
 "Look of the selected text clip (select one on the timeline)" = "Kiểu của clip chữ đang chọn (hãy chọn một clip chữ)";
 "Delete current captions" = "Xóa phụ đề hiện tại";
 "Generate captions" = "Tạo phụ đề";
-"credits" = "tín dụng";
-"credits left" = "tín dụng còn lại";
-"credits used today" = "tín dụng đã dùng hôm nay";
+"points" = "điểm";
+"points left" = "điểm còn lại";
+"points used today" = "điểm đã dùng hôm nay";
 "resets" = "làm mới lúc";
 "Checking quota…" = "Đang kiểm tra hạn mức…";
-"Computing quota: auto captions spend compute credits from your daily allowance, shared with the other Van Vat services. It refills every day. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: phụ đề tự động dùng tín dụng tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Hạn mức được làm mới mỗi ngày. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
+"Computing quota: auto captions spend compute points from your daily allowance, shared with the other Van Vat services. It refills every day. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: phụ đề tự động dùng điểm tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Hạn mức được làm mới mỗi ngày. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
 "Sign in from the Profile tab to use auto captions." = "Hãy đăng nhập từ tab Hồ sơ để dùng phụ đề tự động.";
 "The speech engine is offline right now. Try again in a little while." = "Bộ nhận diện giọng nói đang tạm ngừng. Hãy thử lại sau ít phút.";
 "Select the clips to transcribe on the timeline." = "Hãy chọn các clip cần chuyển thành văn bản trên dòng thời gian.";
@@ -367,8 +367,8 @@
 "Not enough compute quota for this." = "Không đủ hạn mức tính toán cho việc này.";
 "Compute quota" = "Hạn mức tính toán";
 "Interrupted." = "Đã bị gián đoạn.";
-"This needs about %s credits, more than the %s your plan allows in one day. Select a shorter part, or get more resources." = "Việc này cần khoảng %s tín dụng, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn phần ngắn hơn, hoặc nhận thêm tài nguyên.";
-"This needs about %s credits and you have %s left today." = "Việc này cần khoảng %s tín dụng và hôm nay bạn còn %s.";
+"This needs about %s points, more than the %s your plan allows in one day. Select a shorter part, or get more resources." = "Việc này cần khoảng %s điểm, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn phần ngắn hơn, hoặc nhận thêm tài nguyên.";
+"This needs about %s points and you have %s left today." = "Việc này cần khoảng %s điểm và hôm nay bạn còn %s.";
 "It refills %s." = "Sẽ được làm mới lúc %s.";
 "Canceled. The part that was not processed is refunded." = "Đã hủy. Phần chưa xử lý được hoàn lại.";
 "No speech was found in that part." = "Không tìm thấy lời nói trong phần này.";
@@ -758,9 +758,9 @@
 "None of that text can be translated (each text can have at most %d characters)." = "Không thể dịch văn bản này (mỗi đoạn tối đa %d ký tự).";
 "Choose two different languages." = "Hãy chọn hai ngôn ngữ khác nhau.";
 "Accept the Terms of Service to translate text. Signing in again will ask you." = "Hãy chấp nhận Điều khoản dịch vụ để dịch văn bản. Đăng nhập lại sẽ hỏi bạn.";
-"This needs about %s credits, more than the %s your plan allows in one day. Select less text, or get more resources." = "Việc này cần khoảng %s tín dụng, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn ít văn bản hơn, hoặc nhận thêm tài nguyên.";
+"This needs about %s points, more than the %s your plan allows in one day. Select less text, or get more resources." = "Việc này cần khoảng %s điểm, nhiều hơn %s mà gói của bạn cho phép trong một ngày. Hãy chọn ít văn bản hơn, hoặc nhận thêm tài nguyên.";
 
-"Computing quota: translation spends compute credits from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: dịch thuật dùng tín dụng tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Giá hiển thị chỉ là ước tính; số thực tế được tính sau. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
+"Computing quota: translation spends compute points from your daily allowance, shared with the other Van Vat services. The price shown is an estimate; the real amount is settled afterwards. Click to open account.vanvatcorp.com for the details and to get more." = "Hạn mức tính toán: dịch thuật dùng điểm tính toán trong hạn mức hằng ngày của bạn, dùng chung với các dịch vụ Van Vat khác. Giá hiển thị chỉ là ước tính; số thực tế được tính sau. Nhấn để mở account.vanvatcorp.com xem chi tiết và nhận thêm.";
 
 /* Folders in project files and Assets */
 "New folder..." = "Thư mục mới...";
@@ -1677,7 +1677,7 @@
 "Automatic (by sentence)" = "Tự động (theo câu)";
 "1 word" = "1 từ";
 "Up to %d words" = "Tối đa %d từ";
-"How much text one caption clip shows. A number listens for the time of every word, which costs a little more." = "Mỗi clip phụ đề hiện bao nhiêu chữ. Chọn một con số thì máy sẽ nghe thời điểm của từng từ, tốn thêm một ít tín dụng.";
+"How much text one caption clip shows. A number listens for the time of every word, which costs a little more." = "Mỗi clip phụ đề hiện bao nhiêu chữ. Chọn một con số thì máy sẽ nghe thời điểm của từng từ, tốn thêm một ít điểm.";
 "Reset to default" = "Đặt lại về mặc định";
 "Reset everything in this section" = "Đặt lại mọi thứ trong mục này";
 "In this project" = "Trong dự án này";
@@ -1740,7 +1740,7 @@
 "Move media files inside the project" = "Di chuyển tệp media trong dự án";
 "Export the project" = "Xuất dự án";
 "It can keep this computer busy for a while. You choose where to save the file at the end." = "Việc này có thể khiến máy bận một lúc. Cuối cùng bạn sẽ chọn nơi lưu tệp.";
-"This can cost about %s of your computing quota (%s credits left today). Go ahead at your own risk." = "Việc này có thể tốn khoảng %s tín dụng tính toán của bạn (hôm nay còn %s). Bạn tự chịu trách nhiệm khi tiếp tục.";
+"This can cost about %s of your computing quota (%s points left today). Go ahead at your own risk." = "Việc này có thể tốn khoảng %s điểm tính toán của bạn (hôm nay còn %s). Bạn tự chịu trách nhiệm khi tiếp tục.";
 "The captions made before are replaced." = "Phụ đề đã tạo trước đó sẽ bị thay thế.";
 "The sound of the timeline is sent to the VanVat speech service." = "Âm thanh của dòng thời gian được gửi đến dịch vụ giọng nói VanVat.";
 "The translation goes on a new track." = "Bản dịch được đặt trên một track mới.";
@@ -1840,7 +1840,10 @@
 "Upload files" = "Tải tệp lên";
 "Today: ↑ %s / %s" = "Hôm nay: ↑ %s / %s";
 "Today: ↓ %s / %s" = "Hôm nay: ↓ %s / %s";
-"Today: compute %s / %s credits" = "Hôm nay: tính toán %s / %s điểm";
+"Usage credits" = "Credit sử dụng";
+"Spend credits automatically" = "Tự động dùng credit";
+"Over a daily limit, work goes on and is paid with your usage credits. Off: it stops until the next day." = "Khi vượt hạn mức trong ngày, việc sử dụng tiếp tục và được trả bằng credit của bạn. Nếu tắt, việc sử dụng dừng đến ngày hôm sau.";
+"Today: compute %s / %s points" = "Hôm nay: tính toán %s / %s điểm";
 "This frees the space right away and cannot be undone." = "Dung lượng sẽ được giải phóng ngay và không thể hoàn tác.";
 "Delete “%s” for good?" = "Xóa vĩnh viễn “%s”?";
 "Not enough space" = "Không đủ dung lượng";
@@ -2331,3 +2334,24 @@
 "All tracks" = "Mọi track";
 "Play previews in pickers" = "Phát bản xem trước khi chọn";
 "Transitions, effects and animations play by themselves while you choose. Off: only the one under the mouse plays" = "Chuyển cảnh, hiệu ứng và hoạt ảnh tự phát trong lúc bạn chọn. Tắt: chỉ mục dưới con trỏ chuột được phát";
+"Cancel export" = "Hủy xuất";
+"Cancelling…" = "Đang hủy…";
+"Preparing clips" = "Chuẩn bị clip";
+"Rendering the video" = "Kết xuất video";
+"Mixing the sound" = "Trộn âm thanh";
+"Finishing the file" = "Hoàn thiện tệp";
+"about %s left" = "còn khoảng %s";
+"Stretch to full" = "Kéo giãn đầy khung";
+"Render engine" = "Bộ kết xuất";
+"Hardware encoding" = "Mã hóa phần cứng";
+"Show in folder" = "Hiện trong thư mục";
+"Copy the log" = "Sao chép nhật ký";
+"Makes the frames in between for the whole video. This frame rate is the one the file gets." = "Tạo các khung hình ở giữa cho toàn bộ video. Tệp xuất ra sẽ có tốc độ khung hình này.";
+"EXPORT" = "XUẤT";
+"Export layout" = "Bố cục xuất";
+"Overhaul" = "Kiểu mới";
+"Legacy" = "Kiểu cũ";
+"Overhaul: two simple cards. Legacy: the window with the FFmpeg command, the log and the progress bars" = "Kiểu mới: hai thẻ đơn giản. Kiểu cũ: cửa sổ có lệnh FFmpeg, nhật ký và thanh tiến trình";
+"Show frames while exporting" = "Hiện khung hình khi xuất";
+"The Overhaul layout shows the frame being rendered. With the FFmpeg engine it shows the project's picture" = "Kiểu mới hiện khung hình đang được kết xuất. Với FFmpeg, nó hiện ảnh của dự án";
+"fps" = "fps";

@@ -200,7 +200,7 @@ public final class CaptionsPanel extends VBox {
         help.setMaxSize(18, 18);
         help.setStyle("-fx-border-color: -color-fg-muted; -fx-border-radius: 9; -fx-background-radius: 9; -fx-font-size: 11px;"
                 + " -fx-text-fill: -color-fg-muted; -fx-cursor: hand;");
-        Tooltip helpTip = new Tooltip(I18n.t("Computing quota: auto captions spend compute credits from your daily allowance, shared with the other Van Vat services. It refills every day. Click to open account.vanvatcorp.com for the details and to get more."));
+        Tooltip helpTip = new Tooltip(I18n.t("Computing quota: auto captions spend compute points from your daily allowance, shared with the other Van Vat services. It refills every day. Click to open account.vanvatcorp.com for the details and to get more."));
         helpTip.setWrapText(true);
         helpTip.setMaxWidth(280);
         helpTip.setShowDelay(javafx.util.Duration.millis(80));
@@ -366,9 +366,9 @@ public final class CaptionsPanel extends VBox {
         if (m != null) {
             quotaBar.setProgress(m.creditsLimit > 0 ? Math.min(1, m.creditsUsed / m.creditsLimit) : 0);
             QuotaUi.applyTone(quotaBar, m.creditsUsed, m.creditsLimit);
-            quotaText.setText(QuotaUi.credits(m.remaining()) + " " + I18n.t("credits left"));
+            quotaText.setText(QuotaUi.credits(m.remaining()) + " " + I18n.t("points left"));
             quotaTip.setText(QuotaUi.credits(m.creditsUsed) + " / " + QuotaUi.credits(m.creditsLimit) + " "
-                    + I18n.t("credits used today") + (m.resetsAt == null ? "" : " \u2022 " + I18n.t("resets") + " "
+                    + I18n.t("points used today") + (m.resetsAt == null ? "" : " \u2022 " + I18n.t("resets") + " "
                     + DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(m.resetsAt)));
         } else {
             quotaBar.setProgress(0);
@@ -388,7 +388,7 @@ public final class CaptionsPanel extends VBox {
             estimate = SttPricing.estimate(r[1] - r[0], m.creditsPerAudioMinute, m.minBilledSeconds, m.autoDetectSurchargeCredits,
                     m.wordTimestampsMultiplier, languageCode() == null, wordsPerClip() > 0 && !translating, m.translateCreditsPerAudioMinute, translating);
             boolean over = estimate > m.remaining();
-            cost.setText("\u2248 " + QuotaUi.credits(Math.ceil(estimate * 10) / 10.0) + " " + I18n.t("credits"));
+            cost.setText("\u2248 " + QuotaUi.credits(Math.ceil(estimate * 10) / 10.0) + " " + I18n.t("points"));
             cost.setStyle("-fx-font-size: 11px;" + (over ? " -fx-text-fill: #e5534b;" : ""));
         } else {
             cost.setText("");
@@ -739,12 +739,12 @@ public final class CaptionsPanel extends VBox {
 
     private String quotaMessage(SttClient.SttError q) {
         if (!q.fitsOnAnotherDay) {
-            return String.format(I18n.t("This needs about %s credits, more than the %s your plan allows in one day. Select a shorter part, or get more resources."),
+            return String.format(I18n.t("This needs about %s points, more than the %s your plan allows in one day. Select a shorter part, or get more resources."),
                     QuotaUi.credits(q.neededCredits), QuotaUi.credits(q.dailyLimitCredits));
         }
         String when = q.resetsAt == null ? "" : " " + String.format(I18n.t("It refills %s."),
                 DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(q.resetsAt));
-        return String.format(I18n.t("This needs about %s credits and you have %s left today."),
+        return String.format(I18n.t("This needs about %s points and you have %s left today."),
                 QuotaUi.credits(q.neededCredits), QuotaUi.credits(q.remainingCredits)) + when;
     }
 
@@ -804,7 +804,7 @@ public final class CaptionsPanel extends VBox {
                     message = String.format(I18n.t("%d captions added"), clips.size())
                             + (detected != null && !detected.isEmpty() ? " \u2022 " + detected : "")
                             + (useTranslation ? " \u2192 " + target : "")
-                            + (charged > 0 ? " \u2022 " + QuotaUi.credits(charged) + " " + I18n.t("credits") : "");
+                            + (charged > 0 ? " \u2022 " + QuotaUi.credits(charged) + " " + I18n.t("points") : "");
                     String translationNote = target == null ? null : translationNote(tr, useTranslation);
                     if (translationNote != null) message += "\n" + translationNote;
                     if (jobFailed) {

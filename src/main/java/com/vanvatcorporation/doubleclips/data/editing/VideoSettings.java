@@ -36,6 +36,9 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     @Expose public String exportFormat;
     /** How big an exported GIF gets ({@link com.vanvatcorporation.doubleclips.ExportFormat.GifSize}). */
     @Expose public String exportGifSize;
+    /** Optical flow for the whole exported video, up to {@link #exportOpticalFlowFps} (0 = never chosen, see ExportSmoothing). The phones use the same keys. */
+    @Expose public boolean exportOpticalFlow;
+    @Expose public int exportOpticalFlowFps;
 
     public int outputWidth;
     public int outputHeight;
@@ -87,6 +90,15 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     public String getRenderEngine() { return renderEngineChosen && renderEngine != null ? renderEngine : "opengl"; }
     public void setRenderEngine(String renderEngine) { this.renderEngine = renderEngine; this.renderEngineChosen = true; }
     public boolean isOpenGlRenderEngine() { return "opengl".equals(getRenderEngine()); }
+
+    /** The same picture with fewer losses, for a render that is encoded once more afterwards. */
+    public VideoSettings forIntermediate() {
+        VideoSettings s = new VideoSettings(videoWidth, videoHeight, frameRate, Math.max(1, crf - 8), clipCap, preset, tune);
+        s.bitrate = bitrate > Integer.MAX_VALUE / 2 ? bitrate : bitrate * 2;
+        s.isStretchToFull = isStretchToFull;
+        s.useHardwareAccel = useHardwareAccel;
+        return s;
+    }
 
     public int getClipCap() { return clipCap; }
 

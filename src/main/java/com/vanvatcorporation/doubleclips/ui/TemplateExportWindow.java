@@ -50,6 +50,9 @@ public class TemplateExportWindow extends Stage {
     private final Label globalStatusLabel = new Label(I18n.t("No tasks running"));
     
     private final Button exportButton = new Button(I18n.t("Export"));
+    /** Only there while an export runs. */
+    private final Button cancelButton = new Button(I18n.t("Cancel export"));
+    private volatile boolean cancelRequested = false;
 
     public static void showInstance(TemplateData data) {
         if (currentInstance != null) {
@@ -135,7 +138,12 @@ public class TemplateExportWindow extends Stage {
         exportButton.setPrefWidth(120);
         exportButton.setOnAction(e -> exportClip());
 
-        header.getChildren().addAll(backBtn, title, settingsBtn, exportButton);
+        cancelButton.setVisible(false);
+        cancelButton.managedProperty().bind(cancelButton.visibleProperty());
+        cancelButton.setOnAction(e -> requestCancel());
+        setOnCloseRequest(e -> requestCancel());
+
+        header.getChildren().addAll(backBtn, title, settingsBtn, cancelButton, exportButton);
         return header;
     }
 
@@ -320,6 +328,14 @@ public class TemplateExportWindow extends Stage {
         logTextArea.appendText("Command generated.\n");
     }
 
+    /** Stops the running export, if there is one. */
+    private void requestCancel() {
+        if (!cancelButton.isVisible() || cancelRequested) return;
+        cancelRequested = true;
+        cancelButton.setDisable(true);
+        com.vanvatcorporation.doubleclips.FFmpegEdit.queue.cancel(this);
+    }
+
     private void exportClip() {
         if(commandTextArea.getText().isEmpty()) {
             generateCommand(data.getTemplateAdditionalResourcesName());
@@ -330,16 +346,22 @@ public class TemplateExportWindow extends Stage {
         logTextArea.appendText("Binary: " + FFmpegEditNative.getFfmpegPath() + "\n");
         
         exportButton.setDisable(true);
+        cancelRequested = false;
+        final long startedAt = System.currentTimeMillis();
+        cancelButton.setDisable(false);
+        cancelButton.setVisible(true);
         taskProgressBar.setProgress(0);
 
         // Desktop is one-line command -> convert any new line into one single line
         cmd = cmd.replace("\n", "");
         
         com.vanvatcorporation.doubleclips.FFmpegEdit.runAnyCommand(
+            this,
             cmd, 
             I18n.f("Template Export: %s", data.getTemplateTitle()),
             () -> Platform.runLater(() -> {
                 exportButton.setDisable(false);
+                cancelButton.setVisible(false);
                 taskStatusLabel.setText(I18n.t("Export Completed!"));
                 logTextArea.appendText("\n>>> EXPORT FINISHED SUCCESS <<<\n");
                 // The render succeeded: the template was used. (The server ignores an exact double-fire.)
@@ -354,8 +376,11 @@ public class TemplateExportWindow extends Stage {
             }),
             () -> Platform.runLater(() -> {
                 exportButton.setDisable(false);
-                taskStatusLabel.setText(I18n.t("Export Failed"));
-                logTextArea.appendText("\n>>> EXPORT FAILED <<<\n");
+                cancelButton.setVisible(false);
+                File partial = new File(IOHelper.CombinePath(System.getProperty("user.home"), "Downloads", "DoubleClips_Export.mp4"));
+                if (cancelRequested && partial.lastModified() >= startedAt) partial.delete();
+                taskStatusLabel.setText(I18n.t(cancelRequested ? "Export Cancelled" : "Export Failed"));
+                logTextArea.appendText(cancelRequested ? "\n>>> EXPORT CANCELLED <<<\n" : "\n>>> EXPORT FAILED <<<\n");
             }),
             log -> Platform.runLater(() -> logTextArea.appendText(log + "\n")),
             stats -> Platform.runLater(() -> {
@@ -371,6 +396,7 @@ public class TemplateExportWindow extends Stage {
 
     @Override
     public void close() {
+        requestCancel();        // no window, no export
         if (currentInstance == this) {
             currentInstance = null;
         }

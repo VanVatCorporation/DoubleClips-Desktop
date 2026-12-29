@@ -23,6 +23,10 @@ public class AppSettings {
     private final BooleanProperty snapToGuides = new SimpleBooleanProperty(true);
     /** The tiles of the transition, effect and animation pickers play by themselves; off = the one under the mouse plays. */
     private final BooleanProperty pickerAutoplay = new SimpleBooleanProperty(true);
+    /** The export window: true = the two cards ("Overhaul"), false = the window with the command and the log ("Legacy"). */
+    private final BooleanProperty exportOverhaul = new SimpleBooleanProperty(true);
+    /** The Overhaul export shows the frame being rendered (OpenGL engine). */
+    private final BooleanProperty exportShowsFrames = new SimpleBooleanProperty(true);
     /** What a clip, or the edge of one being trimmed, catches on the timeline: one of {@link #CLIP_SNAPPINGS}. */
     private final StringProperty clipSnapping = new SimpleStringProperty();
     /** Nothing; the playhead with the same and the neighbouring tracks; every track's clip ends and keyframes, and the timeline's start. */
@@ -79,6 +83,8 @@ public class AppSettings {
         snapToGuides.set(prefs.getBoolean("preview_snap_guides", true));
         pickerAutoplay.set(prefs.getBoolean("picker_autoplay", true));
         clipSnapping.set(normalSnapping(prefs.get("clip_snapping", "near")));
+        exportOverhaul.set(!"legacy".equals(prefs.get("export_layout", "overhaul")));
+        exportShowsFrames.set(prefs.getBoolean("export_show_frames", true));
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
         importCopiesMedia.set(prefs.getBoolean("import_copies_media", true));
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
@@ -110,6 +116,8 @@ public class AppSettings {
         snapToGuides.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_snap_guides", newVal));
         pickerAutoplay.addListener((obs, oldVal, newVal) -> prefs.putBoolean("picker_autoplay", newVal));
         clipSnapping.addListener((obs, oldVal, newVal) -> prefs.put("clip_snapping", newVal));
+        exportOverhaul.addListener((obs, oldVal, newVal) -> prefs.put("export_layout", newVal ? "overhaul" : "legacy"));
+        exportShowsFrames.addListener((obs, oldVal, newVal) -> prefs.putBoolean("export_show_frames", newVal));
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
         importCopiesMedia.addListener((obs, oldVal, newVal) -> prefs.putBoolean("import_copies_media", newVal));
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
@@ -173,6 +181,10 @@ public class AppSettings {
     public boolean isPreviewUseProxy() { return previewUseProxy.get(); }
     public boolean isPickerAutoplay() { return pickerAutoplay.get(); }
     public void setPickerAutoplay(boolean value) { pickerAutoplay.set(value); }
+    public boolean isExportOverhaul() { return exportOverhaul.get(); }
+    public void setExportOverhaul(boolean value) { exportOverhaul.set(value); }
+    public boolean isExportShowsFrames() { return exportShowsFrames.get(); }
+    public void setExportShowsFrames(boolean value) { exportShowsFrames.set(value); }
     public String getClipSnapping() { return clipSnapping.get(); }
     public void setClipSnapping(String value) { clipSnapping.set(normalSnapping(value)); }
     private static String normalSnapping(String value) { return "none".equals(value) || "all".equals(value) ? value : "near"; }

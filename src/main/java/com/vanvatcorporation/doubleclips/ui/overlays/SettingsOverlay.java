@@ -250,6 +250,36 @@ public class SettingsOverlay extends StackPane {
         editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(),
                 snappingRow, new Separator(), autoplayRow, new Separator(), edgeRow);
 
+        // --- EXPORT ---
+        VBox exportGroup = createGroup(I18n.t("EXPORT"));
+        HBox exportLayoutRow = createSettingRow(I18n.t("Export layout"),
+                I18n.t("Overhaul: two simple cards. Legacy: the window with the FFmpeg command, the log and the progress bars"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignE.EXPORT_VARIANT));
+        ComboBox<Boolean> exportLayoutBox = new ComboBox<>();
+        exportLayoutBox.setId("export-layout");
+        exportLayoutBox.getItems().addAll(true, false);
+        exportLayoutBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(Boolean overhaul) { return overhaul == null ? "" : I18n.t(overhaul ? "Overhaul" : "Legacy"); }
+            @Override public Boolean fromString(String text) { return settings.isExportOverhaul(); }
+        });
+        exportLayoutBox.setValue(settings.isExportOverhaul());
+        exportLayoutBox.setMinWidth(Region.USE_PREF_SIZE);
+        exportLayoutRow.getChildren().add(exportLayoutBox);
+        HBox framesRow = createSettingRow(I18n.t("Show frames while exporting"),
+                I18n.t("The Overhaul layout shows the frame being rendered. With the FFmpeg engine it shows the project's picture"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignI.IMAGE_OUTLINE));
+        CheckBox framesCheck = new CheckBox();
+        framesCheck.setId("export-show-frames");
+        framesCheck.setSelected(settings.isExportShowsFrames());
+        framesCheck.selectedProperty().addListener((obs, was, now) -> settings.setExportShowsFrames(now));
+        framesRow.getChildren().add(framesCheck);
+        framesRow.setDisable(!settings.isExportOverhaul());
+        exportLayoutBox.valueProperty().addListener((obs, was, now) -> {
+            settings.setExportOverhaul(now);
+            framesRow.setDisable(!now);
+        });
+        exportGroup.getChildren().addAll(exportLayoutRow, new Separator(), framesRow);
+
         VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
         com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);
 
@@ -355,7 +385,7 @@ public class SettingsOverlay extends StackPane {
                 com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms.pageUrl("privacy")));
         aboutGroup.getChildren().add(new HBox(18, appTerms, appPrivacy));
 
-        content.getChildren().addAll(generalGroup, editingGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, new com.vanvatcorporation.doubleclips.mcp.McpSettingsGroup(), aboutGroup);
+        content.getChildren().addAll(generalGroup, editingGroup, exportGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, new com.vanvatcorporation.doubleclips.mcp.McpSettingsGroup(), aboutGroup);
         scrollPane.setContent(content);
 
         settingsCard.getChildren().addAll(header, scrollPane);

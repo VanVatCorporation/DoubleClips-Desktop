@@ -38,10 +38,12 @@ import java.util.function.Supplier;
  */
 public final class DriveClient implements LegalSource {
     public static final String DEFAULT_DRIVE = "https://drive.vanvatcorp.com";
+    public static final String DEFAULT_ACCOUNT = "https://account.vanvatcorp.com";
 
     private final String base;
     /** The site root (no path), for the legal API which lives next to /api/v2/drive. */
     private final String root;
+    private final String account;
     private final Supplier<String> tokenProvider;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(30))
@@ -57,7 +59,10 @@ public final class DriveClient implements LegalSource {
 
     public DriveClient(Supplier<String> tokenProvider) { this(DEFAULT_DRIVE, tokenProvider); }
 
-    public DriveClient(String driveBaseUrl, Supplier<String> tokenProvider) {
+    public DriveClient(String driveBaseUrl, Supplier<String> tokenProvider) { this(driveBaseUrl, DEFAULT_ACCOUNT, tokenProvider); }
+
+    public DriveClient(String driveBaseUrl, String accountBaseUrl, Supplier<String> tokenProvider) {
+        this.account = accountBaseUrl;
         String b = driveBaseUrl.endsWith("/") ? driveBaseUrl.substring(0, driveBaseUrl.length() - 1) : driveBaseUrl;
         this.root = b;
         this.base = b + "/api/v2/drive";
@@ -171,7 +176,10 @@ public final class DriveClient implements LegalSource {
      * /public/... routes: no token is needed (or sent), so browsing works signed out.
      */
     JsonObject json(String method, String path, Map<String, String> query, String jsonBody, boolean authed) throws IOException {
-        HttpRequest.Builder b = builderAt(base, path, query, Duration.ofSeconds(60), authed);
+        return json(builderAt(base, path, query, Duration.ofSeconds(60), authed), method, jsonBody);
+    }
+
+    private JsonObject json(HttpRequest.Builder b, String method, String jsonBody) throws IOException {
         if (jsonBody != null) {
             b.header("Content-Type", "application/json");
             b.method(method, HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
@@ -209,6 +217,20 @@ public final class DriveClient implements LegalSource {
     // ---- account -----------------------------------------------------------------------------------------
 
     public DriveMe me() throws IOException { return new DriveMe(call("GET", "/me", null, null)); }
+
+    /** Prepaid usage credits, which pay for what goes over a daily limit. The app shows and spends them; it does not sell them. */
+    public record Credits(double balance, boolean autoSpend) {}
+
+    public Credits credits() throws IOException {
+        JsonObject o = json(creditsRequest(), "GET", null);
+        return new Credits(DriveJson.dbl(o, "balance", 0), DriveJson.bool(o, "autoSpend"));
+    }
+
+    public void setAutoSpend(boolean on) throws IOException { json(creditsRequest(), "PUT", "{\"autoSpend\":" + on + "}"); }
+
+    private HttpRequest.Builder creditsRequest() throws DriveError {
+        return builderAt(account + "/api/v2/account", "/credits", null, Duration.ofSeconds(30), true);
+    }
 
     /** The protected OpenEditz folder at the top of the user's space (created on first call). */
     // ---- legal (Terms of Service / Privacy Policy) --------------------------------------------------------
