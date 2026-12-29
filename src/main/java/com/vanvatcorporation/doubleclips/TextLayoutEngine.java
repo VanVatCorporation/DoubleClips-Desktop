@@ -87,7 +87,11 @@ public final class TextLayoutEngine {
 
         /** The colour of the outermost thing drawn: what the empty margin's texels should carry (see toStraightRgba). */
         int edgeArgb() {
-            if (style.hasBackground()) return style.backgroundArgb;
+            return style.hasBackground() ? style.backgroundArgb : letterEdgeArgb();
+        }
+
+        /** The same for the letters alone (a unit has no background box). */
+        int letterEdgeArgb() {
             return outlineWidth > 0f ? outlineArgb : fillArgb;
         }
     }
@@ -223,10 +227,12 @@ public final class TextLayoutEngine {
 
     /**
      * Rasterises ONE unit of the text (see {@link #units}): the same drawing as {@link #render} restricted to
-     * the unit's rectangle, so the units laid back at their positions add up to exactly the whole block.
+     * the unit's rectangle, so the units laid back at their positions add up to exactly the whole block. A background
+     * box is a unit of its own ({@link OpenGLEdit#UNIT_BOX}), the size of the whole text and drawn under the others.
      */
     public static Bitmap renderUnit(TextStyle style, String mode, int index, float scale) {
         Layout layout = layout(style);
+        if (OpenGLEdit.UNIT_BOX.equals(mode)) return renderBox(layout, scale);
         List<Unit> units = layout.units(mode);
         if (index < 0 || index >= units.size()) throw new IndexOutOfBoundsException("no text unit " + index);
         Unit u = units.get(index);
@@ -235,7 +241,31 @@ public final class TextLayoutEngine {
         int h = Math.max(1, (int) Math.ceil(u.h * s));
 
         BufferedImage image = rasterize(layout, w, h, w / (double) u.w, h / (double) u.h, u);
+        return new Bitmap(w, h, toStraightRgba(image, layout.letterEdgeArgb()));
+    }
+
+    /** The background box alone, in a bitmap of the whole text's size. */
+    private static Bitmap renderBox(Layout layout, float scale) {
+        float s = scale > 0f ? scale : 1f;
+        int w = Math.max(1, (int) Math.ceil(layout.width * s));
+        int h = Math.max(1, (int) Math.ceil(layout.height * s));
+        BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
+        drawBox(image, layout, w / (double) layout.width, h / (double) layout.height);
         return new Bitmap(w, h, toStraightRgba(image, layout.edgeArgb()));
+    }
+
+    private static void drawBox(BufferedImage image, Layout layout, double sx, double sy) {
+        TextStyle style = layout.style;
+        Graphics2D g = graphics(image, sx, sy, null);
+        try {
+            float inset = layout.pad - style.backgroundPadding;
+            float bw = layout.width - 2 * inset, bh = layout.height - 2 * inset;
+            float radius = Math.min(style.backgroundRadius, Math.min(bw, bh) / 2f) * 2f;
+            g.setColor(new Color(style.backgroundArgb, true));
+            g.fill(new java.awt.geom.RoundRectangle2D.Float(inset, inset, bw, bh, radius, radius));
+        } finally {
+            g.dispose();
+        }
     }
 
     /** The draw-side view of {@link #units}: the same rectangles as the plain value type OpenGLEdit works with. */
@@ -273,19 +303,7 @@ public final class TextLayoutEngine {
         TextStyle style = layout.style;
         BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
 
-        if (style.hasBackground() && tile == null) {
-            Graphics2D g = graphics(image, sx, sy, null);
-            try {
-                float boxPad = style.backgroundPadding;
-                float inset = layout.pad - boxPad;
-                float bw = layout.width - 2 * inset, bh = layout.height - 2 * inset;
-                float radius = Math.min(style.backgroundRadius, Math.min(bw, bh) / 2f) * 2f;
-                g.setColor(new Color(style.backgroundArgb, true));
-                g.fill(new java.awt.geom.RoundRectangle2D.Float(inset, inset, bw, bh, radius, radius));
-            } finally {
-                g.dispose();
-            }
-        }
+        if (style.hasBackground() && tile == null) drawBox(image, layout, sx, sy);
 
         if (style.hasShadow()) {
             BufferedImage silhouette = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);

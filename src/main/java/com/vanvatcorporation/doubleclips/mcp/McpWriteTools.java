@@ -99,7 +99,7 @@ final class McpWriteTools {
                 obj(p("id", "string", "The clip id."), p("start", "number", "New start, seconds."), p("track", "integer", "New track index."), "id")));
         list.add(write("trim_clip", "Trim a clip", "Moves a clip's left edge (newStart) and / or its right edge (newEnd), in seconds on the timeline. Clips with media cannot grow past their source.",
                 obj(p("id", "string", "The clip id."), p("newStart", "number", "New left edge."), p("newEnd", "number", "New right edge."), "id")));
-        list.add(write("set_property", "Set a property or keyframe", "Sets one property of a clip: posX, posY, rot, scaleX, scaleY, pivotX, pivotY, opacity, speed, volume, hue, saturation, brightness, temperature, cropZoom, cropRatio, cropRot, cropPanX, cropPanY, audioGain, audioPan, audioPitch, perspX0, perspY0 ... perspY3 (perspective: how far the corners 0 top left, 1 top right, 2 bottom right, 3 bottom left are pulled, as fractions of the clip's box) ... Without \"at\" it sets the plain value (not allowed while the property is keyframed); with \"at\" (seconds into the clip) it adds or changes a keyframe.",
+        list.add(write("set_property", "Set a property or keyframe", "Sets one property of a clip: posX, posY, rot, scaleX, scaleY, pivotX, pivotY, opacity, speed, volume, hue, saturation, brightness, temperature, cropZoom, cropRatio, cropRot, cropPanX, cropPanY, audioGain, audioPan, audioPitch, perspX0, perspY0 ... perspY3 (perspective: how far the corners 0 top left, 1 top right, 2 bottom right, 3 bottom left are pulled, as fractions of the clip's box) ... Without \"at\" it sets the plain value (not allowed while the property is keyframed); with \"at\" (seconds into the clip) it adds or changes a keyframe. " + McpTimelineTools.POSITIONS,
                 obj(p("id", "string", "The clip id."), p("property", "string", "The property name."), p("value", "number", "The value."),
                         p("at", "number", "Seconds from the clip's start: makes this a keyframe."), p("easing", "string", "Easing of the keyframe, e.g. LINEAR."),
                         "id", "property", "value")));
@@ -482,8 +482,7 @@ final class McpWriteTools {
         if (c.type != com.vanvatcorporation.doubleclips.data.editing.ClipType.TEXT) throw new McpTools.ToolError("Only a text clip has text animations.");
         String type = AnimationChoices.normalize(str(args, "type"));
         boolean none = AnimationChoices.NONE.equals(type);
-        com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation t = com.vanvatcorporation.doubleclips.SharedPackage.textAnimation(type);
-        if (!none && (t == null || t.part(dir) == null)) throw new McpTools.ToolError("Unknown animation \"" + type + "\" for " + slot + ". Call list_animations.");
+        com.vanvatcorporation.doubleclips.SharedPackage.TextAnimation t = none ? null : McpSections.textAnimation(type, dir, slot);
         final AnimationClip next = none ? null : new AnimationClip(type, Math.max(0.1f, (float) num(args, "duration", t.defaultSeconds(dir))));
         if (next != null) next.strength = com.vanvatcorporation.doubleclips.data.editing.AnimStrength.clamp((float) num(args, "strength", 1));
         final ClipAnimation.Direction d = dir;

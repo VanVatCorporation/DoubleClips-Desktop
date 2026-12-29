@@ -753,7 +753,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     }
     private ExportWindow aiExport;
     @Override public Export mcpExport(com.vanvatcorporation.doubleclips.ExportFormat format, java.util.function.Consumer<String> ended) {
-        if (aiExport != null && aiExport.isShowing()) return null;
+        if (aiExport != null && aiExport.isShowing()) {
+            if (aiExport.isBusy()) return null;
+            aiExport.close();       // done, it only still shows how the last export went
+        }
         ExportWindow window = showExport();
         if (window == null) return null;
         aiExport = window;

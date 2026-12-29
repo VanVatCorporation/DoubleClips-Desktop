@@ -156,6 +156,14 @@ public final class McpToolsSelfTest {
         Fake f = new Fake(root.resolve("one"));
         media(f.folder);
 
+        // the bundled text animations are known without listing them first (must stay first: other calls load them too)
+        Fake early = new Fake(root.resolve("early"));
+        String title = early.clip("add_text", "{text:'Hi',start:0,duration:2}");
+        early.call("set_animation", "{id:'" + title + "',slot:'text_in',type:'text-type'}");
+        check(early.settings(title).getAsJsonObject("animations").has("text_in"), "a text animation right after the start");
+        early.refused("set_animation", "{id:'" + title + "',slot:'text_in',type:'no-such'}", "Unknown animation");
+        early.refused("set_clip_settings", "{ids:['" + title + "'],settings:{animations:{text_out:{type:'no-such'}}}}", "Unknown animation");
+
         // every tool that is listed can be run, and is counted right as reading or writing
         JsonArray defs = McpWriteTools.definitions(true);
         java.util.Set<String> names = new java.util.HashSet<>();
@@ -170,6 +178,15 @@ public final class McpToolsSelfTest {
         String t = f.clip("add_text", "{text:'Hello',start:1,duration:3,track:2}");
         String fx = f.clip("add_effect_clip", "{effect:'" + firstEffect(f, false) + "',start:2,duration:1}");
         check(f.timeline.tracks.size() == 4, "the effect goes on a new track on top");
+
+        // what an AI needs to place a picture: its size, and which point a position means
+        JsonObject picture = f.call("get_clip", "{id:'" + p + "'}");
+        check(picture.get("width").getAsInt() == 200 && picture.get("height").getAsInt() == 100, "the size of a picture");
+        check(!f.call("get_clip", "{id:'" + t + "'}").has("width") && !f.call("get_clip", "{id:'" + s + "'}").has("width"), "no size for text and sound");
+        f.settings.isStretchToFull = true;
+        check(f.call("get_clip", "{id:'" + p + "'}").get("width").getAsInt() == 1080, "stretched to the canvas");
+        f.settings.isStretchToFull = false;
+        check(f.call("list_options", "{}").get("positions").getAsString().contains("top left"), "list_options says how positions work");
 
         roundTrip(f, v, "properties", "{posX:120.5,rot:12,scaleX:1.4,opacity:0.8,audioGain:-3,mirrorHorizontal:true}");
         roundTrip(f, v, "keyframes", "{scaleY:[{at:0,value:1},{at:0.5,value:1.3,easing:'EASE_IN_SINE'},{at:2,value:1}],posY:[{at:1,value:40},{at:1.5,value:-40}]}");

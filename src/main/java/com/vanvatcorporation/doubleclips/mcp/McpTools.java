@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.vanvatcorporation.doubleclips.data.editing.AnimationClip;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
+import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.Keyframe;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
 import com.vanvatcorporation.doubleclips.data.editing.Track;
@@ -38,7 +39,7 @@ final class McpTools {
                 "Every track with its clips (id, name, type, start, duration, trims, speed, mute, reverse, group). Use the clip ids with get_clip.",
                 schema()));
         list.add(tool("get_clip", "One clip in detail",
-                "Everything a clip is set to, under \"settings\": properties, keyframes, speed, animations, transition, effect, masks, blend, color, chroma, text, audio, motion, background, flags. The setting tools take the same form.",
+                "Everything a clip is set to, under \"settings\": properties, keyframes, speed, animations, transition, effect, masks, blend, color, chroma, text, audio, motion, background, flags. The setting tools take the same form. Videos and images also show their width and height at scale 1, in canvas pixels.",
                 schema(prop("id", "string", "The clip id from get_timeline, e.g. \"c3\"."), "id")));
         list.add(tool("get_selection", "Selected clips",
                 "The clips the user has selected in the editor right now.", schema()));
@@ -152,6 +153,11 @@ final class McpTools {
         Clip c = ids.find(id, e.mcpTimeline().getAllClips());
         if (c == null) throw new ToolError("No clip with id \"" + id + "\". Call get_timeline for the current ids.");
         JsonObject o = summary(c, ids);
+        if (c.type == ClipType.VIDEO || c.type == ClipType.IMAGE) { // its size on the canvas at scale 1: positions cannot be worked out without it
+            boolean stretched = e.mcpVideoSettings().isStretchToFull();
+            o.addProperty("width", stretched ? e.mcpVideoSettings().videoWidth : c.width);
+            o.addProperty("height", stretched ? e.mcpVideoSettings().videoHeight : c.height);
+        }
         o.add("settings", McpSections.read(c, new McpSections.Place(e)));
         o.addProperty("hasSound", McpSections.sounds(c));
         o.addProperty("defaults", "Settings left out are at their default (see list_options).");

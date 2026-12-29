@@ -62,6 +62,10 @@ final class McpTimelineTools {
                 "detach_audio", "freeze_frame", "replace_clip_media", "add_track", "delete_track", "move_track", "duplicate_track", "close_track_gaps", "set_canvas");
     }
     static final List<String> READ = Arrays.asList("list_transitions", "list_options");
+    /** Which point posX and posY mean: it differs between text and pictures. */
+    static final String POSITIONS = "posX and posY are canvas pixels, y down. Text: how far its middle is from the middle of the canvas (0, 0 = centered). "
+            + "Video and images: where the top left corner is before scaling, from the top left of the canvas; to center one, posX = (canvasWidth - width) / 2 and posY = (canvasHeight - height) / 2, "
+            + "with width and height from get_clip. Scaling and rotation happen around the pivot (the clip's middle unless changed), so they keep a centered clip centered.";
     /** They change what the user looks at, not the project: no undo step. */
     static final List<String> VIEW = Arrays.asList("set_playhead", "select_clips");
 
@@ -78,7 +82,7 @@ final class McpTimelineTools {
     static void writeDefinitions(JsonArray list) {
         String remove = "True takes it off.";
         JsonObject off = p("remove", "boolean", remove);
-        add(list, "set_keyframes", "Set keyframes", "Gives properties exactly these keyframes (what they had is replaced; an empty list stops animating). One argument per property, named as in list_options, e.g. \"scaleX\": [{\"at\":0,\"value\":1},{\"at\":0.4,\"value\":1.2,\"easing\":\"EASE_OUT_CUBIC\"}]. \"at\" is seconds from the clip's start; an easing shapes the way from its keyframe to the next, and is shared by all properties with a keyframe at that moment.",
+        add(list, "set_keyframes", "Set keyframes", "Gives properties exactly these keyframes (what they had is replaced; an empty list stops animating). One argument per property, named as in list_options, e.g. \"scaleX\": [{\"at\":0,\"value\":1},{\"at\":0.4,\"value\":1.2,\"easing\":\"EASE_OUT_CUBIC\"}]. \"at\" is seconds from the clip's start; an easing shapes the way from its keyframe to the next, and is shared by all properties with a keyframe at that moment. " + POSITIONS,
                 open(obj(ids(), "ids")));
         add(list, "set_speed", "Set speed or a speed curve", "A steady speed, a ready-made curve or your own. The clip's length follows its speed: move the clips after it if needed.",
                 obj(ids(), p("speed", "number", "Steady speed, 0.1 to 10."), p("preset", "string", "A speed curve from list_options."), p("curve", "array", "Your own: [[position in the footage 0 to 1, speed], ...], first position 0, last 1."),
@@ -116,7 +120,7 @@ final class McpTimelineTools {
         add(list, "set_background", "Remove the background", "Cuts the subject of a video or image out. It is worked out on this computer in the background, which can take minutes for a video.",
                 obj(ids(), p("remove", "boolean", "True cuts it out, false shows the whole picture again."), p("feather", "number", "0 to 100."), p("edge", "number", "-100 (shrink) to 100 (grow)."), p("sharpness", "number", "0 to 100."),
                         p("wholeFile", "boolean", "Work out the whole file, not only the part the clip shows."), "ids", "remove"));
-        add(list, "set_clip_settings", "Set many things at once", "Everything get_clip shows under \"settings\", in the same form: {properties, keyframes, speed, animations, transition, effect, masks, blend, color, chroma, text, audio, motion, background, flags}. Only what you give changes; null takes a feature off. flags: muted, reversed, lockedForTemplate, templateMayChangeStyle.",
+        add(list, "set_clip_settings", "Set many things at once", "Everything get_clip shows under \"settings\", in the same form: {properties, keyframes, speed, animations, transition, effect, masks, blend, color, chroma, text, audio, motion, background, flags}. Only what you give changes; null takes a feature off. flags: muted, reversed, lockedForTemplate, templateMayChangeStyle. " + POSITIONS,
                 obj(ids(), p("settings", "object", "The sections to change."), "ids", "settings"));
         add(list, "copy_look", "Copy settings from a clip", "Gives clips the same settings as another clip, exactly (also a LUT, which cannot be written).",
                 obj(p("from", "string", "The clip to copy from."), ids(), p("sections", "array", "Which: " + String.join(", ", McpSections.ALL) + " (not transition)."), "from", "ids", "sections"));
@@ -179,7 +183,8 @@ final class McpTimelineTools {
         McpSections.choices().forEach((k, v) -> o.add(k, strings(v)));
         o.add("fontFiles", strings(fonts(e)));
         if (bool(args, "fonts", false)) o.add("fontFamilies", strings(javafx.scene.text.Font.getFamilies()));
-        o.addProperty("defaults", "get_clip leaves out what is at its default: positions, rotations, colours and fades 0; scales, opacity, speed, volume, cropZoom and cropRatio 1. Positions are canvas pixels from the middle.");
+        o.addProperty("defaults", "get_clip leaves out what is at its default: positions, rotations, colours and fades 0; scales, opacity, speed, volume, cropZoom and cropRatio 1.");
+        o.addProperty("positions", POSITIONS);
         return o;
     }
 

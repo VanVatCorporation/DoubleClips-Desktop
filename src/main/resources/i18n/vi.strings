@@ -1308,7 +1308,7 @@
 "One round (s)" = "Một vòng (giây)";
 "Strength" = "Cường độ";
 "Clip animation on the text" = "Hoạt ảnh clip trên văn bản";
-"Letters, words or lines move on their own. Needs the OpenGL render engine; a background box makes the text move as one block." = "Chữ cái, từ hoặc dòng tự chuyển động. Cần công cụ kết xuất OpenGL; có khung nền thì văn bản chuyển động như một khối.";
+"Letters, words or lines move on their own. Needs the OpenGL render engine; a background box stays still under them." = "Chữ cái, từ hoặc dòng tự chuyển động. Cần công cụ kết xuất OpenGL; khung nền đứng yên phía dưới.";
 "Clips to caption" = "Clip cần tạo phụ đề";
 "Use selected clips" = "Dùng các clip đang chọn";
 "No clips chosen: the whole timeline is used." = "Chưa chọn clip nào: sẽ dùng toàn bộ dòng thời gian.";
@@ -2009,7 +2009,6 @@
 "Could not delete the style: %s" = "Không xóa được kiểu: %s";
 "Save current look as a style..." = "Lưu kiểu hiện tại thành mẫu...";
 "Could not save the style: %s" = "Không lưu được kiểu: %s";
-"A background box is on, so the text animates as one block. Turn the box off to animate each unit." = "Đang bật khung nền nên văn bản chuyển động thành một khối. Tắt khung để từng phần chuyển động riêng.";
 "Plays this clip's In and Out animation on each unit in turn. Needs the OpenGL render engine; FFmpeg export animates the text as one block." = "Phát hoạt ảnh Vào và Ra của clip này lần lượt trên từng phần. Cần bộ kết xuất OpenGL; bản xuất FFmpeg cho cả văn bản chuyển động thành một khối.";
 "Fonts (*.ttf, *.otf)" = "Phông chữ (*.ttf, *.otf)";
 "Could not import the font: %s" = "Không nhập được phông chữ: %s";
