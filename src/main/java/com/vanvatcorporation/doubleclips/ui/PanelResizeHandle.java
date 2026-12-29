@@ -85,4 +85,9 @@ public final class PanelResizeHandle extends Region {
     public static PanelResizeHandle verticalAbove(Region panel, double min, double max, DoubleSupplier limit) {
         return new PanelResizeHandle(panel, false, -1, min, max, limit);
     }
+
+    /** A horizontal strip on the bottom edge of {@code panel} (dragging down makes the panel taller). */
+    public static PanelResizeHandle verticalBelow(Region panel, double min, double max, DoubleSupplier limit) {
+        return new PanelResizeHandle(panel, false, 1, min, max, limit);
+    }
 }

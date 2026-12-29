@@ -628,12 +628,24 @@ public final class ProjectLibrary {
         return clip.isMedia() && name.equals(clip.getClipName());
     }
 
+    /** The pictures and models in a 3D scene clip. */
+    public static Collection<String> sceneFiles(Clip clip) {
+        return clip.type == ClipType.SCENE_3D && clip.sceneConfig != null ? com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(clip.sceneConfig).files() : java.util.Collections.emptyList();
+    }
+
+    /** Is the file in a 3D scene? Deleting it leaves the scene without it; the clip stays. */
+    public static boolean inScene(Timeline timeline, String name) {
+        for (Track track : timeline.tracks) for (Clip clip : track.clips) if (sceneFiles(clip).contains(name)) return true;
+        return false;
+    }
+
     /** How many clips use each file, by file name. */
     public static Map<String, Integer> usage(Timeline timeline) {
         Map<String, Integer> counts = new HashMap<>();
         for (Track track : timeline.tracks) {
             for (Clip clip : track.clips) {
                 if (isFileClip(clip)) counts.merge(clip.getClipName(), 1, Integer::sum);
+                for (String file : sceneFiles(clip)) counts.merge(file, 1, Integer::sum);
             }
         }
         return counts;
@@ -698,6 +710,12 @@ public final class ProjectLibrary {
         int changed = 0;
         for (Track track : timeline.tracks) {
             for (Clip clip : track.clips) {
+                if (sceneFiles(clip).contains(oldName)) {
+                    com.vanvatcorporation.doubleclips.scene3d.Scene3d scene = com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(clip.sceneConfig);
+                    scene.renameFile(oldName, newName);
+                    clip.sceneConfig = scene.toJson();
+                    changed++;
+                }
                 if (usesFile(clip, oldName)) {
                     clip.setClipName(newName);
                     if (ReverseMap.cacheName(oldName).equals(clip.reversedCopy)) clip.reversedCopy = ReverseMap.cacheName(newName);

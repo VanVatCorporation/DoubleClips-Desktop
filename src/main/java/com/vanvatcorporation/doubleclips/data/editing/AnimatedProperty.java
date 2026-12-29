@@ -42,7 +42,7 @@ public class AnimatedProperty implements Serializable, UnknownKeysHolder {
         for (Keyframe k : keyframes) {
             //if(k.getGlobalTime(clip) == playheadTime) return k;
             // Adjust tolerance (0.01s)
-            // TODO:
+
             if(Math.abs(k.getGlobalTime(clip) - playheadTime) <= Constants.TRACK_CLIPS_MINIMUM_KEYFRAME_SPACE_SECONDS) return k;
         }
         return null;

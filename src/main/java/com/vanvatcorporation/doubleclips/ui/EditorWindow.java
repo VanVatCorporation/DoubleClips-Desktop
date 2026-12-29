@@ -138,7 +138,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     // (every clip, thumbnail tile, knot ...) once per lookup.
     private final java.util.Map<Integer, Rectangle> trackBands = new java.util.HashMap<>();
     private final java.util.Map<Clip, TransitionKnot> transitionCubes = new java.util.IdentityHashMap<>();
-    private final float TRACK_HEIGHT = 70f;
+    /** Settings > Track height. */
+    private float TRACK_HEIGHT = AppSettings.getInstance().getTrackHeight();
+    private final javafx.beans.value.ChangeListener<Number> trackHeightChanged = (o, was, now) -> applyTrackHeight(now.floatValue());
     /** The track headers' column. */
     private static final double TRACK_SIDEBAR_WIDTH = 150;
     private final float TRACK_SPACING = 5f;
@@ -509,6 +511,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         dock.addPanel("Preview", previewPanel, 640, 360, 4000, true, 360);
         dock.addPanel("Properties", rightPanel, 320, 220, 720, false, 240);
         dock.addBottomPanel("Timeline", timelineArea, 280, 160, 900);
+        AppSettings.getInstance().trackHeightProperty().addListener(trackHeightChanged);
         dock.start(); // applies the layout remembered from last time (floating windows included)
 
         this.setScene(scene);
@@ -573,6 +576,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         Menu insert = AppMenus.menu("Insert",
                 menus.item("Text", null, this::handleAddText),
+                menus.item("3D scene", null, this::handleAddScene),
                 menus.item("Track", null, () -> addNewTrack("New Track")),
                 menus.item("Keyframe", null, any, this::handleAddKeyframe),
                 AppMenus.line(),
@@ -1455,6 +1459,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             processingListener = null;
         }
         if (voiceover != null) voiceover.shutdown();   // before the dock goes: a running take is dropped, not turned into a clip
+        AppSettings.getInstance().trackHeightProperty().removeListener(trackHeightChanged);
         if (dock != null) dock.shutdown();
         stopPlayback();
         saveProjectNow();
@@ -4072,6 +4077,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         trackHeadersScrollPane.setFitToWidth(true);
 
         VBox.setVgrow(trackHeadersScrollPane, Priority.ALWAYS);
+        sidebarTop.setMinHeight(Region.USE_PREF_SIZE);     // tall tracks squeezed it: the headers slid up beside their rows
         trackSidebar.getChildren().addAll(sidebarTop, trackHeadersScrollPane);
 
         // Right: ruler + scrollable tracks
@@ -4079,7 +4085,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         HBox.setHgrow(rulerAndTracks, Priority.ALWAYS);
 
         // Ruler
-        buildRuler(8000); // TODO: Hardcoded 8000?
+        buildRuler(8000); // Hardcoded 8000?
         rulerScrollPane.getStyleClass().add("ruler-scroll");
         rulerScrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         rulerScrollPane.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
@@ -4302,7 +4308,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
 
         rulerAndTracks.addEventFilter(javafx.scene.input.ScrollEvent.SCROLL, e -> {
-            // TODO: Move the keyboard to keybind
+            // Move the keyboard to keybind
             if (e.isControlDown() || e.isShortcutDown()) {
                 double delta = e.getDeltaY();
                 // Map the delta dynamically (standard mouse notch is +/- 40 = 1.1 scale)
@@ -4487,7 +4493,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 + "|" + Math.round(x) + "|" + Math.round(w);
         if (sig.equals(node.getWaveSignature())) return;
         node.setWaveSignature(sig);
-        thumbnailExecutor.submit(() -> {
+        loadForNode(node, () -> {
             if (node.getParent() == null || !sig.equals(node.getWaveSignature())) return;     // removed / re-zoomed meanwhile
             Image band = AudioUtils.generateVideoWaveformBand(clip.getAbsolutePreviewPath(project, ".wav"), clip, scale, 20,
                     fromSeconds, toSeconds);
@@ -4838,7 +4844,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 node.setThumbSignature(null); // not sized yet - try again on the next refresh
                 return;
             }
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 float tileDuration = (float) (clip.duration / tileCount);
                 // A tile shows the source frame the clip plays at that moment (speed-aware), not the frame at trim + time.
                 final com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap speedMap = clip.timeMapSnapshot();
@@ -4869,7 +4875,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             });
         } else if (clip.type == ClipType.AUDIO) {
             final float scale = pixelsPerSecond;
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 if (stale.getAsBoolean()) return;
                 Image img = AudioUtils.generateAudioWaveformImage(
                         clip.getAbsolutePreviewPath(project, ".wav"), clip, scale, (int) TRACK_HEIGHT, 1, 0); // 2
@@ -4880,7 +4886,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 }
             });
         } else if (clip.type == ClipType.IMAGE) {
-            thumbnailExecutor.submit(() -> {
+            loadForNode(node, () -> {
                 if (stale.getAsBoolean()) return;
                 try {
                     java.io.File file = new java.io.File(clip.getAbsolutePath(project));
@@ -4903,6 +4909,15 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 javafx.application.Platform.runLater(() -> node.setSingleThumbnail(empty));
             });
         }
+    }
+
+    /** A thumbnail / waveform job of a clip, with the loading circle on the clip while it waits and runs. */
+    private void loadForNode(ClipNode node, Runnable job) {
+        node.loadingStarted();
+        thumbnailExecutor.submit(() -> {
+            try { job.run(); }
+            finally { javafx.application.Platform.runLater(node::loadingEnded); }
+        });
     }
 
     /** Frames already decoded for the tiles, least recently used first out. A clip scrolled away and back used to decode them all again. */
@@ -6163,7 +6178,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         MenuItem rotate = new MenuItem(I18n.t("Rotate 90\u00B0"));
         rotate.setDisable(pictures.isEmpty());
         rotate.setOnAction(e -> handleRotate90());
-        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, new SeparatorMenuItem(), group, ungroup, join,
+        menu.getItems().addAll(copy, cut, paste, delete, new SeparatorMenuItem(), copyKeys, pasteKeys, keyframePresetMenu(), new SeparatorMenuItem(), group, ungroup, join,
                 new SeparatorMenuItem(), crop, tracking, freeze, reverse, mirrorH, mirrorV, rotate,
                 new SeparatorMenuItem(), savePreset, exportClip, importClip);
         menu.show(anchor, screenX, screenY);
@@ -6183,12 +6198,68 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return clipboard.hasString() ? KeyframeClipboard.parse(clipboard.getString()) : null;
     }
 
+    private static final java.io.File KEYFRAME_PRESETS = new java.io.File(com.vanvatcorporation.doubleclips.data.storage.StorageHelper.getAppDirectory(), "keyframe-presets");
+
+    /** Right-click "Keyframe presets": the ready-made motions, the user's own, and saving / deleting those. */
+    private Menu keyframePresetMenu() {
+        Menu menu = new Menu(I18n.t("Keyframe presets"));
+        List<Clip> clips = new ArrayList<>(orderedSelection());
+        clips.removeIf(c -> !KeyframePresets.suits(c));
+        for (int i = 0; i < KeyframePresets.BUILT_IN.length; i++) {
+            final int which = i;
+            MenuItem item = new MenuItem(I18n.t(KeyframePresets.BUILT_IN[i]));
+            item.setDisable(clips.isEmpty());
+            item.setOnAction(e -> changeKeyframes("Keyframe preset", clips, c ->
+                    KeyframePresets.applyBuiltIn(which, c, videoSettings.videoWidth, videoSettings.videoHeight, videoSettings.frameRate)));
+            menu.getItems().add(item);
+        }
+        menu.getItems().add(new SeparatorMenuItem());
+        List<java.io.File> own = KeyframePresets.saved(KEYFRAME_PRESETS);
+        Menu delete = new Menu(I18n.t("Delete preset"));
+        for (java.io.File file : own) {
+            MenuItem item = new MenuItem(KeyframePresets.nameOf(file));
+            item.setMnemonicParsing(false);
+            item.setDisable(selectedClips.isEmpty());
+            item.setOnAction(e -> changeKeyframes("Keyframe preset", orderedSelection(), c -> {
+                List<Keyframe> keys = KeyframePresets.load(file, c.duration);
+                if (keys != null) KeyframeClipboard.apply(c, keys, videoSettings.frameRate);
+            }));
+            menu.getItems().add(item);
+            MenuItem gone = new MenuItem(KeyframePresets.nameOf(file));
+            gone.setMnemonicParsing(false);
+            gone.setOnAction(e -> {
+                Alert ask = new Alert(Alert.AlertType.CONFIRMATION, I18n.f("Delete the preset \"%s\"? This can't be undone.", KeyframePresets.nameOf(file)));
+                ask.setHeaderText(null);
+                if (ask.showAndWait().filter(b -> b == ButtonType.OK).isPresent()) file.delete();
+            });
+            delete.getItems().add(gone);
+        }
+        MenuItem save = new MenuItem(I18n.t("Save keyframes as a preset..."));
+        save.setDisable(selectedClips.size() != 1 || !KeyframeClipboard.canCopy(selectedClip));
+        save.setOnAction(e -> {
+            TextInputDialog name = new TextInputDialog();
+            name.setTitle(I18n.t("Keyframe presets"));
+            name.setHeaderText(null);
+            name.setContentText(I18n.t("Name"));
+            name.showAndWait().ifPresent(n -> {
+                try { KeyframePresets.save(KEYFRAME_PRESETS, n, selectedClip); }
+                catch (java.io.IOException failed) { new Alert(Alert.AlertType.ERROR, I18n.t("The preset could not be saved.")).show(); }
+            });
+        });
+        menu.getItems().add(save);
+        if (!own.isEmpty()) menu.getItems().add(delete);
+        return menu;
+    }
+
     /** Right-click "Paste keyframes": every selected clip gets the copied keyframes in place of its own. One undo step. */
     private void handlePasteKeyframes() {
         List<Keyframe> keys = keyframesOnClipboard();
-        List<Clip> clips = orderedSelection();
-        if (keys == null || clips.isEmpty()) return;
-        final int fps = videoSettings.frameRate;
+        if (keys != null) changeKeyframes("Paste keyframes", orderedSelection(), c -> KeyframeClipboard.apply(c, keys, videoSettings.frameRate));
+    }
+
+    /** One undo step that changes the clips' keyframes. */
+    private void changeKeyframes(String name, List<Clip> clips, java.util.function.Consumer<Clip> change) {
+        if (clips.isEmpty()) return;
         final java.util.Map<Clip, KeyframesSnapshot> before = new java.util.LinkedHashMap<>();
         final java.util.Map<Clip, Float> lengths = new java.util.HashMap<>();
         for (Clip c : clips) {
@@ -6196,8 +6267,8 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             lengths.put(c, c.duration);
         }
         Runnable changed = () -> { updateCurrentClipEnd(); syncPreview(); refreshTimelineUI(); saveProject(); updatePropertiesPane(); };
-        executePropertyChange("Paste keyframes", () -> {
-            for (Clip c : clips) KeyframeClipboard.apply(c, keys, fps);
+        executePropertyChange(name, () -> {
+            for (Clip c : clips) change.accept(c);
             changed.run();
         }, () -> {
             for (Clip c : clips) {
@@ -6494,6 +6565,17 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private static float defaultClipDuration() {
         return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getDefaultClipDuration();
     }
+    /** Insert > 3D scene: a new scene with one box, as large as the canvas. Its editor opens at once. */
+    private void handleAddScene() {
+        Clip c = new Clip(I18n.t("3D scene"), currentTime, defaultClipDuration(), 0, ClipType.SCENE_3D, false, videoSettings.videoWidth, videoSettings.videoHeight);
+        c.sceneConfig = com.vanvatcorporation.doubleclips.scene3d.Scene3d.fresh().toJson();
+        historyManager.execute(new AddClipCommand(timeline, c, 0, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+        Scene3dWindow.open(this, c);
+    }
+
     private void handleAddText() {
         Clip textClip = new Clip("Text", currentTime, defaultClipDuration(), 0, ClipType.TEXT, false, 1280, 720);
         textClip.textContent = "New Text";
@@ -7574,13 +7656,24 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         return java.util.Collections.max(counts.entrySet(), java.util.Map.Entry.comparingByValue()).getKey();
     }
 
+    /** Settings > Track height was changed: rows, headers and clips take it; pictures are made again for it. */
+    private void applyTrackHeight(float height) {
+        if (height == TRACK_HEIGHT) return;
+        TRACK_HEIGHT = height;
+        for (Rectangle band : trackBands.values()) band.setHeight(height);
+        for (Clip clip : timeline.getAllClips()) if (clip.viewRef instanceof ClipNode node) node.setThumbSignature(null);
+        refreshTrackHeaders();
+        refreshTimelineUI();
+    }
+
     private HBox buildTrackHeader(String name, int index) {
         final Track track = index >= 0 && index < timeline.tracks.size() ? timeline.tracks.get(index) : null;
         final boolean selected = isTrackSelected(track);
         HBox header = new HBox(7);
         header.setAlignment(Pos.CENTER_LEFT);
-        header.setPrefHeight(75);
-        header.setMaxHeight(75);
+        header.setMinHeight(TRACK_HEIGHT + TRACK_SPACING);
+        header.setPrefHeight(TRACK_HEIGHT + TRACK_SPACING);
+        header.setMaxHeight(TRACK_HEIGHT + TRACK_SPACING);
         header.getStyleClass().add("track-header");
         if (selected) header.getStyleClass().add("track-header-selected");
 

@@ -98,6 +98,7 @@ public final class TemplateProjectZip {
                 if (media && !name.isEmpty()) addMedia(projectPath, name, files, missing);
                 String texture = string(clip, "textureClipName");
                 if (!texture.isEmpty()) addMedia(projectPath, texture, files, missing);
+                if ("SCENE_3D".equals(type)) for (String file : com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(string(clip, "sceneConfig")).files()) addMedia(projectPath, file, files, missing);
                 keepFont(projectPath, clip, "textFontFile", files);
                 JsonElement style = clip.get("textStyle");
                 if (style != null && style.isJsonObject()) {

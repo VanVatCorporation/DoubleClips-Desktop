@@ -34,6 +34,7 @@ OpenEditz is a multitrack video editor in the spirit of CapCut. Edit with keyfra
 - Hundreds of effects, transitions, clip animations and text animations, with search
 - Styles are plain JSON files, so you can make your own and give them translated names
 - Animated images such as GIFs as clips
+- 3D scenes: shapes, .glb and .obj models, textures, lights and a camera, all with keyframes
 
 **Sound**
 - Voice-over recording, 30 voice filters, voice cleanup, ducking and volume keyframes
@@ -55,7 +56,6 @@ OpenEditz is a multitrack video editor in the spirit of CapCut. Edit with keyfra
 What's next for desktop:
 - 🚧 Ready-made Linux downloads
 - 💡 Team chat inside projects
-- 💡 3D scenes
 
 The [main roadmap](https://github.com/VanVatCorporation/DoubleClips#-roadmap) covers all OpenEditz apps.
 

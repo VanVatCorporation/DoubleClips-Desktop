@@ -125,7 +125,7 @@ final class ClipEffectSection {
             strengthLabel.setStyle("-fx-font-size: 11px;");
             Label number = new Label(peers.text(clip, c -> strengthLabel(c, shownTime)));
             number.setStyle("-fx-font-size: 11px;");
-            Slider slider = new Slider(style.intensityMin, style.intensityMax, value);
+            Slider slider = new Slider(style.intensityMin, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(style.intensityMax, EffectCatalog.STRENGTH_MAX, value), value);
             slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
             slider.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(slider, Priority.ALWAYS);

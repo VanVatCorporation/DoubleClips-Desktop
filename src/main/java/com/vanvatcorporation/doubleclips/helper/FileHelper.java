@@ -63,7 +63,7 @@ public class FileHelper {
             } else if (os.contains("mac")) {
                 new ProcessBuilder("open", "-R", path.toAbsolutePath().toString()).start();
             } else {
-                // TODO: Generic fallback for Linux (opens directory, doesn't always select)
+                // Generic fallback for Linux (opens directory, doesn't always select)
                 java.awt.Desktop.getDesktop().open(path.getParent().toFile());
             }
         } catch (IOException e) {

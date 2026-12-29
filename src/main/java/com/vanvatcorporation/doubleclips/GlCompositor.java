@@ -847,6 +847,12 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
     }
 
     @Override
+    public void fill(float[] rgb) {
+        glClearColor(rgb[0], rgb[1], rgb[2], 1f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+
+    @Override
     public void draw(OpenGLTimelineExporter.Layer layer, ByteBuffer newPixels, OpenGLEdit.DrawCommand cmd) {
         GlLayer gl = (GlLayer) layer;
         glUseProgram(program);

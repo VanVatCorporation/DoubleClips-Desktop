@@ -119,6 +119,11 @@ public final class TemplatePackager {
             if (resource && !clipName.isEmpty()) {
                 String posted = add(MediaLinks.resolveFile(projectPath, clipName), clipName, files, warnings, usedNames, postedBySource);
                 if (posted != null && !posted.equals(clipName)) renamedClips.put(clipName, posted);
+            } else if ("SCENE_3D".equals(type)) {
+                for (String file : com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(stringOf(clip, "sceneConfig")).files()) {
+                    String posted = add(MediaLinks.resolveFile(projectPath, file), file, files, warnings, usedNames, postedBySource);
+                    if (posted != null && !posted.equals(file)) renamedClips.put(file, posted);
+                }
             } else if ("TEXT".equals(type)) {
                 String font = fontOf(clip);
                 if (!font.isEmpty()) {
@@ -139,7 +144,11 @@ public final class TemplatePackager {
             for (JsonObject clip : clipsOf(exported)) {
                 String type = stringOf(clip, "type");
                 String clipName = stringOf(clip, "clipName");
-                if (!"TEXT".equals(type) && renamedClips.containsKey(clipName)) clip.addProperty("clipName", renamedClips.get(clipName));
+                if ("SCENE_3D".equals(type)) {
+                    com.vanvatcorporation.doubleclips.scene3d.Scene3d scene = com.vanvatcorporation.doubleclips.scene3d.Scene3d.parse(stringOf(clip, "sceneConfig"));
+                    for (String file : scene.files()) if (renamedClips.containsKey(file)) scene.renameFile(file, renamedClips.get(file));
+                    clip.addProperty("sceneConfig", scene.toJson());
+                } else if (!"TEXT".equals(type) && renamedClips.containsKey(clipName)) clip.addProperty("clipName", renamedClips.get(clipName));
                 JsonElement style = clip.get("textStyle");
                 if (style != null && style.isJsonObject()) {
                     JsonObject s = style.getAsJsonObject();

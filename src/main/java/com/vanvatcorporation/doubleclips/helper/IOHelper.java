@@ -130,7 +130,7 @@ public class IOHelper {
         }
         catch (IOException e)
         {
-            // TODO: handle exception
+            // handle exception
             LoggingManager.LogToPersistentDataPath(LoggingManager.getStackTraceFromException(e));
             return "";
         }

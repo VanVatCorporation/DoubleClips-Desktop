@@ -63,6 +63,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public java.util.List<ClipMask> masks;
     /** How the clip mixes with what is drawn below it (iOS's {@code blendMode} key); null = normal. */
     @Expose public ClipBlendMode blendMode;
+    /** The colour behind this clip, over the whole canvas ("#RRGGBB"): it shows around a smaller picture and through transparent parts. null = none. */
+    @Expose public String backgroundFill;
     /** iOS's single mask and its keyframes. Only READ, from a project that has them: folded into {@link #masks} on load. */
     @Expose public ClipMask mask;
     @Expose public java.util.List<ClipMask.MaskKeyframe> maskKeys;
@@ -366,6 +368,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.textStyle = other.textStyle == null ? null : new TextStyleData(other.textStyle);
         this.masks = other.copyOfMasks();
         this.blendMode = other.blendMode;
+        this.backgroundFill = other.backgroundFill;
         this.effect = other.effect == null ? null : new EffectTemplate(other.effect); // an effect clip keeps its effect and strength when copied
         this.clipEffect = other.clipEffect == null ? null : new EffectTemplate(other.clipEffect);
         this.sceneConfig = other.sceneConfig;
@@ -593,7 +596,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
 
     /** The clip is made from a media file, which it finds by its name: renaming the clip means renaming the file (RenameMediaCommand). */
     public boolean isMedia() {
-        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE || type == ClipType.SCENE_3D;
+        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE;
     }
 
     public String getAbsolutePath(ProjectData data) {

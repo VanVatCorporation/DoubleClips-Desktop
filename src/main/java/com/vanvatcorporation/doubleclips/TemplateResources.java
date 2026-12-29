@@ -59,6 +59,7 @@ public final class TemplateResources {
         for (Track track : timeline.tracks) {
             if (track.clips == null) continue;
             for (Clip clip : track.clips) {
+                raw.addAll(ProjectLibrary.sceneFiles(clip));
                 switch (TemplateTimelineInfo.roleOf(clip)) {
                     case LOCKED: case AUDIO:
                         raw.add(clip.getClipName());

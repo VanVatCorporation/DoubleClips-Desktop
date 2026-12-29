@@ -1407,6 +1407,7 @@ public class ExportWindow extends Stage {
         steps = tasks;
         failure = null;
         isExporting = true;
+        scenesDrawn = false;
         cancelRequested = false;
         exportStartedAt = System.currentTimeMillis();
         // Closing the window stops the export too: without this it would keep rendering with nobody watching.
@@ -1470,9 +1471,37 @@ public class ExportWindow extends Stage {
         FFmpegEdit.queue.cancel(this);
     }
 
+    /** FFmpeg can't draw 3D scenes: their pictures are made first, and taken away when this window closes or the next export starts. */
+    private boolean scenesDrawn;
+    private void drawScenes(Runnable then, Runnable onFail) {
+        taskStatusLabel.setText(I18n.t("Drawing the 3D scenes…"));
+        Thread worker = new Thread(() -> {
+            boolean done = false;
+            try {
+                done = com.vanvatcorporation.doubleclips.scene3d.Scenes.writeFrames(timeline, project.getProjectPath(), Math.max(1, (int) settings.getFrameRate()),
+                        f -> Platform.runLater(() -> taskProgressBar.setProgress(f)), () -> cancelRequested, m -> Platform.runLater(() -> appendLog(m)));
+            } catch (Exception e) {
+                Platform.runLater(() -> appendLog("3D scenes: " + e.getMessage()));
+            }
+            final boolean ok = done;
+            Platform.runLater(() -> {
+                scenesDrawn = ok;
+                if (ok) then.run();
+                else if (cancelRequested) cancelOpenGlExport();
+                else onFail.run();
+            });
+        }, "export-3d");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
     /** An FFmpeg command of this export: {@link #requestCancel} stops it, and none starts after that. */
     private void runFfmpeg(String command, String taskName, Runnable onDone, Runnable onFail,
                            java.util.function.Consumer<String> onLog, java.util.function.Consumer<FFmpegEditNative.FfmpegStatistics> onStatistics) {
+        if (command.contains("temp_scenes") && !scenesDrawn && !com.vanvatcorporation.doubleclips.scene3d.Scenes.in(timeline).isEmpty()) {
+            drawScenes(() -> runFfmpeg(command, taskName, onDone, onFail, onLog, onStatistics), onFail);
+            return;
+        }
         FFmpegEdit.runAnyCommand(this, command, taskName, onDone, onFail, onLog, onStatistics);
         if (cancelRequested) FFmpegEdit.queue.cancel(this);     // asked while it was being queued
     }
@@ -1493,6 +1522,7 @@ public class ExportWindow extends Stage {
     }
 
     private void finishExportRendering() {
+        if (scenesDrawn) com.vanvatcorporation.doubleclips.scene3d.Scenes.removeFrames(timeline, project.getProjectPath());
         isExporting = false;
         cancelButton.setVisible(false);
         exportButton.setDisable(false);

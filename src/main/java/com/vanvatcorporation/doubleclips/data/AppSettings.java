@@ -29,6 +29,9 @@ public class AppSettings {
     private final BooleanProperty exportShowsFrames = new SimpleBooleanProperty(true);
     /** What a clip, or the edge of one being trimmed, catches on the timeline: one of {@link #CLIP_SNAPPINGS}. */
     private final StringProperty clipSnapping = new SimpleStringProperty();
+    /** How tall the timeline's tracks are, in px. */
+    private final javafx.beans.property.IntegerProperty trackHeight = new javafx.beans.property.SimpleIntegerProperty();
+    public static final int TRACK_HEIGHT_MIN = 44, TRACK_HEIGHT_MAX = 180, TRACK_HEIGHT_DEFAULT = 70;
     /** Nothing; the playhead with the same and the neighbouring tracks; every track's clip ends and keyframes, and the timeline's start. */
     public static final String[] CLIP_SNAPPINGS = {"none", "near", "all"};
     private final BooleanProperty gpuPreview = new SimpleBooleanProperty();
@@ -83,6 +86,7 @@ public class AppSettings {
         snapToGuides.set(prefs.getBoolean("preview_snap_guides", true));
         pickerAutoplay.set(prefs.getBoolean("picker_autoplay", true));
         clipSnapping.set(normalSnapping(prefs.get("clip_snapping", "near")));
+        trackHeight.set(clampTrackHeight(prefs.getInt("track_height", TRACK_HEIGHT_DEFAULT)));
         exportOverhaul.set(!"legacy".equals(prefs.get("export_layout", "overhaul")));
         exportShowsFrames.set(prefs.getBoolean("export_show_frames", true));
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
@@ -116,6 +120,7 @@ public class AppSettings {
         snapToGuides.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_snap_guides", newVal));
         pickerAutoplay.addListener((obs, oldVal, newVal) -> prefs.putBoolean("picker_autoplay", newVal));
         clipSnapping.addListener((obs, oldVal, newVal) -> prefs.put("clip_snapping", newVal));
+        trackHeight.addListener((obs, oldVal, newVal) -> prefs.putInt("track_height", newVal.intValue()));
         exportOverhaul.addListener((obs, oldVal, newVal) -> prefs.put("export_layout", newVal ? "overhaul" : "legacy"));
         exportShowsFrames.addListener((obs, oldVal, newVal) -> prefs.putBoolean("export_show_frames", newVal));
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
@@ -185,6 +190,11 @@ public class AppSettings {
     public void setExportOverhaul(boolean value) { exportOverhaul.set(value); }
     public boolean isExportShowsFrames() { return exportShowsFrames.get(); }
     public void setExportShowsFrames(boolean value) { exportShowsFrames.set(value); }
+    private static int clampTrackHeight(int v) { return Math.max(TRACK_HEIGHT_MIN, Math.min(TRACK_HEIGHT_MAX, v)); }
+    public int getTrackHeight() { return trackHeight.get(); }
+    public void setTrackHeight(int px) { trackHeight.set(clampTrackHeight(px)); }
+    public javafx.beans.property.ReadOnlyIntegerProperty trackHeightProperty() { return trackHeight; }
+
     public String getClipSnapping() { return clipSnapping.get(); }
     public void setClipSnapping(String value) { clipSnapping.set(normalSnapping(value)); }
     private static String normalSnapping(String value) { return "none".equals(value) || "all".equals(value) ? value : "near"; }

@@ -386,6 +386,35 @@ public class ClipNode extends Pane {
         waveBand.setVisible(image != null);
     }
 
+    /** A small circle while the clip's pictures or sound are being read. FX thread; every start is followed by one end. */
+    private javafx.scene.control.ProgressIndicator loadingCircle;
+    private javafx.animation.PauseTransition loadingDelay;
+    private int loadingJobs;
+
+    public void loadingStarted() {
+        if (loadingJobs++ > 0) return;
+        if (loadingDelay == null) {
+            loadingDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));   // quick ones show nothing
+            loadingDelay.setOnFinished(e -> {
+                if (loadingJobs <= 0 || loadingCircle != null) return;
+                loadingCircle = new javafx.scene.control.ProgressIndicator();
+                loadingCircle.setManaged(false);
+                loadingCircle.setMouseTransparent(true);
+                loadingCircle.resizeRelocate(8, Math.max(0, (getHeight() - 16) / 2), 16, 16);
+                getChildren().add(getChildren().indexOf(curves), loadingCircle);
+            });
+        }
+        loadingDelay.playFromStart();
+    }
+
+    public void loadingEnded() {
+        if (--loadingJobs > 0) return;
+        loadingJobs = 0;
+        if (loadingDelay != null) loadingDelay.stop();
+        if (loadingCircle != null) getChildren().remove(loadingCircle);   // off the scene, its animation stops
+        loadingCircle = null;
+    }
+
     public String getWaveSignature() { return waveSignature; }
     public void setWaveSignature(String signature) { this.waveSignature = signature; }
 

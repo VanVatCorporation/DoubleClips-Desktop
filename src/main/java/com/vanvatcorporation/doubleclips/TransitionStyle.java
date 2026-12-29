@@ -73,6 +73,9 @@ public final class TransitionStyle {
         this.fromOnTop = fromOnTop;
     }
 
+    /** Do its sides have a look of their own (a push, a zoom...)? That is what a transition's strength scales; a plain mask has none. */
+    public boolean hasStrength() { return !from.channels().isEmpty() || !to.channels().isEmpty(); }
+
     /** The style key a transition stores in its effect (lower case, [a-z0-9_-]). */
     public String getId() { return id; }
     /** In the app's language when its file has it. */
