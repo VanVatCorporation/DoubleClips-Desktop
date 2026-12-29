@@ -1,4 +1,4 @@
-// TODO: CapCut transition in the way that in a 2s transition, it take 0.6s of the end of clipA and 1.4s of the start of clipB, if the clip is cut from the end
+// CapCut transition in the way that in a 2s transition, it take 0.6s of the end of clipA and 1.4s of the start of clipB, if the clip is cut from the end
 //  in our case it's endClipTrim, then it extend to the 0.6s to match the lost clip from transition merging. If it does not have enough endClipTrim,
 //  e.g. 0.3s trim only from clipA then it just freeze the frame fro another 0.3s, if it does not have any endClipTrim at all, then the entire 0.6s
 //  will be the last frame of clipA, entirely
@@ -14,14 +14,14 @@
 
 
 
-// TODO: Rewritten by AI:
+// Rewritten by AI:
 
 
 
 
 
 
-// TODO: Implement a CapCut-style transition where, in a 2s transition, 0.6s comes from the end of clipA and
+// Implement a CapCut-style transition where, in a 2s transition, 0.6s comes from the end of clipA and
 //  1.4s from the start of clipB. If the cut is at the end (endClipTrim), extend it by 0.6s to make up for
 //  what’s lost during the merge. If endClipTrim is less than 0.6s (e.g., 0.3s), freeze the last frame for
 //  the remaining 0.3s. If there’s no endClipTrim, use the last frame of clipA for the full 0.6s.
@@ -35,6 +35,8 @@
 
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.editing.*;
 import com.vanvatcorporation.doubleclips.constants.Constants;
@@ -59,6 +61,13 @@ public class FFmpegEdit {
         FFmpegEditNative.runAnyCommand(cmd, taskName, "Ran command!", "Command failed: ", true, onSuccessRunnable, onFailRunnable, onLogRunnable, onStatisticsRunnable);
     }
 
+    /** Like the one above, for a command {@code owner} can stop: see {@link FfmpegRenderQueue#cancel}. */
+    public static void runAnyCommand(Object owner, String cmd, String taskName,
+                                     Runnable onSuccessRunnable, Runnable onFailRunnable,
+                                     java.util.function.Consumer<String> onLogRunnable, java.util.function.Consumer<FFmpegEditNative.FfmpegStatistics> onStatisticsRunnable) {
+        FFmpegEditNative.runAnyCommand(owner, cmd, taskName, "Ran command!", "Command failed: ", onSuccessRunnable, onFailRunnable, onLogRunnable, onStatisticsRunnable);
+    }
+
     public static void runAnyCommand(String cmd, String taskName, String successMessage, String failMessage, boolean includeFullReport) {
         FFmpegEditNative.runAnyCommand(cmd, taskName, successMessage, failMessage, includeFullReport, () -> {}, () -> {}, s -> {}, stats -> {});
     }
@@ -66,7 +75,7 @@ public class FFmpegEdit {
 
 
 
-    // TODO: Sync from up here
+    // Sync from up here
     public static void generateSolidColorImage(String projectClipPath, String colorHex)
     {
         String emptyImagePath = IOHelper.getNextIndexPathInFolder(IOHelper.CombinePath(projectClipPath), "solid_color_", ".png", false);
@@ -242,6 +251,7 @@ public class FFmpegEdit {
 
 
         int keyframeClipIndex = 0;
+        final java.util.Map<Clip, String> cleanedVideoSound = new java.util.IdentityHashMap<>();   // voice clean-up of a video: its sound comes from here
         // --- Inserting file path into -i ---
 
         for (int i = 0; i < templateSettings.clips.length; i++) {
@@ -256,7 +266,8 @@ public class FFmpegEdit {
                 inputPath = clip.getCutoutPath(templateSettings.data.getProjectPath());
             } else {
                 // A voice clean-up exports its cleaned copy (made now when it is missing); same length as the original.
-                String cleaned = com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.exportPath(clip, templateSettings.data);
+                // A video keeps its file for the picture and gets the cleaned sound as an input of its own, below.
+                String cleaned = clip.type == ClipType.VIDEO ? null : com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.exportPath(clip, templateSettings.data);
                 inputPath = cleaned != null ? cleaned : clip.getAbsolutePath(templateSettings.data);
             }
 
@@ -269,7 +280,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
 
@@ -291,6 +302,7 @@ public class FFmpegEdit {
                                 && FFmpegEditNative.getHwAccelDecodeFlag() != null;
                         cmd.append(templateSettings.isTemplateCommand ? "" : frameFilter)
                                 .append(addHwAccel ? "-hwaccel " + FFmpegEditNative.getHwAccelDecodeFlag() + " " : "")
+                                .append(templateSettings.isTemplateCommand ? "" : keyframesOnlyOption(clip, inputPath, (int) templateSettings.settings.getFrameRate()))
                                 .append("-i \"").append(inputPath).append("\" ");
                     }
 
@@ -301,20 +313,27 @@ public class FFmpegEdit {
                                     .append("-i \"").append(maskPath).append("\" ");
                         }
                     }
+                    if (clip.type == ClipType.VIDEO && !templateSettings.isTemplateCommand && clip.isClipHasAudio() && !clip.isMute() && !isTrackMuted(clip, templateSettings)) {
+                        String cleanedSound = com.vanvatcorporation.doubleclips.data.editing.VoiceCleanup.exportPath(clip, templateSettings.data);
+                        if (cleanedSound != null) {
+                            cleanedVideoSound.put(clip, cleanedSound);
+                            cmd.append("-i \"").append(cleanedSound).append("\" ");
+                        }
+                    }
                     break;
                 case SCENE_3D:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
 
-                    String scenePath = IOHelper.CombinePath(templateSettings.data.getProjectPath(), "temp_scenes", clip.getClipName().replace(".", "_")) + "/frame_%05d.png";
+                    String scenePath = com.vanvatcorporation.doubleclips.scene3d.Scenes.framesFolder(templateSettings.data.getProjectPath(), clip).getPath() + "/frame_%05d.png";
                     cmd.append("-framerate ").append(templateSettings.settings.getFrameRate()).append(" -i \"").append(scenePath).append("\" ");
                     break;
                 case AUDIO:
                     cmd.append("-i \"").append(inputPath).append("\" ");
                     break;
                 case TEXT:
-                    cmd.append("-f lavfi -i \"nullsrc=size=")
+                    cmd.append("-f lavfi -i \"").append(clipCanvas(clip)).append("size=")
                             .append(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)).append("x").append(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand))
                             .append(":rate=").append(templateSettings.settings.getFrameRate()).append(",format=yuva420p\"").append(" ");
                     break;
@@ -341,48 +360,27 @@ public class FFmpegEdit {
             String audioLabel = "[audio-" + inputMediaIndex + "]";
 
 
-            // Transition extension
-            // First we find the exact clip associated with the TransitionClip's clipA
-            // Then extract the half duration, we don't need the rest for now at least
-            // This for loop may inefficient, but it works! Optimize this later
-            // TODO: Optimize the search.
-            float fillingTransitionDuration = 0;
+            // Transition extension: the timeline never moves, so a clip in a transition is made longer on the side of the blend.
+            // The second clip shows from the window's start (preRoll, before its own start), the first one until the window's end
+            // (postRoll, past its own end). See TransitionTiming for the modes.
+            TransitionTiming.Window windowBefore = clipIndex > 0 ? FXCommandEmitter.windowBetween(templateSettings.clips[clipIndex - 1], clip) : null;
+            TransitionTiming.Window windowAfter = clipIndex + 1 < templateSettings.clips.length ? FXCommandEmitter.windowBetween(clip, templateSettings.clips[clipIndex + 1]) : null;
+            final float preRoll = windowBefore == null ? 0f : windowBefore.preRoll(clip.startTime);
+            final float postRoll = windowAfter == null ? 0f : windowAfter.postRoll(clip.startTime + clip.duration);
 
-            if (clip.isClipTransitionAvailable() && !clip.endTransition.effect.style.equals("none")) {
-                switch (clip.endTransition.mode) {
-                    case END_FIRST:
-                        // 0. End first mean the moment the second clip begin, the fade has completed, so we
-                        // doesnt need filling as we begin the transition at the clipA entirely
-                        fillingTransitionDuration = 0;
-                        break;
-                    case OVERLAP:
-                        // Duration / 2. Overlap mean half of clipA and half of clipB are join together, we only need
-                        // to fill half the clipA as clipB is already get the half.
-                        fillingTransitionDuration = clip.endTransition.duration / 2;
-                        break;
-                    case BEGIN_SECOND:
-                        // Duration. Begin second mean the opposite to end first. The moment the second clip begin,
-                        // its when the transition begin, so we need to fill all of the duration that's going to fade
-                        fillingTransitionDuration = clip.endTransition.duration;
-                        break;
+            // A reversed clip is turned round at the very end of its chain, so until then its head is what shows last.
+            final float headRoll = clip.isReverse() ? postRoll : preRoll;
+            final float tailRoll = clip.isReverse() ? preRoll : postRoll;
 
-                }
-            }
-
-
-            // Because we based on availability of endClipTrim, we first get the few parameters
-            // correct adding (extendMediaDuration) and freeze frame duration (freezeFrameDuration)
-
-            // extendMediaDuration: We get the minimum of the clip to extend, if endClipTrim has more than filling
-            // then we just take the half duration of transition to extend.
-            // if filling is more than the available of clip, which is endClipTrim, then we only extend to the maximum duration of the clip,
-            // that mean endClipTrim is meaningless.
-            float extendMediaDuration = Math.min(clip.endClipTrim, fillingTransitionDuration);
-
-            // freezeFrameDuration: We get the max value of these 2 variable ( fillingTransitionDuration - clip.endClipTrim and 0 )
-            // fillingTransitionDuration - clip.endClipTrim will get the remaining duration after the clip extend all of it endClipTrim
-            // Why 0? If the subtraction is negative then it has no freeze frame because there is still enough endClipTrim to extend.
-            float freezeFrameDuration = Math.max(fillingTransitionDuration - clip.endClipTrim, 0);
+            // Both ends are filled with the footage the trim cut off there, as far as it goes, and then with a held picture
+            // (tpad). Footage before the clip is only used at normal speed: a speed curve starts at the clip's first frame.
+            final float headMedia = clip.type == ClipType.VIDEO && !templateSettings.isTemplateCommand && !templateSettings.isTrimAllowed
+                    && clip.timeMapSnapshot().isIdentity() ? Math.min(Math.max(clip.startClipTrim, 0f), headRoll) : 0f;
+            final float headFreeze = headRoll - headMedia;
+            final float tailMedia = clip.type == ClipType.VIDEO ? Math.min(Math.max(clip.endClipTrim, 0f), tailRoll) : 0f;
+            final float tailFreeze = tailRoll - tailMedia;
+            // Goes right after the step that puts the clip on the timeline: the footage before the clip belongs before its start.
+            final String headShift = headMedia > 0f ? ",setpts=PTS-" + headMedia + "/TB" : "";
 
 
             switch (clip.type) {
@@ -399,10 +397,10 @@ public class FFmpegEdit {
 
 
                     // 🖼️ Video/Image visual logic
-                    // Transition extension: Add half of the duration to the transparent layer, if transition isn't exist, then add 0
+                    // Transition extension: the transparent layer is as long as the clip with its early and late parts
                     filterComplex.append("[").append(inputLayerIndex).append(":v]")
-                            .append("trim=duration=").append(clip.duration + fillingTransitionDuration).append(",")
-                            .append("setpts=PTS-STARTPTS+").append(clip.startTime).append("/TB").append(transparentLabel).append(";\n");
+                            .append("trim=duration=").append(headRoll + clip.duration + tailRoll).append(",")
+                            .append("setpts=PTS-STARTPTS+").append(clip.startTime - headRoll).append("/TB").append(transparentLabel).append(";\n");
                     inputLayerIndex++;
 
                     // --- Image dedup: route through split filter instead of a fresh input if needed ---
@@ -449,8 +447,10 @@ public class FFmpegEdit {
                             templateSettings.isTrimAllowed ?
                                     Constants.DEFAULT_TEMPLATE_TRIM_MARK(clipIndex) :
                                     clip.type == ClipType.VIDEO ?
-                                            "trim=start=" + clip.startClipTrim + ":end=" + videoTrimEnd(clip, extendMediaDuration) :
-                                            "trim=duration=" + (clip.duration + fillingTransitionDuration);
+                                            "trim=start=" + (clip.startClipTrim - headMedia) + ":end=" + videoTrimEnd(clip, tailMedia) :
+                                    clip.type == ClipType.SCENE_3D ?
+                                            "trim=duration=" + com.vanvatcorporation.doubleclips.scene3d.Scenes.sourceSeconds(clip) :   // its pictures are in the scene's own time
+                                            "trim=duration=" + clip.duration;
 
                     // First we declared the stream of video
                     // (imageSourceLabel is either "[N:v]" for a normal input, or "[imgdupX_k]" when this
@@ -461,8 +461,12 @@ public class FFmpegEdit {
                                 .append("[v-raw-").append(clipIndex).append("][v-mask-").append(clipIndex).append("]alphamerge,");
                     } else {
                         filterComplex.append(imageSourceLabel).append(trimFilter).append(",");
+                        if (!templateSettings.isTemplateCommand && !templateSettings.isTrimAllowed)
+                            filterComplex.append(fastClipSelect(clip, (int) templateSettings.settings.getFrameRate()));
                     }
 
+
+                    if (!templateSettings.isTemplateCommand) filterComplex.append(gradeFilters(clip));
 
                     // Let simulating 4 keyframe type in opacity for example:
                     // K #1: 1 at 1s
@@ -501,33 +505,34 @@ public class FFmpegEdit {
 //                                String.valueOf(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand)) :
 //                                "ih*" + clip.videoProperties.getValue(VideoProperties.ValueType.ScaleY);
 
-                        String scaleXStretchExpr = (templateSettings.settings.isStretchToFull() ?
+                        // Perspective: on the clip's own picture, before it is scaled and turned. Its frame then already has the clip's size.
+                        final String perspective = perspectiveStage(clip, templateSettings.settings, headMedia, tailMedia, true);
+                        String scaleXStretchExpr = (templateSettings.settings.isStretchToFull() && perspective.isEmpty() ?
                                 String.valueOf(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)) :
                                 "iw") + "*" + scaleXExpr;
-                        String scaleYStretchExpr = (templateSettings.settings.isStretchToFull() ?
+                        String scaleYStretchExpr = (templateSettings.settings.isStretchToFull() && perspective.isEmpty() ?
                                 String.valueOf(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand)) :
                                 "ih") + "*" + scaleYExpr;
 //
 //                        String scaleZoompan = templateSettings.settings.isStretchToFull() ? ":s=" + scaleXCmd + "x" + scaleYCmd : "";
 
                         filterComplex
-                                .append(speedAndShift(clip, speedExpr, (int) templateSettings.settings.getFrameRate())).append(",")
-                                .append("scale=w='").append(scaleXStretchExpr).append("':h='").append(scaleYStretchExpr).append("':eval=")
+                                .append(speedAndShift(clip, speedExpr, (int) templateSettings.settings.getFrameRate())).append(headShift).append(",")
+                                .append(frameCut(clip, templateSettings.settings.isStretchToFull())).append(perspective).append("scale=w='").append(scaleXStretchExpr).append("':h='").append(scaleYStretchExpr).append("':eval=")
                                 .append((scaleXStretchExpr.contains("t") || scaleYStretchExpr.contains("t")) ? "frame" : "init").append(",")
 //                                .append("pad=width=").append("'iw'").append(":height=").append("'ih'").append(":x=-1:y=-1:color=black:eval=frame,")
 //                                .append("pad=width=max(iw\\,ih*(16/9)):height=ow/(16/9):x=(ow-iw)/2:y=(oh-ih)/2:eval=frame,")
                                 //.append("crop=iw:ih:(iw-ow)/2:(ih-oh)/2,")
                                 //.append("scale=").append(clip.width).append(":").append(clip.height).append(",")
                                 .append("rotate='").append(rotationExpr).append("':ow=rotw('").append(rotationExpr).append("'):oh=roth('").append(rotationExpr).append("')")
-                                // TODO: FillColor is not applied yet. Add FillColor to each clip as "Background Fill Color".
+                                // FillColor is not applied yet. Add FillColor to each clip as "Background Fill Color".
                                 .append(":fillcolor=0x00000000").append(",")
                                 .append("hue=h='").append(hueExpr)
                                 .append("':s='").append(saturationExpr)
                                 .append("':b='").append(brightnessExpr).append("',")
                                 .append("colortemperature=temperature='").append(clip.videoProperties.getValue(VideoProperties.ValueType.Temperature)).append("',")
                                 // .append("zoompan=z=zoom*'").append(scaleXExpr).append("':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'").append(scaleZoompan).append(",")
-                                // TODO: Use geq is super slow. Research a better way, like only render affected frame.
-                                .append("format=yuva420p,geq=r='r(X,Y)':a='alpha(X,Y)*").append(opacityExpr).append("',");
+                                .append(animatedOpacity(opacityExpr, clipIndex)).append(",");
                     } else {
                         // If possible then merge the keyframe to clip
                         clip.mergingVideoPropertiesFromSingleKeyframe();
@@ -539,13 +544,14 @@ public class FFmpegEdit {
 
                         // Scale applies in stretch-to-full mode too (as in the keyframed branch above): the base size is
                         // the canvas instead of the clip, ScaleX/ScaleY multiplies it either way.
-                        String scaleXCmd = (templateSettings.settings.isStretchToFull() ?
+                        final String perspective = perspectiveStage(clip, templateSettings.settings, headMedia, tailMedia, false);
+                        String scaleXCmd = (templateSettings.settings.isStretchToFull() && perspective.isEmpty() ?
                                 String.valueOf(templateSettings.settings.getRenderVideoWidth(templateSettings.isTemplateCommand)) :
                                 "iw") + "*" + clip.videoProperties.getValue(VideoProperties.ValueType.ScaleX);
-                        String scaleYCmd = (templateSettings.settings.isStretchToFull() ?
+                        String scaleYCmd = (templateSettings.settings.isStretchToFull() && perspective.isEmpty() ?
                                 String.valueOf(templateSettings.settings.getRenderVideoHeight(templateSettings.isTemplateCommand)) :
                                 "ih") + "*" + clip.videoProperties.getValue(VideoProperties.ValueType.ScaleY);
-                        filterComplex.append("scale=").append(scaleXCmd).append(":").append(scaleYCmd).append(",")                                //.append("scale=").append(clip.width).append(":").append(clip.height).append(",")
+                        filterComplex.append(frameCut(clip, templateSettings.settings.isStretchToFull())).append(perspective).append("scale=").append(scaleXCmd).append(":").append(scaleYCmd).append(",")                                //.append("scale=").append(clip.width).append(":").append(clip.height).append(",")
                                 .append("rotate=").append(radiansRotation).append(":ow=rotw(").append(radiansRotation).append("):oh=roth(").append(radiansRotation).append(")")
                                 .append(":fillcolor=0x00000000").append(",")
                                 .append("hue=h=").append(clip.videoProperties.getValue(VideoProperties.ValueType.Hue))
@@ -554,15 +560,17 @@ public class FFmpegEdit {
                                 .append("colortemperature=temperature=").append(clip.videoProperties.getValue(VideoProperties.ValueType.Temperature)).append(",")
                                 .append("format=yuva420p,colorchannelmixer=aa=").append(clip.videoProperties.getValue(VideoProperties.ValueType.Opacity)).append(",")
                                 .append(speedAndShift(clip, String.valueOf(clip.videoProperties.getValue(VideoProperties.ValueType.Speed)),
-                                        (int) templateSettings.settings.getFrameRate())).append(",");
+                                        (int) templateSettings.settings.getFrameRate())).append(headShift).append(",");
                     }
 
 
                     filterComplex
                             // Transition extension: If there has freeze frames, then this line will handle it.
-                            .append("tpad=stop_mode=clone:stop_duration=").append(freezeFrameDuration);
+                            .append(headFreeze > 0f ? "fps=" + templateSettings.settings.getFrameRate() + ",tpad=start_mode=clone:start_duration=" + headFreeze
+                                    + ",setpts=PTS-" + headFreeze + "/TB," : "")
+                            .append("tpad=stop_mode=clone:stop_duration=").append(tailFreeze);
 
-                    // TODO: Dynamic Ffmpeg command for transition, with custom resource.
+                    // Dynamic Ffmpeg command for transition, with custom resource.
                     //  Deliver with .zip pack, upload transition API, contains .gif for display.
                     //  which FFmpeg does support.
                     //  For now it's hardcoded.
@@ -572,7 +580,7 @@ public class FFmpegEdit {
                     // (scale, rotation, temperature) are left out - see getUnsupportedAnimationFeatures.
                     ClipAnimationAssets.loadAll(); // no-op after the first call
                     ClipAnimation inAnim = ClipAnimationLoader.get(clip.inAnimation == null ? null : clip.inAnimation.type, ClipAnimation.Direction.IN);
-                    ClipAnimation outAnim = ClipAnimationLoader.get(clip.outAnimation == null ? null : clip.outAnimation.type, ClipAnimation.Direction.OUT);
+                    ClipAnimation outAnim = ClipAnimation.outBeside(inAnim, ClipAnimationLoader.get(clip.outAnimation == null ? null : clip.outAnimation.type, ClipAnimation.Direction.OUT));
                     // Blur sigma is a fraction of the width of the picture being blurred (same as the OpenGL
                     // path, which blurs a canvas-sized layer): the clip's own width here.
                     int animBlurWidth = templateSettings.settings.isStretchToFull()
@@ -580,14 +588,14 @@ public class FFmpegEdit {
                             : Math.max(1, Math.round(clip.width
                             * clip.videoProperties.getValue(VideoProperties.ValueType.ScaleX)));
                     ClipAnimationFFmpeg.Plan animPlan = ClipAnimationFFmpeg.plan(
-                            inAnim, clip.inAnimation == null ? 0f : clip.inAnimation.duration,
+                            inAnim, clip.inAnimation == null ? 0f : ClipAnimation.inSeconds(inAnim, clip.inAnimation.duration, clip.duration),
                             outAnim, clip.outAnimation == null ? 0f : clip.outAnimation.duration,
                             clip.startTime, clip.duration, templateSettings.settings.getFrameRate(), animBlurWidth,
-                            templateSettings.settings.videoWidth, templateSettings.settings.videoHeight);
+                            templateSettings.settings.videoWidth, templateSettings.settings.videoHeight, headRoll);
                     filterComplex.append(animPlan.filters);
 
                     filterComplex.append(clipLabel).append(";\n");
-                    // TODO: For robust speed control
+                    // For robust speed control
                     //'
                     //    if(between(T,0,1.5),
                     //       (PTS-STARTPTS)/(1+exp(-k*(T-0.75))),
@@ -598,7 +606,7 @@ public class FFmpegEdit {
                     //'
 
 
-                    // Transition extension: because overlay are just like transparent layer so we add the raw fillingTransitionDuration
+                    // Transition extension: shown for the early and late parts as well
                     filterComplex.append(transparentLabel).append(clipLabel);
 
                     // In this second if expr: We process posX, posY (+ pivot compensation)
@@ -660,17 +668,20 @@ public class FFmpegEdit {
                     filterComplex.append(":enable='").append(
                                     getConditionThree(
                                             "t",
-                                            String.valueOf(clip.startTime),
-                                            String.valueOf(clip.startTime + clip.duration + fillingTransitionDuration),
+                                            String.valueOf(clip.startTime - headRoll),
+                                            String.valueOf(clip.startTime + clip.duration + tailRoll),
                                             "~")
                             ).append("'").append(",")
                             .append("fps=").append(templateSettings.settings.getFrameRate())
-                            .append(clip.isReverse() ? ",reverse" : "")
+                            // fps repeats the last picture up to where the source ended; cut that off, or the reversed clip would open with it.
+                            .append(clip.isReverse() ? ",trim=end=" + String.format(java.util.Locale.US, "%.5f",
+                                    clip.startTime + clip.duration + tailRoll - 0.25f / templateSettings.settings.getFrameRate()) + ",reverse" : "")
+                            .append(clip.isReverse() && (headRoll > 0f || tailRoll > 0f) ? ",setpts=PTS-STARTPTS+" + (clip.startTime - preRoll) + "/TB" : "")
                             .append(additionCmd)
                             .append(outputLabel).append(";\n");
 
 
-                    // TODO: In the future, before store the tag here, user can import preset (keyframes pack)
+                    // In the future, before store the tag here, user can import preset (keyframes pack)
                     //  and apply to the clip, keyframe pack will contains almost all the keyframe that we can
                     //  modify in the app. The keyframe that user edit will render first, then the preset.
                     //  so next time when I have time, and if user is apply a preset to a clip
@@ -687,8 +698,8 @@ public class FFmpegEdit {
                     break;
                 case TEXT:
                     filterComplex.append("[").append(inputLayerIndex).append(":v]")
-                            .append("trim=duration=").append(clip.duration).append(",")
-                            .append("setpts=PTS-STARTPTS+").append(clip.startTime).append("/TB").append(transparentLabel).append(";\n");
+                            .append("trim=duration=").append(preRoll + clip.duration + postRoll).append(",")
+                            .append("setpts=PTS-STARTPTS+").append(clip.startTime - preRoll).append("/TB").append(transparentLabel).append(";\n");
 
                     // A property held by a single keyframe is just that value; fold it in before the static fallback below.
                     clip.mergingVideoPropertiesFromSingleKeyframe();
@@ -722,7 +733,7 @@ public class FFmpegEdit {
                     // A keyframed volume is one volume filter of the clip's own time, right after the trim (before the delay).
                     final String keyedVolume = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.ffmpegStage(clip);
                     final String duckStage = duckStage(clip, templateSettings);
-                    // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does);
+                    // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does).
                     // at speed 1 it is the plain atrim, exactly as before.
                     final String speedLabel = "[asp" + audioClipCount + "]";
                     final String speedStatements = com.vanvatcorporation.doubleclips.data.editing.AudioSpeedGraph.statements(
@@ -736,13 +747,13 @@ public class FFmpegEdit {
                     // delay to its start time) then works in the clip's own time, as the preview does. Reversing at the end put the
                     // sound at the start of the video and mirrored the fades.
                     if (clip.isReverse()) filterComplex.append("areverse,");
-                    filterComplex.append(keyedVolume)
+                    filterComplex.append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.voiceStage(clip)).append(keyedVolume)
                             .append(duckStage)
                             .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
                             .append("adelay=").append(delayMs).append("|").append(delayMs).append(",")
                             .append(keyedVolume.isEmpty() ? "volume=" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip) + "," : "")
                             .append("aformat=sample_fmts=s16").append(",")
-                            .append("asetpts=PTS-STARTPTS")
+                            .append("asetpts=N/SR/TB")   /* not PTS-STARTPTS: adelay's first block has no timestamp (FFmpeg 8), which lost the sound */
                             .append(audioLabel).append(";\n");
 
                     audioInputs.append(audioLabel);
@@ -753,22 +764,22 @@ public class FFmpegEdit {
             // 🔊 Handle embedded audio in VIDEO
             if (clip.type == ClipType.VIDEO && clip.isClipHasAudio() && !clip.isMute() && !isTrackMuted(clip, templateSettings)) {
 
-                // Transition extension: Same for clip
+                // The sound keeps to the clip's own range, as in the preview: only the picture shows early or late in a transition.
                 int delayMs = (int) (clip.startTime * 1000);
                 // Note: and the video input index might have shifted if there was a mask,
                 // but audio is always in the original video input (sourceInputIndex).
                 // Wait, I need to check if sourceInputIndex is available here.
                 // It was defined inside the switch block. I should move it out or use the logic.
 
-                int effectiveSourceInputIndex = (clip.type == ClipType.VIDEO && clip.removeBackground) ?
+                int effectiveSourceInputIndex = cleanedVideoSound.containsKey(clip) ? inputLayerIndex++ : (clip.type == ClipType.VIDEO && clip.removeBackground) ?
                         (inputLayerIndex - (IOHelper.isFileExist(clip.getCutoutPath(templateSettings.data.getProjectPath()) + ".mp4") ? 2 : 1)) :
                         (inputLayerIndex - 1);
 
                 // A keyframed volume is one volume filter of the clip's own time, right after the trim (before the delay).
                 final String keyedVideoVolume = com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.ffmpegStage(clip);
                 final String videoDuckStage = duckStage(clip, templateSettings);
-                // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does);
-                // the transition's extension stays silent padding (apad below). At speed 1: the plain atrim, exactly as before.
+                // At a speed other than 1 the source the clip consumes is cut and played at that speed first (as the preview does).
+                // At speed 1: the plain atrim, exactly as before.
                 final String videoSpeedLabel = "[asp" + audioClipCount + "]";
                 final String videoSpeedStatements = com.vanvatcorporation.doubleclips.data.editing.AudioSpeedGraph.statements(
                         "[" + effectiveSourceInputIndex + ":a]", videoSpeedLabel, "asp" + audioClipCount, clip.startClipTrim,
@@ -776,17 +787,15 @@ public class FFmpegEdit {
                             com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchKeyed(clip) ? (t -> com.vanvatcorporation.doubleclips.data.editing.AudioFx.pitchAt(clip, (float) (clip.startTime + t))) : null);
                 if (videoSpeedStatements != null) filterComplex.append(videoSpeedStatements).append(videoSpeedLabel);
                 else filterComplex.append("[").append(effectiveSourceInputIndex).append(":a]")
-                        .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration + (clip.isReverse() ? 0f : extendMediaDuration)).append(",");
+                        .append("atrim=start=").append(clip.startClipTrim).append(":end=").append(clip.startClipTrim + clip.duration).append(",");
                 if (clip.isReverse()) filterComplex.append("areverse,");   // first, as for audio clips above
-                filterComplex.append(keyedVideoVolume)
+                filterComplex.append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.voiceStage(clip)).append(keyedVideoVolume)
                         .append(videoDuckStage)
                         .append(com.vanvatcorporation.doubleclips.data.editing.AudioFx.ffmpegStage(clip))
                         .append("adelay=").append(delayMs).append("|").append(delayMs).append(",")
-                        // This handle the extension in silent to match the video
-                        .append("apad=pad_dur=").append(freezeFrameDuration).append(",")
                         .append(keyedVideoVolume.isEmpty() ? "volume=" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.plain(clip) + "," : "")
                         .append("aformat=sample_fmts=s16").append(",")
-                        .append("asetpts=PTS-STARTPTS")
+                        .append("asetpts=N/SR/TB")   /* not PTS-STARTPTS: adelay's first block has no timestamp (FFmpeg 8), which lost the sound */
                         .append(audioLabel).append(";\n");
 
                 audioInputs.append(audioLabel);
@@ -796,6 +805,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
+                case SCENE_3D:
                     // inputLayerIndex is already incremented accordingly inside the case
                     inputMediaIndex++;
                     break;
@@ -843,6 +853,7 @@ public class FFmpegEdit {
             switch (clip.type) {
                 case VIDEO:
                 case IMAGE:
+                case SCENE_3D:
                 case TEXT:
                     filterComplex.append((layer == 0 ? baseInfo.tag : (tags.useTag(prevOutputLabel).tag))).append(tags.useTag(clip).tag)
                             .append("overlay=")
@@ -893,7 +904,7 @@ public class FFmpegEdit {
         // Null when there are no video in the track
         FfmpegFilterComplexTags.FilterComplexInfo mapTag = tags.useTag(0);
 
-        // TODO: Sync all up to here
+        // Sync all up to here
         // If it was template then insert the mark.
         String outputStr =
                 templateSettings.isTemplateCommand ? Constants.DEFAULT_TEMPLATE_CLIP_EXPORT_MARK :
@@ -909,6 +920,16 @@ public class FFmpegEdit {
         if (templateSettings.audioOnly) {
             graphText = AudioGraphSlicer.slice(graphText, "[aout]");
         }
+        // Optical flow for the whole video: the last filter before the picture leaves the graph.
+        final String pictureTag = mapTag != null ? mapTag.tag : "[base]";
+        final boolean smooth = !templateSettings.audioOnly && !templateSettings.isTemplateCommand && templateSettings.isFinal
+                && ExportSmoothing.applies(templateSettings.settings.exportOpticalFlow, templateSettings.settings.exportOpticalFlowFps,
+                        templateSettings.settings.getFrameRate(), ExportFormat.of(templateSettings.settings.exportFormat), false);
+        if (smooth) {
+            String graph = graphText.stripTrailing();
+            graphText = graph + (graph.isEmpty() || graph.endsWith(";") ? "" : ";")
+                    + ExportSmoothing.filter(pictureTag, "[smooth]", templateSettings.settings.exportOpticalFlowFps);
+        }
         cmd.append("-filter_complex \"").append(graphText).append("\" ");
 
         if (templateSettings.audioOnly) {
@@ -917,9 +938,14 @@ public class FFmpegEdit {
             // FFmpeg's filtergraph optimizer skips running them.
             cmd.append(audioMaps).append("-vn ");
         } else {
-            cmd.append("-map \"").append( (mapTag != null ? mapTag.tag : "[base]") ).append("\" ")
+            cmd.append("-map \"").append(smooth ? "[smooth]" : pictureTag).append("\" ")
                     .append(audioMaps);
-            cmd.append(" -shortest"); // TODO: PC only - Don't know why it keep rendering. Put shortest here as the last resort.
+            // A sped up clip's stream still "ends" at its source's time, and the fps filter repeats the last picture up to there
+            // (a 480x clip of 9.5 s went on for 4560 s), so the length is said here; -shortest alone only stops it with the sound.
+            if (!templateSettings.isTemplateCommand) {
+                cmd.append(" -t ").append(String.format(java.util.Locale.US, "%.6f", templateSettings.timeline.duration));
+            }
+            cmd.append(" -shortest");
         }
         cmd.append(" -threads 0");
 
@@ -956,6 +982,106 @@ public class FFmpegEdit {
         return String.format(java.util.Locale.US, "%.6f", clip.startClipTrim + map.sourceOffset(clip.duration + extendMediaDuration));
     }
 
+    /** From this speed on the frames no output frame shows are dropped before the filters ({@link #fastClipSelect}). */
+    private static final double FAST_CLIP_SPEED = 4.0;
+
+    /**
+     * How many source seconds one output frame moves on in a fast clip (the slowest part of a speed curve counts), or 0 when the
+     * clip needs all of its frames: it isn't fast, or its in-between frames are used (optical flow, motion blur, a background mask).
+     */
+    private static double fastClipStep(Clip clip, int projectFps) {
+        if (clip.type != ClipType.VIDEO || projectFps <= 0 || clip.removeBackground || clip.hasOpticalFlow()
+                || !motionBlurFilters(clip, projectFps).isEmpty()) return 0;
+        com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap map = clip.timeMap();
+        double slowest = map.speedAt(0);
+        if (!map.isConstant()) for (int i = 1; i <= 200; i++) slowest = Math.min(slowest, map.speedAt(clip.duration * i / 200.0));
+        return slowest < FAST_CLIP_SPEED ? 0 : slowest / projectFps;
+    }
+
+    /**
+     * {@code select=...,} for a fast clip, else "". At 480x one source frame in 480 is shown; without this every one of them went
+     * through the scale, rotate and color filters first. Constant speed: the first frame of each step stays and is stamped with the
+     * step's own time, because the overlay shows the last frame stamped at or before the output frame's time (a keyframe a little
+     * after it would come one output frame late). A speed curve keeps four frames per step of its slowest part, as they are.
+     */
+    private static String fastClipSelect(Clip clip, int projectFps) {
+        double step = fastClipStep(clip, projectFps);
+        if (step <= 0) return "";
+        boolean constant = clip.timeMap().isConstant();
+        if (!constant) step /= 4;
+        String length = String.format(java.util.Locale.US, "%.9f", step);
+        // 2 ms of slack: an mkv's times are rounded to milliseconds
+        String at = "floor((%s-" + clip.startClipTrim + "+0.002)/" + length + ")";
+        String select = "select='isnan(prev_selected_t)+gt(" + at.replace("%s", "t") + "," + at.replace("%s", "prev_selected_t") + ")',";
+        return constant ? select + "setpts='(" + clip.startClipTrim + "+" + at.replace("%s", "T") + "*" + length + ")/TB'," : select;
+    }
+
+    /**
+     * The input option that decodes keyframes only, for a clip so fast that they are dense enough: it is at the "Fast speedup"
+     * setting or above ({@link FastSpeedup}) and a keyframe comes at least four times as often, so it is a quarter of an output frame off at most (the
+     * OpenGL engine's rule too, see LibavFrameSource). "" when the clip needs the frames in between.
+     */
+    private static String keyframesOnlyOption(Clip clip, String path, int projectFps) {
+        double step = fastClipStep(clip, projectFps);
+        if (step <= 0 || step < FastSpeedup.minStep(projectFps) - 1e-6) return "";
+        double from = clip.startClipTrim, to = from + clip.timeMap().sourceOffset(clip.duration);
+        return LibavFrameSource.longestKeyframeGap(path, from, to) <= step / 4 ? "-skip_frame:v nokey " : "";
+    }
+
+    /**
+     * The clip's perspective ({@link Perspective#ffmpegStage}). A keyframed one is worked out frame by frame, so the stream is brought to the
+     * project's frame rate first; its first frame then shows {@code headMedia} seconds before the clip starts.
+     */
+    private static String perspectiveStage(Clip clip, VideoSettings settings, float headMedia, float tailMedia, boolean keyed) {
+        int w = settings.isStretchToFull() || clip.width <= 0 ? settings.videoWidth : clip.width;
+        int h = settings.isStretchToFull() || clip.height <= 0 ? settings.videoHeight : clip.height;
+        List<float[]> frames = new ArrayList<>();
+        boolean moves = false;
+        if (keyed) for (VideoProperties.ValueType type : VideoProperties.ValueType.PERSPECTIVE) moves |= clip.keyframes.isAnimated(type);
+        if (!moves) {
+            frames.add(clip.videoProperties.perspective());
+            return Perspective.ffmpegStage(frames, w, h);
+        }
+        float rate = settings.getFrameRate();
+        int count = Math.max(2, (int) Math.ceil((headMedia + clip.duration + tailMedia) * rate) + 1);
+        for (int n = 0; n < count; n++) {
+            float t = Math.max(clip.startTime, Math.min(clip.startTime + clip.duration, clip.startTime - headMedia + n / rate));
+            float[] c = new float[8];
+            int i = 0;
+            for (VideoProperties.ValueType type : VideoProperties.ValueType.PERSPECTIVE) c[i++] = clip.keyframes.getValueAtTime(clip, t, type);
+            frames.add(c);
+        }
+        String stage = Perspective.ffmpegStage(frames, w, h);
+        return stage.isEmpty() ? "" : "fps=" + settings.getFrameRate() + "," + stage;
+    }
+
+    /**
+     * The clip's crop, and the cut to its frame when a template gave it one of another shape ({@link CropBox}, {@link FrameFill}); "" when
+     * there is nothing to cut. Keyframes of the crop are not followed here: the clip's own numbers are used for its whole length.
+     */
+    private static String frameCut(Clip clip, boolean stretchToFull) {
+        VideoProperties p = clip.videoProperties;
+        boolean cut = clip.mediaWidth > 0 && clip.mediaHeight > 0;
+        if (stretchToFull || clip.width <= 0 || clip.height <= 0 || (!cut && !p.hasCrop())) return "";
+        CropBox b = CropBox.of(FrameFill.pictureAspect(clip), 1, FrameFill.of(clip), p.valueCropZoom, p.valueCropRatio, p.valueCropRot, p.valueCropPanX, p.valueCropPanY);
+        float[] w = b.window();
+        int boxW = w[6] >= 1f ? clip.width : Math.max(2, Math.round(clip.width * w[6] / 2f) * 2), boxH = w[7] >= 1f ? clip.height : Math.max(2, Math.round(clip.height * w[7] / 2f) * 2);
+        StringBuilder out = new StringBuilder();
+        if (b.rot == 0) {
+            out.append(String.format(java.util.Locale.ROOT, "crop=w=iw*%.5f:h=ih*%.5f:x=iw*%.5f:y=ih*%.5f,",
+                    b.w / b.pw, b.h / b.ph, (b.cx - b.w / 2) / b.pw, (b.cy - b.h / 2) / b.ph));
+        } else {
+            double[] tl = b.point(-1, -1), tr = b.point(1, -1), bl = b.point(-1, 1), br = b.point(1, 1);
+            out.append(String.format(java.util.Locale.ROOT, "perspective=x0=W*%.5f:y0=H*%.5f:x1=W*%.5f:y1=H*%.5f:x2=W*%.5f:y2=H*%.5f:x3=W*%.5f:y3=H*%.5f:sense=source,",
+                    tl[0] / b.pw, tl[1] / b.ph, tr[0] / b.pw, tr[1] / b.ph, bl[0] / b.pw, bl[1] / b.ph, br[0] / b.pw, br[1] / b.ph));
+        }
+        out.append("scale=").append(boxW).append(":").append(boxH).append(",");
+        if (boxW < clip.width || boxH < clip.height) {   // a box of another shape: nothing beside it
+            out.append("format=yuva420p,pad=").append(Math.max(boxW, clip.width)).append(":").append(Math.max(boxH, clip.height)).append(":(ow-iw)/2:(oh-ih)/2:color=black@0,");
+        }
+        return out.append("setsar=1,").toString();
+    }
+
     /**
      * The speed + "start on the timeline" step of a video clip's filter chain. Normally one setpts; with the clip's optical flow
      * on, the in-between frames are made at the clip's speed and between the two steps ({@code minterpolate=fps=N}, ffmpeg's
@@ -976,8 +1102,11 @@ public class FFmpegEdit {
         }
         StringBuilder sb = new StringBuilder(curved != null ? "setpts='" + curved + "'" : "setpts='(PTS-STARTPTS)/" + speedExpr + "'");
         if (flow) {
-            sb.append(",minterpolate=fps=")
-                    .append(com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()));
+            // minterpolate looks two frames ahead and drops what it holds at the end: without the repeats the clip would stand still
+            // for its last two source frames, which is long in slow motion.
+            sb.append(",tpad=stop_mode=clone:stop=2,minterpolate=fps=")
+                    .append(com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow.format(clip.opticalFlow.effectiveFps()))
+                    .append(clip.opticalFlow.ffmpegOptions());
         }
         sb.append(blur).append(",setpts='PTS+").append(shift).append("'");
         return sb.toString();
@@ -1027,6 +1156,39 @@ public class FFmpegEdit {
     }
 
     /**
+     * The clip's colour grading as filters, each followed by a comma ("" = none): the colours as a .cube table, the rest with ffmpeg's
+     * nearest filters. A picture gets the colours only, because those other filters would lose its transparent parts.
+     */
+    private static String gradeFilters(Clip clip) {
+        if (clip.type != ClipType.VIDEO && clip.type != ClipType.IMAGE) return "";
+        ColorGrade.Look look = ColorGrade.look(clip.colorGrade, 0);
+        if (look == null) return "";
+        StringBuilder out = new StringBuilder();
+        boolean video = clip.type == ClipType.VIDEO;
+        if (video && look.fx[0] > 0) out.append(String.format(java.util.Locale.US, "unsharp=5:5:%.3f,", look.fx[0] * 1.5f));
+        if (video && look.fx[1] > 0) out.append(String.format(java.util.Locale.US, "unsharp=23:23:%.3f,", look.fx[1] * 0.7f));
+        if (look.table != null) {
+            try {
+                java.io.File dir = new java.io.File(System.getProperty("java.io.tmpdir"), "doubleclips-colour");
+                dir.mkdirs();
+                java.io.File file = new java.io.File(dir, Integer.toHexString(java.util.Arrays.hashCode(look.table)) + ".cube");
+                if (!file.isFile()) {
+                    java.io.File part = java.io.File.createTempFile("table", ".part", dir);
+                    java.nio.file.Files.write(part.toPath(), ColorGrade.cube(look.table).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    if (!part.renameTo(file)) part.delete();
+                }
+                // inside a filter graph a Windows drive's colon needs escaping, and \ reads as an escape
+                out.append("lut3d=file='").append(file.getAbsolutePath().replace('\\', '/').replace(":", "\\:")).append("':interp=trilinear,");
+            } catch (java.io.IOException e) {
+                e.printStackTrace();   // the clip then keeps its own colours
+            }
+        }
+        if (video && look.fx[3] > 0) out.append(String.format(java.util.Locale.US, "vignette=angle=%.3f,", look.fx[3] * 0.9f));
+        if (video && look.fx[2] > 0) out.append("noise=alls=").append(Math.round(look.fx[2] * 35)).append(":allf=t,");
+        return out.toString();
+    }
+
+    /**
      * Human-readable list of clip animations (or parts of them) the FFmpeg export will NOT reproduce:
      * an animation id that isn't installed, or channels FFmpeg can't express (see
      * ClipAnimationFFmpeg.SUPPORTED), plus clip masks (OpenGL only). Empty = the FFmpeg export plays every animation in full.
@@ -1044,42 +1206,65 @@ public class FFmpegEdit {
                 collectUnsupportedAnimation(clip.outAnimation, ClipAnimation.Direction.OUT, found);
                 if (clip.endTransitionEnabled && clip.endTransition != null && clip.endTransition.effect != null) {
                     TransitionStyle dataDriven = TransitionStyleLoader.get(clip.endTransition.effect.style);
-                    if (dataDriven != null) {
-                        found.add("The '" + dataDriven.getName() + "' transition style (OpenGL only: FFmpeg just cuts from one clip to the next)");
+                    // (An id xfade also has keeps using xfade, see FXCommandEmitter: nothing to warn about.)
+                    if (dataDriven != null && !FXCommandEmitter.FXRegistry.transitionFXMap.containsKey(
+                            FXCommandEmitter.FXRegistry.normalizeTransitionStyle(clip.endTransition.effect.style))) {
+                        found.add(I18n.f("The '%s' transition style (OpenGL only: FFmpeg just cuts from one clip to the next)", dataDriven.getName()));
+                    } else if (dataDriven != null && dataDriven.hasStrength() && clip.endTransition.strength() != 1f) {
+                        found.add(I18n.t("Transition strength (OpenGL only: FFmpeg plays the transition as designed)"));
                     }
                 }
                 if (clip.type == ClipType.EFFECT && clip.effect != null && EffectCatalog.find(clip.effect.style) != null) {
                     // The FFmpeg filter graph never draws effect clips; only the OpenGL export does (as an adjustment layer).
-                    found.add("The effect \"" + EffectCatalog.find(clip.effect.style).title + "\" is skipped (only the OpenGL export draws effect clips)");
+                    found.add(I18n.f("The effect \"%s\" is skipped (only the OpenGL export draws effect clips)", EffectCatalog.find(clip.effect.style).title));
                 }
                 if (clip.hasChromaKeys() && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE)) {
                     // The keying (shadow, feather and clean up edge included) is drawn by the OpenGL shader only.
-                    found.add("The chroma key" + (clip.chromaKeys.size() > 1 ? "s are" : " is") + " skipped (only the OpenGL export removes the background colour)");
+                    found.add(I18n.t(clip.chromaKeys.size() > 1 ? "The chroma keys are skipped (only the OpenGL export removes the background colour)" : "The chroma key is skipped (only the OpenGL export removes the background colour)"));
                 }
                 if (clip.clipEffect != null && clip.type != ClipType.AUDIO && clip.type != ClipType.EFFECT
                         && EffectCatalog.find(clip.clipEffect.style) != null) {
                     // A clip's own effect needs the clip on a layer of its own, which the FFmpeg filter graph doesn't do.
-                    found.add("The clip effect \"" + EffectCatalog.find(clip.clipEffect.style).title + "\" is skipped (only the OpenGL export draws a clip's own effect)");
+                    found.add(I18n.f("The clip effect \"%s\" is skipped (only the OpenGL export draws a clip's own effect)", EffectCatalog.find(clip.clipEffect.style).title));
                 }
                 if (clip.blendMode != null && clip.blendMode != com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.NORMAL) {
-                    found.add("Clip blend modes are skipped (only the OpenGL export draws them; FFmpeg draws those clips normally)");
+                    found.add(I18n.t("Clip blend modes are skipped (only the OpenGL export draws them; FFmpeg draws those clips normally)"));
+                }
+                if (clip.colorGrade != null && clip.colorGrade.enabled && clip.type != ClipType.AUDIO) {
+                    if (clip.colorGrade.mask != null) found.add(I18n.t("Color grading masks are skipped (only the OpenGL export draws them; FFmpeg grades the whole picture)"));
+                    if (clip.colorGrade.isKeyed()) found.add(I18n.t("Color grading keyframes are skipped (only the OpenGL export plays them; FFmpeg uses the clip's first values)"));
+                }
+                if (VelocityEffect.known(clip.velocityEffect) && clip.type == ClipType.VIDEO) {
+                    found.add(I18n.t("Velocity effects are skipped (only the OpenGL export draws them)"));
                 }
                 if (clip.hasMotionBlur() && clip.type == ClipType.VIDEO) {
                     // The OpenGL engine streaks along the optical flow; FFmpeg can only blend interpolated sub-frames.
-                    found.add("Motion blur is approximated (minterpolate + frame blending, trailing only, Blur/Blend read at the clip's "
-                            + "start, up to " + BLUR_MAX_REPEATS + " repeats; the OpenGL engine draws the real one, and this is slow)");
+                    found.add(I18n.f("Motion blur is approximated (minterpolate + frame blending, trailing only, Blur/Blend read at the clip's start, up to %s repeats; the OpenGL engine draws the real one, and this is slow)", BLUR_MAX_REPEATS));
                 }
                 if (clip.hasMasks()) {
                     // Masks are drawn by the OpenGL shader (GlCompositor); the FFmpeg filter graph has no counterpart yet.
-                    found.add("Clip masks are skipped (only the OpenGL export draws them; FFmpeg shows those clips unmasked)");
+                    found.add(I18n.t("Clip masks are skipped (only the OpenGL export draws them; FFmpeg shows those clips unmasked)"));
+                }
+                if (clip.type == ClipType.TEXT) collectTextAnimations(clip, found);
+                if (clip.type == ClipType.TEXT) {
+                    boolean bent = !Perspective.isFlat(clip.videoProperties.perspective());
+                    for (VideoProperties.ValueType type : VideoProperties.ValueType.PERSPECTIVE) bent |= clip.keyframes.isAnimated(type);
+                    if (bent) found.add(I18n.t("The perspective of texts is skipped (only the OpenGL export draws it)"));
                 }
                 if (OpenGLEdit.animatesPerUnit(clip) && (isRealAnimation(clip.inAnimation) || isRealAnimation(clip.outAnimation))) {
-                    found.add("Text animated per " + clip.effectiveTextStyle().unitMode.toLowerCase(java.util.Locale.ROOT)
-                            + " animates as one block (FFmpeg can't animate parts of a text)");
+                    found.add(I18n.t("Text animated per " + clip.effectiveTextStyle().unitMode.toLowerCase(java.util.Locale.ROOT) + " animates as one block (FFmpeg can't animate parts of a text)"));
                 }
             }
         }
         return new ArrayList<>(found);
+    }
+
+    /** A text clip's own In / Out / Loop animations: drawtext can't play any of them. */
+    private static void collectTextAnimations(Clip clip, java.util.Set<String> found) {
+        for (AnimationClip slot : new AnimationClip[]{clip.textInAnimation, clip.textOutAnimation, clip.textLoopAnimation}) {
+            if (slot == null || SharedPackage.textAnimation(slot.type) == null) continue;
+            found.add(I18n.t("Text animations are skipped (only the OpenGL export draws them)"));
+        }
     }
 
     private static boolean isRealAnimation(AnimationClip slot) {
@@ -1091,12 +1276,12 @@ public class FFmpegEdit {
         if (slot == null || slot.type == null || slot.type.isEmpty() || "none".equals(slot.type)) return;
         ClipAnimation def = ClipAnimationLoader.get(slot.type);
         if (def == null) {
-            found.add("The " + wanted.json + " animation '" + slot.type + "' is not installed");
+            found.add(I18n.f("The %s animation '%s' is not installed", wanted.json, slot.type));
         } else if (def.getDirection() != wanted) {
-            found.add("'" + slot.type + "' is an " + def.getDirection().json + " animation and can't be used as an " + wanted.json + " animation");
+            found.add(I18n.f("'%s' is an %s animation and can't be used as an %s animation", slot.type, def.getDirection().json, wanted.json));
         } else {
             for (ClipAnimation.Channel ch : ClipAnimationFFmpeg.unsupportedChannels(def)) {
-                found.add("'" + def.getName() + "' animates " + ch.json + ", which FFmpeg can't do");
+                found.add(I18n.f("'%s' animates %s, which FFmpeg can't do", def.getName(), ch.json));
             }
         }
     }
@@ -1152,7 +1337,9 @@ public class FFmpegEdit {
         // No keyframe holds it: it is just the clip's static value.
         if (holders.isEmpty()) return String.valueOf(clip.videoProperties.getValue(valueType));
 
-        String expr = keyframeExprFrom(holders, clip, startIndex, valueType);
+        String expr = startIndex == 0 && holders.size() > MAX_CHAINED_KEYS
+                ? searchedKeyframeExpr(holders, clip, valueType, 0, holders.size() - 1)
+                : keyframeExprFrom(holders, clip, startIndex, valueType);
 
         // The segments below only cover first..last keyframe; before the first one the property holds
         // that keyframe's value (the preview does the same). Keyframes at 0 need no extra branch.
@@ -1163,6 +1350,43 @@ public class FFmpegEdit {
                     + first.value.getValue(valueType) + "," + expr + ")";
         }
         return expr;
+    }
+
+    /** FFmpeg refuses an expression nested about 100 deep, and one if() per keyframe inside the last nests that deep (motion tracking). */
+    private static final int MAX_CHAINED_KEYS = 40;
+
+    /** Many keyframes: the segment is searched by halves, so the nesting only grows with the logarithm of their number. */
+    private static String searchedKeyframeExpr(List<Keyframe> keys, Clip clip, VideoProperties.ValueType valueType, int lo, int hi)
+    {
+        String timeUnit = keyframeTimeUnit(valueType), evalUnit = timeUnit.equals("n") ? "t" : timeUnit;
+        Keyframe prev = keys.get(lo), next = keys.get(hi);
+        if (hi - lo == 1) {
+            String segment = prev.value.getValue(valueType) == next.value.getValue(valueType) ? String.valueOf(prev.value.getValue(valueType))
+                    : generateEasing(prev, next, clip, valueType, evalUnit);
+            if (prev.easing != EasingType.NONE || hi != keys.size() - 1) return segment;
+            // "hold" never reaches the next value by itself: from the last keyframe on it is that one's
+            return getIfExpr(getConditionTwo(timeUnit, "<", String.valueOf(getTimeInTimebase(timeUnit, valueType, next, clip))), segment, String.valueOf(next.value.getValue(valueType)));
+        }
+        int mid = (lo + hi) >>> 1;
+        return getIfExpr(getConditionTwo(timeUnit, "<", String.valueOf(getTimeInTimebase(timeUnit, valueType, keys.get(mid), clip))),
+                searchedKeyframeExpr(keys, clip, valueType, lo, mid), searchedKeyframeExpr(keys, clip, valueType, mid, hi));
+    }
+
+    /** What a clip is laid on, as large as the canvas: nothing, or its background fill. */
+    private static String clipCanvas(Clip clip)
+    {
+        return OpenGLEdit.fillOf(clip) == null ? "nullsrc=" : "color=c=0x" + clip.backgroundFill.substring(1) + ":";
+    }
+
+    /**
+     * The picture's alpha times a keyframed opacity. The number is worked out once a frame and handed to colorchannelmixer (sendcmd);
+     * geq worked it out for every pixel, which took about seven times as long. Its commas are escaped for sendcmd and for the option itself.
+     */
+    static String animatedOpacity(String expr, int clipIndex)
+    {
+        if (expr.indexOf('T') < 0) return "format=yuva420p,colorchannelmixer=aa=" + expr;    // the same all along
+        String mixer = "colorchannelmixer@opacity" + clipIndex;
+        return "format=yuva420p,sendcmd=c='0-1000000 [expr] " + mixer + " aa " + expr.replace(" ", "").replace(",", "\\\\,") + "'," + mixer + "=aa=1";
     }
 
     /** The time variable a property's expression is written in (see {@link #keyframeExprFrom}). */
@@ -1177,7 +1401,7 @@ public class FFmpegEdit {
     {
         StringBuilder keyframeExprString = new StringBuilder();
 
-        // TODO: Add a 1.0 or fallback clip.videoProperties (reset properties) keyframe right after the clip duration, as it will filter out the keyframe 'else' ffmpeg.
+        // Add a 1.0 or fallback clip.videoProperties (reset properties) keyframe right after the clip duration, as it will filter out the keyframe 'else' ffmpeg.
         if(startIndex + 1 >= keyframes.size()) return String.valueOf(keyframes.get(startIndex).value.getValue(valueType)); // Default value (prevKeyframe)
 //        if(startIndex + 1 >= keyframes.size()) return String.valueOf(clip.videoProperties.getValue(valueType)); // Default value
 
@@ -1197,7 +1421,7 @@ public class FFmpegEdit {
 //                        "it" :
 //                        valueType == VideoProperties.ValueType.Speed || valueType == VideoProperties.ValueType.Opacity ?
 //                                "T" : "t";
-        // TODO: If zooming feature is up, then use "it" for it. Scale isn't it based.
+        // If zooming feature is up, then use "it" for it. Scale isn't it based.
         String timeUnit = "t"; // default
         String evalTimeUnit = "t"; // default
         if (valueType == VideoProperties.ValueType.Speed || valueType == VideoProperties.ValueType.Opacity) {
@@ -1210,7 +1434,7 @@ public class FFmpegEdit {
             timeUnit = "t";
             evalTimeUnit = "t";
         }
-        // TODO: Brightness. Test purpose only.
+        // Brightness. Test purpose only.
         else if (valueType == VideoProperties.ValueType.Brightness) {
             timeUnit = "n";
             evalTimeUnit = "t";
@@ -1263,7 +1487,7 @@ public class FFmpegEdit {
         String delta = "(" + end + "-" + start + ")";
 
         switch (type) {
-            // TODO: Add visualizer for these type like CapCut
+            // Add visualizer for these type like CapCut
 
             // None
             case NONE:
@@ -1433,103 +1657,29 @@ public class FFmpegEdit {
                         .toString();
 
 
-            // TODO: Bounce easing error. Code too long to fix.
-            // Bounce (using piecewise bounceOut)
-            case EASE_OUT_BOUNCE: {
-                // bounceOut piecewise
-//                String bo =
-//                        "(" + r + "<" + (1f/2.75f) + "?" +
-//                                (7.5625f) + "*" + r + "*" + r +
-//                                ":" + r + "<" + (2f/2.75f) + "?" +
-//                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f +
-//                                ":" + r + "<" + (2.5f/2.75f) + "?" +
-//                                (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f +
-//                                ":" +
-//                                (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f +
-//                                ")";
-                String bo = getIfExpr(getConditionTwo(r, "<", Float.toString(1f/2.75f)),
-                        (7.5625f) + "*" + r + "*" + r,
-                        getIfExpr(getConditionTwo(r, "<", Float.toString(2f/2.75f)),
-                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f,
-                                getIfExpr(getConditionTwo(r, "<", Float.toString(2.5f/2.75f)),
-                                        (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f,
-                                        (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f
-                                )));
-                return expr.append(start).append("+").append(delta).append("*").append(bo).toString();
-            }
+            // Bounce: the same curve as the preview, built from one bounceOut.
+            case EASE_OUT_BOUNCE:
+                return expr.append(start).append("+").append(delta).append("*").append(bounceOutExpr(r)).toString();
             case EASE_IN_BOUNCE:
-                // 1 - bounceOut(1 - r)
-                return expr.append(start).append("+").append(delta).append("*")
-//                        .append("(1-(")
-//                        .append("(").append("(").append("1-").append(r).append(")<").append(1f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append(",2):")
-//                        .append("(").append("1-").append(r).append(")<").append(2f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(1.5f/2.75f).append(",2)+0.75:")
-//                        .append("(").append("1-").append(r).append(")<").append(2.5f/2.75f).append("?")
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(2.25f/2.75f).append(",2)+0.9375:").
-//                        .append(7.5625f).append("*pow(1-").append(r).append("-").append(2.625f/2.75f).append(",2)+0.984375")
-//                        .append(")")
-//                        .append("))")
-
-                        .append(getIfExpr(getConditionTwo("(1-(((1-" + r + ")", "<", Float.toString(1f/2.75f)),
-                                7.5625f + "*pow(1-" + r + ",2)",
-                                getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2f/2.75f)),
-                                        7.5625f + "*pow(1-" + r + "-" + (1.5f/2.75f) + ",2)+0.75",
-                                        getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2.5f/2.75f)),
-                                                7.5625f + "*pow(1-" + r + "-" + (2.25f/2.75f) + ",2)+0.9375",
-                                                7.5625f + "*pow(1-" + r + "-" + (2.625f/2.75f) + ",2)+0.984375"
-                                        )
-                                )
-                        ))
-                        .toString();
+                return expr.append(start).append("+").append(delta).append("*(1-").append(bounceOutExpr("(1-" + r + ")")).append(")").toString();
             case EASE_IN_OUT_BOUNCE:
-                String bo = getIfExpr(getConditionTwo(r, "<", Float.toString(1f/2.75f)),
-                        (7.5625f) + "*" + r + "*" + r,
-                        getIfExpr(getConditionTwo(r, "<", Float.toString(2f/2.75f)),
-                                (7.5625f) + "*pow(" + r + "-" + (1.5f/2.75f) + ",2)+" + 0.75f,
-                                getIfExpr(getConditionTwo(r, "<", Float.toString(2.5f/2.75f)),
-                                        (7.5625f) + "*pow(" + r + "-" + (2.25f/2.75f) + ",2)+" + 0.9375f,
-                                        (7.5625f) + "*pow(" + r + "-" + (2.625f/2.75f) + ",2)+" + 0.984375f
-                                )));
-                String bi = getIfExpr(getConditionTwo("(1-(((1-" + r + ")", "<", Float.toString(1f/2.75f)),
-                        7.5625f + "*pow(1-" + r + ",2)",
-                        getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2f/2.75f)),
-                                7.5625f + "*pow(1-" + r + "-" + (1.5f/2.75f) + ",2)+0.75",
-                                getIfExpr(getConditionTwo("(1-" + r + ")", "<", Float.toString(2.5f/2.75f)),
-                                        7.5625f + "*pow(1-" + r + "-" + (2.25f/2.75f) + ",2)+0.9375",
-                                        7.5625f + "*pow(1-" + r + "-" + (2.625f/2.75f) + ",2)+0.984375"
-                                )
-                        )
-                );
-
-
                 return expr.append(start).append("+").append(delta).append("*")
-                        .append("(").append(r).append("<0.5?(1-(")
-                        .append("(").append("1-2*").append(r).append(")<").append(1f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append(",2):")
-                        .append("(").append("1-2*").append(r).append(")<").append(2f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(1.5f/2.75f).append(",2)+0.75:")
-                        .append("(").append("1-2*").append(r).append(")<").append(2.5f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(2.25f/2.75f).append(",2)+0.9375:")
-                        .append(7.5625f).append("*pow(1-2*").append(r).append("-").append(2.625f/2.75f).append(",2)+0.984375")
-                        .append(")")
-                        .append("))/2:(1+(")
-                        .append("(").append("2*").append(r).append("-1)<").append(1f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1,2):")
-                        .append("(").append("2*").append(r).append("-1)<").append(2f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(1.5f/2.75f).append(",2)+0.75:")
-                        .append("(").append("2*").append(r).append("-1)<").append(2.5f/2.75f).append("?")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(2.25f/2.75f).append(",2)+0.9375:")
-                        .append(7.5625f).append("*pow(2*").append(r).append("-1-").append(2.625f/2.75f).append(",2)+0.984375")
-                        .append(")")
-                        .append("))/2)")
-
-                        .append(getIfExpr(getConditionTwo(r, "<", "0.5"), bi, bo))
+                        .append(getIfExpr(getConditionTwo(r, "<", "0.5"),
+                                "(1-" + bounceOutExpr("(1-2*" + r + ")") + ")/2",
+                                "(1+" + bounceOutExpr("(2*" + r + "-1)") + ")/2"))
                         .toString();
 
             default:
                 return expr.append(start).append("+").append(delta).append("*").append(r).toString();
         }
+    }
+
+    /** The bouncing-ball curve at {@code x} (0..1), as an FFmpeg expression: four parabolas, each lower than the one before. */
+    private static String bounceOutExpr(String x) {
+        return getIfExpr(getConditionTwo(x, "<", Float.toString(1f / 2.75f)), "7.5625*" + x + "*" + x,
+                getIfExpr(getConditionTwo(x, "<", Float.toString(2f / 2.75f)), "(7.5625*pow(" + x + "-" + (1.5f / 2.75f) + ",2)+0.75)",
+                getIfExpr(getConditionTwo(x, "<", Float.toString(2.5f / 2.75f)), "(7.5625*pow(" + x + "-" + (2.25f / 2.75f) + ",2)+0.9375)",
+                        "(7.5625*pow(" + x + "-" + (2.625f / 2.75f) + ",2)+0.984375)")));
     }
 
     public static String getClipRatio(float offset, float duration, String timeUnit)
@@ -1835,7 +1985,7 @@ public class FFmpegEdit {
 
         public int totalQueue = 0, queueDone = 0;
 
-        public void enqueue(FfmpegRenderQueueInfo task) {
+        public synchronized void enqueue(FfmpegRenderQueueInfo task) {
             taskQueue.add(task);
             totalQueue++;
             if (!isRunning) {
@@ -1843,7 +1993,7 @@ public class FFmpegEdit {
             }
         }
 
-        private void runNext() {
+        private synchronized void runNext() {
             FfmpegRenderQueueInfo task = taskQueue.poll();
             if (task == null) {
                 isRunning = false;
@@ -1861,22 +2011,70 @@ public class FFmpegEdit {
         public void taskCompleted() {
             runNext();
         }
-        public void cancelAllTask()
-        {
-            isRunning = false;
-            taskQueue.clear();
-            totalQueue = 0;
-            queueDone = 0;
-            // TODO: Android equivalent is FFmpegKit.cancel();
-            //  find a way to do the same with desktop version.
-            // No direct way to cancel native process without keeping track of them.
-            // For now, clear the queue. Future: Add process tracking.
-        }
 
+        /**
+         * Stops what {@code owner} started: its waiting commands are dropped and its running one is ended. Other commands (a
+         * thumbnail, the sound for captions) go on. onFail is told once: by the command that was running, or by the first
+         * dropped one when none was.
+         */
+        public void cancel(Object owner) {
+            FfmpegRenderQueueInfo running = null, dropped = null;
+            synchronized (this) {
+                for (Iterator<FfmpegRenderQueueInfo> it = taskQueue.iterator(); it.hasNext(); ) {
+                    FfmpegRenderQueueInfo task = it.next();
+                    if (task.owner != owner) continue;
+                    it.remove();
+                    totalQueue--;
+                    if (dropped == null) dropped = task;
+                }
+                if (isRunning && currentRenderQueue != null && currentRenderQueue.owner == owner) running = currentRenderQueue;
+            }
+            if (running != null && running.stop()) return;
+            if (dropped != null) dropped.onFail.run();
+        }
 
         public static class FfmpegRenderQueueInfo {
             Runnable task;
             public String taskName;
+            /** Who may stop it, null when nobody can. */
+            Object owner;
+            Runnable onFail = () -> {};
+            private Process process;
+            private boolean stopped, ended;
+
+            /** The command runs as {@code p} now. */
+            synchronized void started(Process p) {
+                process = p;
+                if (stopped) kill(p);
+            }
+
+            /** The process is over: true when it was stopped before that. From here on {@link #stop} is too late. */
+            synchronized boolean ended() {
+                ended = true;
+                return stopped;
+            }
+
+            /** False when the command is over already. */
+            synchronized boolean stop() {
+                if (ended) return false;
+                stopped = true;
+                if (process != null) kill(process);
+                return true;
+            }
+
+            /** Politely first, so ffmpeg can close its files. */
+            private static void kill(Process p) {
+                p.destroy();
+                Thread killer = new Thread(() -> {
+                    try {
+                        if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }, "ffmpeg-cancel");
+                killer.setDaemon(true);
+                killer.start();
+            }
 
             Consumer<String> onLog = s -> {};
             Consumer<FFmpegEditNative.FfmpegStatistics> onStatistics = stats -> {};

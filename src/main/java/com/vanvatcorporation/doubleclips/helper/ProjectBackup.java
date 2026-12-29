@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.helper;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.FFmpegEdit;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.ProjectRepository;
@@ -69,26 +71,25 @@ public final class ProjectBackup {
                 return FFmpegEdit.generateCmdFull(settings, timeline, project, false, false);
             }, new CompressionHelper.ZipProgressListener() {
                 @Override public void onProgress(long written, long total, String name) {
-                    if (cancel != null && cancel.get()) throw new CancellationException("Backup stopped."); // ends the zip
+                    if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Backup stopped.")); // ends the zip
                     if (listener != null) listener.onZipping((double) written / Math.max(1L, total));
                 }
                 @Override public void onCompleted() {}
                 @Override public void onError(Exception e) {}
             });
-            if (cancel != null && cancel.get()) throw new CancellationException("Backup stopped.");
+            if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Backup stopped."));
             if (problem != null) throw new IOException(problem);
 
             // 2. room?
             long size = zip.length();
             DriveMe me = DoubleClipsDrive.client.me();
             if (size > me.freeBytes()) {
-                throw new DriveError(413, "quota_exceeded", "The backup is " + formatBytes(size) + " but only "
-                        + formatBytes(me.freeBytes()) + " of storage is left.");
+                throw new DriveError(413, "quota_exceeded", I18n.f("The backup is %s but only %s of storage is left.", formatBytes(size), formatBytes(me.freeBytes())));
             }
 
             // The daily upload cap only warns: the user can still continue.
             if (listener != null && size > me.uploadFree() && !listener.confirmDailyUpload(size, me.uploadFree())) {
-                throw new CancellationException("Backup stopped.");
+                throw new CancellationException(I18n.t("Backup stopped."));
             }
 
             // 3. upload

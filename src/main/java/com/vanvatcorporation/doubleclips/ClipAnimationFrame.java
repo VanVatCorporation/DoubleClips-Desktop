@@ -20,9 +20,17 @@ public final class ClipAnimationFrame {
 
     private final float[] v;
 
-    ClipAnimationFrame(float[] values) {
+    private final float[] art;
+
+    ClipAnimationFrame(float[] values) { this(values, null); }
+
+    ClipAnimationFrame(float[] values, float[] art) {
         this.v = values;
+        this.art = art;
     }
+
+    /** The animation's artwork for the shape stage (shared, never changed), or null. */
+    float[] art() { return art; }
 
     static float[] neutralValues() {
         ClipAnimation.Channel[] all = ClipAnimation.Channel.values();
@@ -114,19 +122,21 @@ public final class ClipAnimationFrame {
                 case EDGE_FILL:
                     r = Math.max(x, y);
                     break;
-                default: // opacity, scale, saturation, contrast, exposure, warp.*, squeezeX
-                    r = x * y;
+                default: // multipliers (neutral 1) multiply, amounts (neutral 0) add, a shape's settings follow the one that sets them
+                    if (c.modifier) r = Math.abs(y - c.neutral) > 1e-6 ? y : x;
+                    else r = c.neutral == 0 ? x + y : x * y;
                     break;
             }
             out[c.ordinal()] = (float) Math.min(Math.max(r, c.min), c.max);
         }
-        return new ClipAnimationFrame(out);
+        return new ClipAnimationFrame(out, other.art != null ? other.art : art);
     }
 
     /**
      * This frame with every channel's distance from its neutral value multiplied by {@code amount} (clamped to the
      * channel's range): a 12% push becomes 24% at amount 2. This is what an effect's strength slider does. The streak
-     * angle, the squeeze anchor and edge fill are not "amounts", so they stay as they are. Same rule as iOS.
+     * angle, the squeeze anchor, edge fill and the shape settings ({@link ClipAnimation.Channel#modifier}) are not "amounts",
+     * so they stay as they are. Same rule as iOS.
      */
     public ClipAnimationFrame scaledDeviation(float amount) {
         if (isNeutral() || Math.abs(amount - 1f) < 0.0001f) return this;
@@ -134,13 +144,13 @@ public final class ClipAnimationFrame {
         for (ClipAnimation.Channel c : ClipAnimation.Channel.values()) {
             int i = c.ordinal();
             if (c == ClipAnimation.Channel.BLUR_ANGLE || c == ClipAnimation.Channel.SQUEEZE_ANCHOR
-                    || c == ClipAnimation.Channel.EDGE_FILL) {
+                    || c == ClipAnimation.Channel.EDGE_FILL || c.modifier) {
                 out[i] = v[i];
                 continue;
             }
             double n = c.neutral;
             out[i] = (float) Math.min(Math.max(n + (v[i] - n) * amount, c.min), c.max);
         }
-        return new ClipAnimationFrame(out);
+        return new ClipAnimationFrame(out, art);
     }
 }

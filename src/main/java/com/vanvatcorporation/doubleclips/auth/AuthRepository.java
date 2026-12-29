@@ -42,29 +42,92 @@ public class AuthRepository {
         return userProperty;
     }
 
-    public void login(String email, String password, AuthCallback<User> callback) {
-        LoginRequest request = new LoginRequest(email, password);
-        apiService.login(request).enqueue(new Callback<ApiResponse<User>>() {
+    /** The password step has one more outcome: the account has two-factor on and waits for {@link #verifyTwoFactor}. */
+    public interface LoginCallback extends AuthCallback<User> {
+        void onTwoFactorRequired(String preferredMethod);
+    }
+
+    public void login(String email, String password, LoginCallback callback) {
+        apiService.login(new LoginRequest(email, password)).enqueue(new Callback<ApiResponse<User>>() {
             @Override
             public void onResponse(Call<ApiResponse<User>> call, Response<ApiResponse<User>> response) {
-                if (response.isSuccessful() && response.body() != null) {
-                    if (response.body().isSuccess()) {
-                        User user = response.body().getUser();
-                        cacheUser(user);
-                        callback.onSuccess(user);
-                    } else {
-                        String reason = response.body().getError();
-                        if (reason == null || reason.isEmpty()) reason = response.body().getMessage();
-                        callback.onError(reason == null || reason.isEmpty() ? loginFailureText(response.code()) : reason);
-                    }
+                ApiResponse<User> body = response.body();
+                if (response.isSuccessful() && body != null && body.isSuccess() && body.isTwoFactorRequired()) {
+                    callback.onTwoFactorRequired(body.getPreferredMethod());
+                } else {
+                    finishSignIn(response, callback);
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
+            }
+        });
+    }
+
+    /** Second step of {@link #login}. Takes a code of the authenticator app, an emailed code or a recovery code. */
+    public void verifyTwoFactor(String code, AuthCallback<User> callback) {
+        apiService.verifyTwoFactor(new TwoFactorCodeRequest(code)).enqueue(new Callback<ApiResponse<User>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<User>> call, Response<ApiResponse<User>> response) {
+                finishSignIn(response, callback);
+            }
+
+            @Override
+            public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
+            }
+        });
+    }
+
+    /** Sends a code to the account's email. onSuccess gets the server's message. */
+    public void requestEmailOtp(AuthCallback<String> callback) {
+        apiService.requestEmailOtp().enqueue(new Callback<ApiResponse<Void>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<Void>> call, Response<ApiResponse<Void>> response) {
+                if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
+                    callback.onSuccess(response.body().getMessage());
                 } else {
                     callback.onError(loginFailure(response));
                 }
             }
 
             @Override
+            public void onFailure(Call<ApiResponse<Void>> call, Throwable t) {
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
+            }
+        });
+    }
+
+    /** False once the few minutes to enter the code are over: the password is needed again. */
+    public boolean isTwoFactorPending() {
+        return RetrofitClient.getInstance().hasLiveCookie("2fa_pending");
+    }
+
+    /** The server set the session cookie. Its answer has no names, so they come from the profile; without it the sign-in still counts. */
+    private void finishSignIn(Response<ApiResponse<User>> response, AuthCallback<User> callback) {
+        ApiResponse<User> body = response.body();
+        if (!response.isSuccessful() || body == null || !body.isSuccess() || body.getUser() == null) {
+            callback.onError(loginFailure(response));
+            return;
+        }
+        User basic = body.getUser();
+        apiService.getProfile().enqueue(new Callback<ApiResponse<User>>() {
+            @Override
+            public void onResponse(Call<ApiResponse<User>> call, Response<ApiResponse<User>> profile) {
+                User full = profile.isSuccessful() && profile.body() != null ? profile.body().getUser() : null;
+                done(full != null ? full : basic);
+            }
+
+            @Override
             public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                done(basic);
+            }
+
+            private void done(User user) {
+                cacheUser(user);
+                callback.onSuccess(user);
             }
         });
     }
@@ -75,13 +138,13 @@ public class AuthRepository {
      */
     private static String loginFailure(Response<?> response) {
         try {
+            ApiResponse<?> body = response.body() instanceof ApiResponse<?> answer ? answer : null;   // a 200 that says success: false
             if (response.errorBody() != null) {
-                String raw = response.errorBody().string();
-                ApiResponse<?> body = new com.google.gson.Gson().fromJson(raw, ApiResponse.class);
-                if (body != null) {
-                    if (body.getError() != null && !body.getError().isEmpty()) return body.getError();
-                    if (body.getMessage() != null && !body.getMessage().isEmpty()) return body.getMessage();
-                }
+                body = new com.google.gson.Gson().fromJson(response.errorBody().string(), ApiResponse.class);
+            }
+            if (body != null) {
+                if (body.getError() != null && !body.getError().isEmpty()) return body.getError();
+                if (body.getMessage() != null && !body.getMessage().isEmpty()) return body.getMessage();
             }
         } catch (Exception ignored) {
             // not JSON (an HTML error page, an empty body): fall back to the code below
@@ -106,13 +169,13 @@ public class AuthRepository {
                     callback.onSuccess(user);
                 } else {
                     clearUser();
-                    callback.onError("Not logged in");
+                    callback.onError(I18n.t("Not logged in"));
                 }
             }
 
             @Override
             public void onFailure(Call<ApiResponse<User>> call, Throwable t) {
-                callback.onError("Network error: " + t.getMessage());
+                callback.onError(I18n.f("Network error: %s", t.getMessage()));
             }
         });
     }

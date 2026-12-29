@@ -70,7 +70,8 @@ public class ProjectRepository {
         Platform.runLater(() -> projects.setAll(loadedProjects));
     }
 
-    public void createNewProject(String title) {
+    /** Makes the project and returns it (null when its folder could not be made). */
+    public ProjectData createNewProject(String title) {
         File projectsDir = Constants.getProjectsDirectory();
         File projectFolder = new File(projectsDir, title);
         
@@ -101,7 +102,9 @@ public class ProjectRepository {
             com.vanvatcorporation.doubleclips.MediaLinks.initNewProject(projectFolder.getAbsolutePath(),
                     AppSettings.getInstance().isImportCopiesMedia());
             refreshProjects();
+            return data;
         }
+        return null;
     }
 
     /** A package (creator) project: a folder with project.properties (kind creator) and the draft package. */
@@ -200,6 +203,20 @@ public class ProjectRepository {
         refreshProjects();
     }
 
+    /**
+     * A project folder that came from somewhere else (a template's project): named after its folder, first in the list. Null when it
+     * holds no readable project.
+     */
+    public ProjectData adopt(File projectFolder) {
+        ProjectData data = loadProjectProperties(projectFolder);
+        if (data == null) return null;
+        data.setProjectTitle(projectFolder.getName());
+        data.setProjectTimestamp(new Date().getTime());
+        saveProjectProperties(data);
+        refreshProjects();
+        return data;
+    }
+
     private ProjectData loadProjectProperties(File projectFolder) {
         File propsFile = new File(projectFolder, Constants.DEFAULT_PROJECT_PROPERTIES_FILENAME);
         if (!propsFile.exists()) return null;
@@ -229,9 +246,57 @@ public class ProjectRepository {
     // ==========================================
     //  Timeline & Settings Persistence Hooks
     // ==========================================
-    public void saveTimeline(ProjectData data, Timeline timeline, VideoSettings settings) {
+    /** Writes the project now. False: it couldn't be written (the file on disk is still the last whole one). */
+    public boolean saveTimeline(ProjectData data, Timeline timeline, VideoSettings settings) {
+        return snapshot(data, timeline, settings).write();
+    }
+
+    /** The project as it is now is written in the background; {@code done} hears, on that thread, whether it worked. */
+    public void saveTimelineLater(ProjectData data, Timeline timeline, VideoSettings settings, java.util.function.Consumer<Boolean> done) {
+        Snapshot snapshot = snapshot(data, timeline, settings);
+        writer.execute(() -> done.accept(snapshot.write()));
+    }
+
+    private final java.util.concurrent.ExecutorService writer = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "project-writer");
+        t.setDaemon(true);
+        return t;
+    });
+    private final java.util.concurrent.atomic.AtomicLong snapshots = new java.util.concurrent.atomic.AtomicLong();
+    /** The number of the newest snapshot each project's files were written from; also the lock around writing them. */
+    private final java.util.Map<String, Long> written = new java.util.HashMap<>();
+
+    /** What the files of a project will hold. Taken on the thread that edits the project, written on any. */
+    private final class Snapshot {
+        private final long number = snapshots.incrementAndGet();
+        private final String folder, settings, timeline;
+
+        Snapshot(String folder, String settings, String timeline) {
+            this.folder = folder;
+            this.settings = settings;
+            this.timeline = timeline;
+        }
+
+        boolean write() {
+            synchronized (written) {
+                if (written.getOrDefault(folder, 0L) > number) return true;   // something newer is in the file already
+                try {
+                    if (settings != null) writeWhole(new File(folder, Constants.DEFAULT_VIDEO_SETTINGS_FILENAME), settings);
+                    writeWhole(new File(folder, Constants.DEFAULT_TIMELINE_FILENAME), timeline);
+                    written.put(folder, number);
+                    return true;
+                } catch (IOException e) {
+                    e.printStackTrace();
+                    return false;
+                }
+            }
+        }
+    }
+
+    private Snapshot snapshot(ProjectData data, Timeline timeline, VideoSettings settings) {
         // Prepare timeline mathematically
         timeline.recalculateDuration();
+        timeline.ensureIds();   // every clip / track carries a stable id in the file (history and the MCP bridge name them by it)
 
         // Update Project Data matching Android tracking logic
         data.setProjectTimestamp(new Date().getTime());
@@ -264,24 +329,17 @@ public class ProjectRepository {
             }
         }
 
-        // Save Settings
-        if (settings != null) {
-            File settingsFile = new File(data.getProjectPath(), Constants.DEFAULT_VIDEO_SETTINGS_FILENAME);
-            try (FileWriter writer = new FileWriter(settingsFile)) {
-                exposeGson.toJson(settings, writer);
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
-        }
+        return new Snapshot(data.getProjectPath(), settings == null ? null : exposeGson.toJson(settings), exposeGson.toJson(timeline));
+    }
 
-        // Save Timeline data
-        if (timeline != null) {
-            File timelineFile = new File(data.getProjectPath(), Constants.DEFAULT_TIMELINE_FILENAME);
-            try (FileWriter writer = new FileWriter(timelineFile)) {
-                exposeGson.toJson(timeline, writer);
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
+    /** Written next to the file and moved over it: a crash in the middle leaves the old project, not half of the new one. */
+    private static void writeWhole(File file, String text) throws IOException {
+        java.nio.file.Path target = file.toPath(), part = target.resolveSibling(file.getName() + ".part");
+        java.nio.file.Files.writeString(part, text, java.nio.charset.Charset.defaultCharset());
+        try {
+            java.nio.file.Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            java.nio.file.Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -338,6 +396,11 @@ public class ProjectRepository {
             }
         } catch (Exception e) {
             e.printStackTrace();
+            // It opens empty, and the next save would write that over the file: what is in it is kept beside it.
+            try {
+                java.nio.file.Files.copy(timelineFile.toPath(), timelineFile.toPath().resolveSibling(timelineFile.getName() + ".corrupt-"
+                        + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new Date())));
+            } catch (IOException ignored) { }
         }
         return new Timeline();
     }

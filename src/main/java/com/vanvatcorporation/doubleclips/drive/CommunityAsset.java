@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -24,7 +26,7 @@ public final class CommunityAsset {
     public final String previewUrl;
     public final long downloads;
     /** Hearts, bookmarks and comments, as the server counts them (0 from an older server). */
-    public final int heartCount, bookmarkCount, commentCount;
+    public final int heartCount, bookmarkCount, commentCount, shareCount;
     /** How many assets a COLLECTION holds (0 for everything else). */
     public final int itemCount;
     public final Instant createdAt;
@@ -33,7 +35,7 @@ public final class CommunityAsset {
         id = DriveJson.str(o, "id");
         kind = AssetKind.ofApiName(DriveJson.str(o, "kind"));
         String t = DriveJson.str(o, "title");
-        title = t == null || t.trim().isEmpty() ? "Untitled" : t.trim();
+        title = t == null || t.trim().isEmpty() ? I18n.t("Untitled") : t.trim();
         description = DriveJson.str(o, "description");
         List<String> list = new ArrayList<>();
         JsonElement tagsElement = o.get("tags");
@@ -56,6 +58,7 @@ public final class CommunityAsset {
         heartCount = (int) DriveJson.lng(o, "heartCount", 0);
         bookmarkCount = (int) DriveJson.lng(o, "bookmarkCount", 0);
         commentCount = (int) DriveJson.lng(o, "commentCount", 0);
+        shareCount = (int) DriveJson.lng(o, "shareCount", 0);
         itemCount = (int) DriveJson.lng(o, "itemCount", 0);
         Instant created = DriveJson.date(o, "createdAt");
         createdAt = created == null ? Instant.EPOCH : created;
@@ -63,7 +66,7 @@ public final class CommunityAsset {
 
     static CommunityAsset fromJson(DriveClient drive, JsonObject o) throws DriveError {
         CommunityAsset a = new CommunityAsset(drive, o);
-        if (a.id == null || a.id.isEmpty()) throw new DriveError(0, "bad_answer", "The server's answer has no asset id.");
+        if (a.id == null || a.id.isEmpty()) throw new DriveError(0, "bad_answer", I18n.t("The server's answer has no asset id."));
         return a;
     }
 

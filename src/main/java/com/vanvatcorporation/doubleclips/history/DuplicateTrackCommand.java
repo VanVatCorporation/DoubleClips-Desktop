@@ -69,7 +69,7 @@ public class DuplicateTrackCommand implements Command {
         t.trackIndex = o.trackIndex;
         t.startTime = o.startTime;
         t.duration = o.duration;
-        t.mode = o.mode;
+        t.copyTimingFrom(o);
         t.effect = o.effect == null ? null : new EffectTemplate(o.effect);
         return t;
     }

@@ -266,12 +266,16 @@ public final class PostAssetWindow {
         fileLabel.setText(name);
         boolean folder = (node != null && node.isFolder) || localFolder != null;
         AssetKind detected = folder ? AssetKind.FOLDER : AssetKind.detect(name);
+        if (detected == AssetKind.EFFECT && file != null) {   // a preset exported under another name
+            try { com.vanvatcorporation.doubleclips.ClipPresetLibrary.read(file); detected = AssetKind.PRESET; }
+            catch (com.vanvatcorporation.doubleclips.ClipPreset.PresetException notOne) { /* an effect */ }
+        }
         if (detected == null && kindBox.getValue() == AssetKind.FOLDER) detected = AssetKind.PACK;
         if (detected != null) kindBox.getSelectionModel().select(detected);
         kindBox.setDisable(folder);   // a folder is posted as a folder
         if (titleField.getText().trim().isEmpty()) {
             int dot = name.lastIndexOf('.');
-            titleField.setText(dot > 0 ? name.substring(0, dot) : name);
+            titleField.setText(dot > 0 ? name.substring(0, dot).replaceFirst("\\.preset$", "") : name);
         }
         customPicture = false;
         setPreview(null);

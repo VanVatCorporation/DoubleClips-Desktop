@@ -523,8 +523,36 @@ final class GlYuv {
      * of the surface are bound as render targets (CGLTexImageIOSurface2D on rectangle textures).
      */
     static final class SurfaceWriter {
+        /**
+         * The GL side of one IOSurface of the encoder's pool: its two planes as rectangle textures with a framebuffer each. Made
+         * and checked once, then reused every time the pool hands that surface out again. (Pointing one pair of textures at a new
+         * IOSurface for every frame made the driver wait for the GPU to finish the previous frame first.)
+         */
+        private static final class Target {
+            final int yTex, uvTex, yFbo, uvFbo;
+
+            Target(int yTex, int uvTex, int yFbo, int uvFbo) {
+                this.yTex = yTex;
+                this.uvTex = uvTex;
+                this.yFbo = yFbo;
+                this.uvFbo = uvFbo;
+            }
+
+            void delete() {
+                glDeleteFramebuffers(yFbo);
+                glDeleteFramebuffers(uvFbo);
+                glDeleteTextures(yTex);
+                glDeleteTextures(uvTex);
+            }
+        }
+
+        /** More surfaces than the encoder's pool ever holds (slots + in flight); beyond it the least recently used goes. */
+        private static final int MAX_TARGETS = 16;
+
         private final int width, height, cw, ch;
-        private final int yTex, uvTex, yFbo, uvFbo;
+        private final java.util.LinkedHashMap<Long, Target> targets = new java.util.LinkedHashMap<>(32, 0.75f, true);
+        /** Surfaces bound so far / re-used: logged once at close, so a log shows whether the cache did its job. */
+        private int bound, reused;
 
         SurfaceWriter(int width, int height) {
             if (!MacVideo.available()) throw new IllegalStateException("macOS calls unavailable");
@@ -539,23 +567,18 @@ final class GlYuv {
             this.height = height;
             this.cw = (width + 1) / 2;
             this.ch = (height + 1) / 2;
-            Saved saved = new Saved();
-            try {
-                yTex = rectangleTexture();
-                uvTex = rectangleTexture();
-                yFbo = glGenFramebuffers();
-                uvFbo = glGenFramebuffers();
-            } finally {
-                saved.restore();
-            }
         }
 
-        /**
-         * Writes {@code canvasTexture} (width x height, bottom-up RGBA) into the NV12 IOSurface {@code surface} and returns a fence
-         * that is signalled once the GPU has finished: the encoder may read the surface only after {@link #await}.
-         */
-        long render(int canvasTexture, long surface) {
-            Saved saved = new Saved();
+        /** The GL objects of {@code surface}, made on first use (the caller has saved and restores the GL state). */
+        private Target targetOf(long surface) {
+            Target t = targets.get(surface);
+            if (t != null) {
+                reused++;
+                return t;
+            }
+            int yTex = rectangleTexture(), uvTex = rectangleTexture();
+            int yFbo = glGenFramebuffers(), uvFbo = glGenFramebuffers();
+            t = new Target(yTex, uvTex, yFbo, uvFbo);
             try {
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
                 glActiveTexture(GL_TEXTURE1);
@@ -565,6 +588,35 @@ final class GlYuv {
                 if (e == 0) e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, GL_RG8, cw, ch, GL_RG, GL_UNSIGNED_BYTE, surface, 1);
                 glBindTexture(GL_TEXTURE_RECTANGLE, 0);
                 if (e != 0) throw new IllegalStateException("CGLTexImageIOSurface2D error " + e);
+                for (int plane = 0; plane < 2; plane++) {
+                    glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? yFbo : uvFbo);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, plane == 0 ? yTex : uvTex, 0);
+                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                        throw new IllegalStateException("IOSurface plane " + plane + " can't be drawn into");
+                    }
+                }
+            } catch (RuntimeException failed) {
+                t.delete();
+                throw failed;
+            }
+            targets.put(surface, t);
+            bound++;
+            if (targets.size() > MAX_TARGETS) {
+                java.util.Iterator<java.util.Map.Entry<Long, Target>> oldest = targets.entrySet().iterator();
+                oldest.next().getValue().delete();      // the driver keeps what a frame still in flight uses until it is done
+                oldest.remove();
+            }
+            return t;
+        }
+
+        /**
+         * Writes {@code canvasTexture} (width x height, bottom-up RGBA) into the NV12 IOSurface {@code surface} and returns a fence
+         * that is signalled once the GPU has finished: the encoder may read the surface only after {@link #await}.
+         */
+        long render(int canvasTexture, long surface) {
+            Saved saved = new Saved();
+            try {
+                Target target = targetOf(surface);
 
                 glDisable(GL_BLEND);
                 glDisable(GL_SCISSOR_TEST);
@@ -575,11 +627,7 @@ final class GlYuv {
                 glUniform1i(uSrc, 0);
                 glUniform2f(uSrcSize, width, height);
                 for (int plane = 0; plane < 2; plane++) {
-                    glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? yFbo : uvFbo);
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, plane == 0 ? yTex : uvTex, 0);
-                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                        throw new IllegalStateException("IOSurface plane " + plane + " can't be drawn into");
-                    }
+                    glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? target.yFbo : target.uvFbo);
                     glViewport(0, 0, plane == 0 ? width : cw, plane == 0 ? height : ch);
                     glUniform1i(uPlane, plane == 0 ? 0 : 3);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -603,10 +651,9 @@ final class GlYuv {
         }
 
         void close() {
-            glDeleteFramebuffers(yFbo);
-            glDeleteFramebuffers(uvFbo);
-            glDeleteTextures(yTex);
-            glDeleteTextures(uvTex);
+            System.err.println("LOG Zero-copy encode surfaces: " + bound + " bound once, " + reused + " frames re-used a bound surface");
+            for (Target t : targets.values()) t.delete();
+            targets.clear();
         }
     }
 }

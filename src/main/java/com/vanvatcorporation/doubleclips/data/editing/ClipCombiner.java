@@ -134,9 +134,10 @@ public final class ClipCombiner {
 
     /** A transition that does something sits at the end of the left clip (a placeholder with style "none" does not count). */
     private static boolean transitionOnSeam(Clip left) {
-        if (!left.isClipTransitionAvailable()) return false;
+        // Touching clips always have a placeholder with a duration: only its style says whether anything is drawn.
+        if (!left.canTransition() || !left.isClipTransitionAvailable()) return false;
         EffectTemplate e = left.endTransition.effect;
-        return e == null || e.style == null || !"none".equalsIgnoreCase(e.style) || left.endTransition.duration > 0;
+        return e != null && e.style != null && !e.style.isBlank() && !"none".equalsIgnoreCase(e.style.trim());
     }
 
     /** The rules, plus what differs at the seam. */
@@ -203,9 +204,11 @@ public final class ClipCombiner {
             out.add(new Difference("Background", null));
         }
         if (!Objects.equals(json(left.clipEffect), json(right.clipEffect))) out.add(new Difference("Clip effect", null));
-        if (!Objects.equals(json(left.opticalFlow), json(right.opticalFlow)) || !Objects.equals(json(left.motionBlur), json(right.motionBlur))) {
+        if (!Objects.equals(json(left.opticalFlow), json(right.opticalFlow)) || !Objects.equals(json(left.motionBlur), json(right.motionBlur))
+                || !Objects.equals(left.velocityEffect, right.velocityEffect)) {
             out.add(new Difference("Motion", null));
         }
+        if (!sameGrade(left, right)) out.add(new Difference("Color grading", null));
         if (!Objects.equals(emptyToNull(left.additionalFFmpegCommand), emptyToNull(right.additionalFFmpegCommand))) {
             out.add(new Difference("Custom FFmpeg command", null));
         }
@@ -272,6 +275,7 @@ public final class ClipCombiner {
         AudioFx.migrate(left);
         AudioFx.migrate(right);
         Clip m = new Clip(left);
+        m.motionTracking = null;   // the keyframes stay; they are no longer one clip's track
         m.startTime = left.startTime;
         // the joined clip fades in like the first piece and out like the second
         m.audioFadeOut = right.audioFadeOut;
@@ -291,6 +295,9 @@ public final class ClipCombiner {
             m.removeBackgroundShift = right.removeBackgroundShift;
             m.removeBackgroundSharpness = right.removeBackgroundSharpness;
             m.clipEffect = right.clipEffect == null ? null : new EffectTemplate(right.clipEffect);
+            m.velocityEffect = right.velocityEffect;
+            m.colorGrade = com.vanvatcorporation.doubleclips.ColorGrade.copy(right.colorGrade);
+            if (m.colorGrade != null) m.colorGrade.shiftKeys(right.startTime - left.startTime);
             m.opticalFlow = right.opticalFlow == null ? null : new ClipOpticalFlow(right.opticalFlow);
             m.motionBlur = right.motionBlur == null ? null : new ClipMotionBlur(right.motionBlur);
             m.additionalFFmpegCommand = right.additionalFFmpegCommand;
@@ -302,6 +309,8 @@ public final class ClipCombiner {
         // Animations and transition stay at the edges they belong to.
         m.inAnimation = new AnimationClip(left.inAnimation);
         m.outAnimation = new AnimationClip(right.outAnimation);
+        m.textInAnimation = left.textInAnimation == null ? null : new AnimationClip(left.textInAnimation);
+        m.textOutAnimation = right.textOutAnimation == null ? null : new AnimationClip(right.textOutAnimation);
         m.endTransition = right.endTransition == null ? null : new TransitionClip(right.endTransition);
         m.endTransitionEnabled = right.endTransitionEnabled;
 
@@ -309,8 +318,13 @@ public final class ClipCombiner {
         m.volumeKeyed = policy == Policy.FIRST ? left.volumeKeyed : policy == Policy.SECOND ? right.volumeKeyed : left.volumeKeyed || right.volumeKeyed;
         List<Keyframe> keys = new ArrayList<>();
         List<Keyframe> fromLeft = new ArrayList<>(), fromRight2 = new ArrayList<>();
-        if (policy != Policy.SECOND) for (Keyframe k : left.keyframes.keyframes) fromLeft.add(new Keyframe(k));
-        if (policy != Policy.FIRST) {
+        // The halves of a split clip as it left them: the first one's keyframes are the whole animation. Otherwise what the first clip
+        // keeps past its end must not run into the second.
+        boolean halves = policy == Policy.SAME && KeyframeCut.untouchedHalf(left, right, tol, frameRate);
+        Clip first = new Clip(left);
+        if (!halves && policy != Policy.FIRST) KeyframeCut.foldEnd(first, dL, frameRate);
+        if (policy != Policy.SECOND) for (Keyframe k : first.keyframes.keyframes) fromLeft.add(new Keyframe(k));
+        if (policy != Policy.FIRST && !halves) {
             for (Keyframe k : right.keyframes.keyframes) {
                 Keyframe c = new Keyframe(k);
                 setTime(c, c.getLocalTime() + dL, frameRate);
@@ -490,5 +504,17 @@ public final class ClipCombiner {
             target.keys = unique;
         }
         return out;
+    }
+
+    /** The two halves of a split clip hold the same keyframes, each counted from its own start. */
+    private static boolean sameGrade(Clip left, Clip right) {
+        com.vanvatcorporation.doubleclips.ColorGrade r = com.vanvatcorporation.doubleclips.ColorGrade.copy(right.colorGrade);
+        if (r == null || left.colorGrade == null) return r == left.colorGrade;
+        if (!r.isKeyed() || !left.colorGrade.isKeyed()) return com.vanvatcorporation.doubleclips.ColorGrade.same(left.colorGrade, r);
+        r.shiftKeys(right.startTime - left.startTime);
+        for (String s : com.vanvatcorporation.doubleclips.ColorGrade.SLIDERS) {
+            for (float t = 0; t <= left.duration + right.duration; t += 0.25f) if (Math.abs(r.at(s, t) - left.colorGrade.at(s, t)) > 0.5f) return false;
+        }
+        return com.vanvatcorporation.doubleclips.ColorGrade.same(left.colorGrade.frozenAt(0), r.frozenAt(0));
     }
 }

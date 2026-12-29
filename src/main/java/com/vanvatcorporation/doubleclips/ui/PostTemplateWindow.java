@@ -5,8 +5,11 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
+import com.vanvatcorporation.doubleclips.TemplateGroupEditor;
+import com.vanvatcorporation.doubleclips.TemplateGrouping;
+import com.vanvatcorporation.doubleclips.TemplatePackager;
+import com.vanvatcorporation.doubleclips.TemplateProjectZip;
 import com.vanvatcorporation.doubleclips.auth.AuthRepository;
-import com.vanvatcorporation.doubleclips.helper.IOHelper;
 import com.vanvatcorporation.doubleclips.helper.android.AlertDialog;
 import com.vanvatcorporation.doubleclips.helper.android.Context;
 import javafx.animation.Interpolator;
@@ -47,9 +50,15 @@ public class PostTemplateWindow extends Stage {
     private final TextArea descriptionInput;
     private javafx.scene.control.CheckBox allowCommentsBox;
     private javafx.scene.control.CheckBox allowEditBox;
+    /** "Edit with my resources": the project itself goes up too, so viewers can open it from the preview. Needs allowEditBox. */
+    private final javafx.scene.control.CheckBox shareProjectBox = new javafx.scene.control.CheckBox(I18n.t("Edit with my resources"));
+    private final Label shareProjectHint = new Label();
     private final ProgressBar progressBar;
     private final Label progressLabel;
     private final Label successTemplateIdText;
+
+    /** Back from the progress step: only once the upload is over, so it can't be started twice. */
+    private final Button uploadBackBtn = new Button(I18n.t("<- Back"));
 
     private MediaPlayer mediaPlayer;
     private MediaView mediaView;
@@ -57,26 +66,43 @@ public class PostTemplateWindow extends Stage {
     private boolean isProcessing = false;
 
     private final String ffmpegCommand;
-    private final int totalClip;
-    private final List<String> videoFilePaths;
-    private final List<String> previewFilePaths;
-    private String templateTimelinePath;
-    private final String defaultTitle;
+    /** Where a template is posted. */
+    private static String serverUrl = "https://app.vanvatcorp.com/doubleclips/api/post-template";
 
-    public static void show(Stage owner, String ffmpegCommand, int totalClip, List<String> videoFilePaths, List<String> previewFilePaths, String templateTimelinePath, String defaultTitle) {
-        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, totalClip, videoFilePaths, previewFilePaths, templateTimelinePath, defaultTitle);
+    private final TemplatePackager.Draft draft;
+    private final List<String> previewFilePaths;
+
+    // Grouping (iOS: PostTemplateView.groupSwitch). Nothing is changed in the project: it only goes into what is posted.
+    private final List<TemplateGrouping.Item> groupItems;
+    private final javafx.scene.control.CheckBox groupBox = new javafx.scene.control.CheckBox(I18n.t("Group the same clip"));
+    private final Label groupHint = new Label();
+    private final Label customGroupState = new Label();
+    private final Button customGroupBtn = new Button();
+    /** What the author made in the Custom group window; null = the automatic grouping. */
+    private String[] customGroups;
+
+    private final String defaultTitle;
+    /** The project the template comes from, and its timeline as it was exported. */
+    private final String projectPath;
+    private final String projectTimelineJson;
+
+    public static void show(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle,
+                            String projectPath, String projectTimelineJson) {
+        PostTemplateWindow win = new PostTemplateWindow(owner, ffmpegCommand, draft, previewFilePaths, defaultTitle, projectPath, projectTimelineJson);
         win.show();
     }
 
-    private PostTemplateWindow(Stage owner, String ffmpegCommand, int totalClip, List<String> videoFilePaths, List<String> previewFilePaths, String templateTimelinePath, String defaultTitle) {
+    private PostTemplateWindow(Stage owner, String ffmpegCommand, TemplatePackager.Draft draft, List<String> previewFilePaths, String defaultTitle,
+                            String projectPath, String projectTimelineJson) {
         this.ffmpegCommand = ffmpegCommand;
-        this.totalClip = totalClip;
-        this.videoFilePaths = videoFilePaths;
+        this.draft = draft;
+        this.groupItems = TemplateGrouping.items(draft.timelineJson);
         this.previewFilePaths = previewFilePaths;
-        this.templateTimelinePath = templateTimelinePath;
         this.defaultTitle = defaultTitle;
+        this.projectPath = projectPath;
+        this.projectTimelineJson = projectTimelineJson;
 
-        setTitle("Upload Template — " + defaultTitle);
+        setTitle(I18n.f("Upload Template — %s", defaultTitle));
         if (owner != null) {
             initOwner(owner);
         }
@@ -164,7 +190,8 @@ public class PostTemplateWindow extends Stage {
         allowEditBox.setSelected(true);
         allowEditBox.setStyle("-fx-text-fill: white;");
 
-        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, allowCommentsBox, allowEditBox, uploadBtn, backBtn2);
+        step2.getChildren().addAll(step2Title, titleInput, descriptionInput, buildGroupSection(), allowCommentsBox, allowEditBox,
+                buildShareProjectSection(), uploadBtn, backBtn2);
 
         // --- STEP 3: Progress View ---
         step3 = new VBox(24);
@@ -183,7 +210,7 @@ public class PostTemplateWindow extends Stage {
         progressLabel.getStyleClass().add("text-muted");
 
 
-        Button backBtn = new Button(I18n.t("<- Back"));
+        Button backBtn = uploadBackBtn;
         backBtn.getStyleClass().addAll("button-primary", "button-large");
         backBtn.setMaxWidth(200);
         backBtn.setOnAction(e -> goToStep(step3, step2));
@@ -281,7 +308,13 @@ public class PostTemplateWindow extends Stage {
     }
 
     private void handleUpload() {
+        if (AuthRepository.getInstance().getCurrentUser() == null) {
+            new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
+            return;
+        }
         setProcessing(true);
+        progressBar.setProgress(0);
+        progressLabel.setStyle("");
         goToStep(step2, step3);
 
         uploadTemplate();
@@ -289,24 +322,101 @@ public class PostTemplateWindow extends Stage {
 
 
 
-    private void uploadTemplate() {
-        if (AuthRepository.getInstance().getCurrentUser() == null) {
-            new AlertDialog.Builder().setTitle(I18n.t("Login required")).setMessage(I18n.t("Please login to post template")).create().show();
+    /** The child of "Let viewers edit this template": greyed out and off without it. Off by default, because it shares the author's media. */
+    private VBox buildShareProjectSection() {
+        shareProjectBox.setStyle("-fx-text-fill: white;");
+        shareProjectHint.setText(I18n.t("People can open a copy of this project from the preview, with its photos, videos and sounds."));
+        shareProjectHint.setWrapText(true);
+        shareProjectHint.setMinHeight(Region.USE_PREF_SIZE);
+        shareProjectHint.getStyleClass().add("text-muted");
+        VBox section = new VBox(4, shareProjectBox, shareProjectHint);
+        section.setPadding(new Insets(0, 0, 0, 28));
+        section.disableProperty().bind(allowEditBox.selectedProperty().not());
+        allowEditBox.selectedProperty().addListener((o, was, on) -> { if (!on) shareProjectBox.setSelected(false); });
 
-            return;
-        }
-
-        List<File> videoFiles = new ArrayList<>();
-        if (videoFilePaths != null) {
-            for (String path : videoFilePaths) {
-                videoFiles.add(new File(path));
+        Thread sizing = new Thread(() -> {
+            try {
+                TemplateProjectZip.Contents contents = TemplateProjectZip.collect(projectPath, projectTimelineJson);
+                String text = I18n.f("People can open a copy of this project from the preview, with its photos, videos and sounds. Adds about %s to the upload.",
+                        megabytes(contents.bytes));
+                String lost = contents.missing.isEmpty() ? "" : " " + I18n.f("Missing files that will be left out: %s", String.join(", ", contents.missing));
+                Platform.runLater(() -> shareProjectHint.setText(text + lost));
+            } catch (java.io.IOException | RuntimeException e) {
+                // the hint stays without a size; the upload reports the real problem
             }
-        }
+        }, "template-project-size");
+        sizing.setDaemon(true);
+        sizing.start();
+        return section;
+    }
 
-        List<File> previewFiles = new ArrayList<>();
+    private static String megabytes(long bytes) {
+        double mb = bytes / 1_000_000.0;
+        return mb < 10 ? String.format(java.util.Locale.US, "%.1f MB", Math.max(0.1, mb)) : Math.round(mb) + " MB";
+    }
+
+    /** "Group the same clip", what it comes to, and the way into Custom group. */
+    private VBox buildGroupSection() {
+        groupBox.setSelected(true);
+        groupBox.setStyle("-fx-text-fill: white;");
+        groupBox.setOnAction(e -> refreshGrouping());
+        groupHint.setWrapText(true);
+        groupHint.setMinHeight(Region.USE_PREF_SIZE);
+        groupHint.getStyleClass().add("text-muted");
+
+        Label name = new Label(I18n.t("Custom group"));
+        name.setStyle("-fx-font-weight: bold;");
+        customGroupState.getStyleClass().add("text-muted");
+        FontIcon icon = new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignV.VIEW_GRID_OUTLINE);
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        HBox row = new HBox(12, icon, new VBox(2, name, customGroupState), gap, new FontIcon(MaterialDesignC.CHEVRON_RIGHT));
+        row.setAlignment(Pos.CENTER_LEFT);
+        customGroupBtn.setGraphic(row);
+        customGroupBtn.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        customGroupBtn.setMaxWidth(Double.MAX_VALUE);
+        customGroupBtn.setAccessibleText(I18n.t("Custom group"));
+        row.prefWidthProperty().bind(customGroupBtn.widthProperty().subtract(26));
+        customGroupBtn.setOnAction(e -> TemplateCustomGroupWindow.show(this, groupItems, draft.slotMedia, customGroups, groups -> {
+            customGroups = groups;
+            refreshGrouping();
+        }));
+        refreshGrouping();
+        return new VBox(8, groupBox, groupHint, customGroupBtn);
+    }
+
+    private boolean canGroup() { return groupItems.size() > 1; }
+
+    /** What is posted: no groups with the switch off, else the author's, else the automatic ones. */
+    private TemplateGrouping.Result grouping() {
+        String[] labels = !canGroup() || !groupBox.isSelected() ? new String[groupItems.size()]
+                : customGroups != null ? customGroups : TemplateGrouping.automatic(groupItems);
+        return TemplateGrouping.apply(draft.timelineJson, labels);
+    }
+
+    private void refreshGrouping() {
+        TemplateGrouping.Result result = grouping();
+        if (!canGroup()) groupBox.setSelected(false);
+        groupBox.setDisable(!canGroup());
+        customGroupBtn.setDisable(!canGroup() || !groupBox.isSelected());
+        int total = groupItems.size();
+        groupHint.setText(!canGroup() ? I18n.t("Only one clip can be replaced, so there is nothing to group.")
+                : !groupBox.isSelected() ? I18n.f("Every clip is its own slot: %d to fill one by one.", total)
+                : result.groupCount == 0 ? I18n.t("No photo or piece of a video is used twice. Use Custom group to put clips together yourself.")
+                : I18n.f(result.slotCount == 1
+                        ? "Clips in a group share one slot. People pick that media once, then can still change single clips. That makes %d slot to fill first instead of %d."
+                        : "Clips in a group share one slot. People pick that media once, then can still change single clips. That makes %d slots to fill first instead of %d.",
+                        result.slotCount, total));
+        customGroupState.setText(customGroups == null ? I18n.t("Automatic")
+                : I18n.f(result.groupCount == 1 ? "Edited by you · %d group" : "Edited by you · %d groups", result.groupCount));
+    }
+
+    private void uploadTemplate() {
+        List<TemplatePackager.PostFile> previewFiles = new ArrayList<>();
         if (previewFilePaths != null) {
             for (String path : previewFilePaths) {
-                previewFiles.add(new File(path));
+                File file = new File(path);
+                previewFiles.add(new TemplatePackager.PostFile(file, file.getName()));
             }
         }
 
@@ -325,83 +435,101 @@ public class PostTemplateWindow extends Stage {
         field.put("accountPassword", "********");
         field.put("templateTitle", templateTitle);
         field.put("templateDescription", templateDesc);
-        field.put("ffmpegCommand", ffmpegCommand);
         // Either can be absent (never both): the timeline is the template for apps that read it, the FFmpeg command for the
         // ones that only know that.
         if (ffmpegCommand != null && !ffmpegCommand.isEmpty()) field.put("ffmpegCommand", ffmpegCommand);
-        if (templateTimelinePath != null) {
-            String timelineJson = IOHelper.readFromFile(templateTimelinePath);
-            if (timelineJson != null && !timelineJson.isEmpty()) field.put("templateTimelineJson", timelineJson);
-        }
-        field.put("templateTotalClips", String.valueOf(totalClip));
+        field.put("templateTimelineJson", grouping().timelineJson);
+        field.put("templateTotalClips", String.valueOf(draft.replaceableCount));
         field.put("commentsEnabled", allowCommentsBox.isSelected() ? "true" : "false");
         field.put("editable", allowEditBox.isSelected() ? "true" : "false");
+        boolean shareProject = allowEditBox.isSelected() && shareProjectBox.isSelected();
+        field.put("editWithResources", shareProject ? "true" : "false");
 
+        if (!shareProject) {
+            sendTemplate(field, previewFiles, null);
+            return;
+        }
+        // The project is packed first (off the UI thread: it can be big), then it goes up with the rest.
+        final String projectTitle = templateTitle;
+        progressLabel.setText(I18n.t("Packing your project..."));
+        Thread packing = new Thread(() -> {
+            File zip = null;
+            try {
+                zip = File.createTempFile("template-project", ".zip");
+                zip.deleteOnExit();
+                TemplateProjectZip.Contents contents = TemplateProjectZip.collect(projectPath, projectTimelineJson);
+                int[] shown = {-1};
+                TemplateProjectZip.write(contents, projectTitle, zip, fraction -> {
+                    int percent = (int) (fraction * 100);
+                    if (percent != shown[0]) {
+                        shown[0] = percent;
+                        Platform.runLater(() -> progressBar.setProgress(percent / 100.0));
+                    }
+                    return true;
+                });
+                File ready = zip;
+                Platform.runLater(() -> {
+                    progressBar.setProgress(0);
+                    sendTemplate(field, previewFiles, ready);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                if (zip != null) zip.delete();
+                Platform.runLater(() -> {
+                    setProcessing(false);
+                    progressLabel.setText(I18n.f("Your project couldn't be packed: %s", String.valueOf(e.getMessage())));
+                    progressLabel.setStyle("-fx-text-fill: red;");
+                });
+            }
+        }, "template-project-zip");
+        packing.setDaemon(true);
+        packing.start();
+    }
 
+    /** @param projectZip the packed project (deleted when the upload is over), or null */
+    private void sendTemplate(Map<String, String> field, List<TemplatePackager.PostFile> previewFiles, File projectZip) {
         progressLabel.setText(I18n.t("Uploading template..."));
 
         ExportWindow.uploadTemplateNecessityItems(
                 new Context(),
-                "https://app.vanvatcorp.com/doubleclips/api/post-template",
+                serverUrl,
                 field,
-                videoFiles,
+                draft.contentFiles,
                 previewFiles,
+                projectZip,
                 new ExportWindow.UploadCallback() {
                     @Override
                     public void onProgress(int progress) {
                         Platform.runLater(() -> {
                             progressBar.setProgress(progress / 100.0);
-                            progressLabel.setText("Uploading... " + progress + "%");
+                            progressLabel.setText(I18n.f("Uploading... %s%%", progress));
                         });
                     }
 
                     @Override
                     public void onResult(boolean success, String result) {
-                        if (success) {
+                        if (projectZip != null) projectZip.delete();
+                        Platform.runLater(() -> {           // called on the network thread
+                            setProcessing(false);
+                            if (!success) {
+                                progressLabel.setText(I18n.f("Failed to upload: %s", result));
+                                progressLabel.setStyle("-fx-text-fill: red;");
+                                return;
+                            }
                             try {
                                 JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-                                String templateId = json.get("templateId").getAsString();
-
+                                successTemplateIdText.setText(I18n.f("Template ID: %s", json.get("templateId").getAsString()));
                                 goToStep(step3, step4); // Move to Step 4
-                                Platform.runLater(() -> {
-                                    successTemplateIdText.setText("Template ID: " + templateId);
-                                });
-                                setProcessing(false);
-                            } catch (Exception e) {
+                            } catch (RuntimeException e) {
                                 progressLabel.setText(I18n.t("Uploaded successfully, but couldn't parse response."));
                             }
-                        } else {
-                            Platform.runLater(() -> {
-                                setProcessing(false);
-                                progressLabel.setText("Failed to upload: " + result);
-                                progressLabel.setStyle("-fx-text-fill: red;");
-                            });
-                        }
+                        });
                     }
                 });
     }
 
-    // Dummy Upload Function
-    private void uploadTemplateNecessityItems(String title, String description) {
-        new Thread(() -> {
-            try {
-                // Simulate multipart upload process
-                for (int i = 0; i <= 100; i += 10) {
-                    Thread.sleep(200);
-                    final int progress = i;
-                }
-                
-                // Simulate success payload
-                Platform.runLater(() -> {
-                });
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
-        }).start();
-    }
-
     private void setProcessing(boolean processing) {
         this.isProcessing = processing;
+        uploadBackBtn.setDisable(processing);
     }
 
     private void cleanupMedia() {

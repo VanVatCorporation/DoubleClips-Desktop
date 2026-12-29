@@ -54,6 +54,51 @@ public final class I18n {
         }
     }
 
+    /** Each of {@code keys} in the current language (the entries of a list dialog). */
+    public static String[] all(String... keys) {
+        String[] out = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) out[i] = t(keys[i]);
+        return out;
+    }
+
+    private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\\d+");
+    private static final java.util.regex.Pattern QUOTED = java.util.regex.Pattern.compile("(?<![A-Za-z])'([^']+)'|\"([^\"]+)\"");
+    private static final java.util.regex.Pattern VERB =
+            java.util.regex.Pattern.compile("^(Add|Change|Delete|Keyframe|Move|Preset|Remove|Reset|Speed Curve|Velocity Effect) (.+)$");
+
+    /**
+     * A text that was put together in English somewhere else (an undo name, a task's title, a feature an export can't draw):
+     * the parts the language knows are translated and the values in it are kept. "Delete Clip: a.mp4" needs only "Delete Clip",
+     * "Split 3 Clips" needs "Split %d Clips", "The 'Ink' effect" needs "The '%s' effect" and "Reset Opacity" needs "Reset %s"
+     * and "Opacity". Text it knows nothing about is returned as it is.
+     */
+    public static String loose(String text) {
+        if (text == null || table.isEmpty() || table.containsKey(text)) return t(text);
+        java.util.regex.Matcher q = QUOTED.matcher(text);
+        if (q.find()) {
+            String name = q.group(1) != null ? q.group(1) : q.group(2), mark = q.group(1) != null ? "'" : "\"";
+            String key = text.substring(0, q.start()) + mark + "%s" + mark + text.substring(q.end());
+            if (table.containsKey(key)) return f(key, name);
+        }
+        int colon = text.indexOf(": ");
+        if (colon > 0) {
+            String head = loose(text.substring(0, colon));
+            if (!head.equals(text.substring(0, colon))) return head + text.substring(colon);
+        }
+        if (text.endsWith(")")) {
+            int open = text.lastIndexOf(" (");
+            if (open > 0 && table.containsKey(text.substring(0, open))) return t(text.substring(0, open)) + text.substring(open);
+        }
+        java.util.regex.Matcher n = NUMBER.matcher(text);
+        java.util.List<Object> values = new java.util.ArrayList<>();
+        while (n.find() && n.group().length() < 10) values.add(Integer.parseInt(n.group()));
+        String counted = NUMBER.matcher(text).replaceAll("%d");
+        if (!values.isEmpty() && table.containsKey(counted)) return f(counted, values.toArray());
+        java.util.regex.Matcher v = VERB.matcher(text);
+        if (v.matches() && table.containsKey(v.group(1) + " %s")) return f(v.group(1) + " %s", t(v.group(2)));
+        return text;
+    }
+
     /** The code of the language shown right now ("en", "vi"...). */
     public static String currentCode() {
         return code;

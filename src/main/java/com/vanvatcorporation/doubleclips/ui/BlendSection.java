@@ -1,7 +1,10 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode;
+import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
@@ -24,20 +27,22 @@ final class BlendSection {
     private static final Map<ClipBlendMode, WritableImage> PICTURES = new EnumMap<>(ClipBlendMode.class);
 
     private final PropertyContext context;
+    private final ClipPeers peers;
 
     BlendSection(PropertyContext context) {
         this.context = context;
+        this.peers = new ClipPeers(context, c -> c.type == ClipType.VIDEO || c.type == ClipType.IMAGE || c.type == ClipType.TEXT);
     }
 
     VBox build(Clip clip) {
         FlowPane grid = new FlowPane(8, 10);
-        ClipBlendMode current = clip.blendMode == null ? ClipBlendMode.NORMAL : clip.blendMode;
+        ClipBlendMode current = peers.mixed(clip, BlendSection::modeOf) ? null : modeOf(clip); // null: the clips differ, no tile is marked
         for (ClipBlendMode mode : ClipBlendMode.values()) {
             boolean on = mode == current;
             ImageView picture = new ImageView(pictureOf(mode));
             picture.setFitWidth(TILE_W);
             picture.setFitHeight(TILE_H);
-            Label caption = new Label(mode.title);
+            Label caption = new Label(I18n.t(mode.title));
             caption.setStyle("-fx-font-size: 10px; -fx-text-fill: " + (on ? "white" : "#b8b8c0") + ";"
                     + (on ? " -fx-font-weight: bold;" : ""));
             VBox tile = new VBox(4, picture, caption);
@@ -45,15 +50,16 @@ final class BlendSection {
             tile.setPrefWidth(TILE_W + 8);
             tile.setStyle("-fx-padding: 3; -fx-background-radius: 8; -fx-border-radius: 8; -fx-border-width: 2; -fx-cursor: hand;"
                     + "-fx-border-color: " + (on ? "#007AFF" : "transparent") + ";");
-            tile.setOnMouseClicked(e -> choose(clip, mode));
+            tile.setOnMouseClicked(e -> peers.each(clip, c -> choose(c, mode)));
             grid.getChildren().add(tile);
         }
-        Label note = new Label("A blend mode mixes the clip with whatever is drawn below it, on lower tracks. "
-                + "A clip with nothing below it is shown normally. Opacity still applies.");
+        Label note = new Label(I18n.t("A blend mode mixes the clip with whatever is drawn below it, on lower tracks. A clip with nothing below it is shown normally. Opacity still applies."));
         note.setWrapText(true);
         note.setStyle("-fx-font-size: 10px; -fx-text-fill: #8a8a92;");
         return new VBox(8, grid, note);
     }
+
+    private static ClipBlendMode modeOf(Clip clip) { return clip.blendMode == null ? ClipBlendMode.NORMAL : clip.blendMode; }
 
     private void choose(Clip clip, ClipBlendMode mode) {
         ClipBlendMode before = clip.blendMode;

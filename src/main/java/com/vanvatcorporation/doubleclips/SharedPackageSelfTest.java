@@ -42,7 +42,8 @@ public final class SharedPackageSelfTest {
         check(SharedPackage.textAnimation("wave") != null && SharedPackage.textAnimation("wave").unit.equals("character"), "text registered");
         check(new File(dir, "neon-pack.json").isFile() && new File(dir, "neon-pack.json").exists(), "file stored");
         check(SharedPackage.list(dir).size() == 1, "listed");
-        check(TextPresets.builtIns().stream().anyMatch(d -> "wave".equals(d.id) && "CHARACTER".equals(d.unitMode)), "picker shows it");
+        check(TextPresets.builtIns().stream().anyMatch(d -> "wave".equals(d.id) && "#FFD60A".equals(d.colorHex) && d.unitMode == null), "its look is a text style");
+        check(SharedPackage.textAnimations(ClipAnimation.Direction.IN).stream().anyMatch(t -> "wave".equals(t.id)), "its movement is a text animation");
 
         SharedPackage.install(pkg, dir); // same package again = update, allowed
 
@@ -52,6 +53,9 @@ public final class SharedPackageSelfTest {
         check(fails(pkg.replace("\"schema\":1,\"format\"", "\"schema\":2,\"format\""), dir, "schema"), "schema");
         check(fails(pkg.replace("openeditz-package", "x"), dir, "format"), "format");
         check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":2"), dir, "stagger"), "stagger range");
+        check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":0.5,\"echoes\":6"), dir, "echoes"), "echoes range");
+        check(fails(pkg.replace("\"stagger\":0.5", "\"stagger\":0.5,\"echoes\":1.5"), dir, "echoes"), "echoes whole number");
+        check(fails(pkg.replace("\"unit\":\"character\",\"stagger\":0.5", "\"unit\":\"none\",\"echoes\":2"), dir, "echoes"), "echoes need a unit");
         check(fails(pkg.replace("\"unit\":\"character\"", "\"unit\":\"letters\""), dir, "unit"), "unit");
         check(fails(pkg.replace("\"out\":\"fade-out\"", "\"out\":\"fade-in\""), dir, "out"), "direction mismatch");
         check(fails(pkg.replace("\"colorHex\":\"#FFD60A\"", "\"colorHex\":\"red\""), dir, "colour"), "colour");

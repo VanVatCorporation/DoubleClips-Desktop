@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonObject;
 
 import java.time.Instant;
@@ -35,7 +37,7 @@ public final class DriveNode {
 
     static DriveNode fromJson(JsonObject o) throws DriveError {
         DriveNode n = new DriveNode(o);
-        if (n.id == null || n.id.isEmpty()) throw new DriveError(0, "bad_answer", "The server's answer has no item id.");
+        if (n.id == null || n.id.isEmpty()) throw new DriveError(0, "bad_answer", I18n.t("The server's answer has no item id."));
         return n;
     }
 

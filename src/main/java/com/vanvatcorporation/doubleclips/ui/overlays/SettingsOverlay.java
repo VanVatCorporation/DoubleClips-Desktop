@@ -141,6 +141,36 @@ public class SettingsOverlay extends StackPane {
         durationField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitDuration.run(); });
         Label secondsLabel = new Label(I18n.t("s"));
         durationRow.getChildren().addAll(durationField, secondsLabel);
+        // Auto-save, and how long nothing must happen before it (only shown while it is on)
+        HBox autoSaveRow = createSettingRow(I18n.t("Auto-save"),
+                I18n.t("Saves the project by itself. Off: it is saved when you press Save, export it or close it"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignC.CONTENT_SAVE_OUTLINE));
+        ToggleSwitch autoSaveSwitch = new ToggleSwitch();
+        autoSaveSwitch.setId("auto-save");
+        autoSaveSwitch.selectedProperty().bindBidirectional(settings.autoSaveProperty());
+        autoSaveRow.getChildren().add(autoSaveSwitch);
+        HBox idleRow = createSettingRow(I18n.t("Save after"),
+                I18n.t("Seconds without an edit before it saves. Any edit, click or key starts the wait over; playing the timeline doesn't"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignT.TIMER_SAND));
+        TextField idleField = new TextField(formatSeconds(settings.getAutoSaveSeconds()));
+        idleField.setId("auto-save-seconds");
+        idleField.setPrefWidth(90);
+        idleField.setMinWidth(Region.USE_PREF_SIZE);
+        Runnable commitIdle = () -> {
+            try {
+                float v = Float.parseFloat(idleField.getText().trim().replace(',', '.'));
+                if (v > 0f && !Float.isInfinite(v)) settings.setAutoSaveSeconds(v);
+            } catch (NumberFormatException ignored) { }
+            idleField.setText(formatSeconds(settings.getAutoSaveSeconds()));   // shows what was kept
+        };
+        idleField.setOnAction(e -> commitIdle.run());
+        idleField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitIdle.run(); });
+        idleRow.getChildren().addAll(idleField, new Label(I18n.t("s")));
+        VBox idleBox = new VBox(editingGroup.getSpacing(), new Separator(), idleRow);
+        idleBox.visibleProperty().bind(autoSaveSwitch.selectedProperty());
+        idleBox.managedProperty().bind(idleBox.visibleProperty());
+        VBox autoSaveBox = new VBox(autoSaveRow, idleBox);
+        VBox.setMargin(idleBox, new javafx.geometry.Insets(editingGroup.getSpacing(), 0, 0, 0));
         // Import: what a NEW project does with the media it imports (each project has its own switch in the editor's preview options).
         HBox importRow = createSettingRow(I18n.t("Copy imported media into new projects"),
                 I18n.t("On: a copy goes into the project's Clips folder. Off: the project only points at the original file (a moved or deleted file then has to be linked again)"),
@@ -148,10 +178,114 @@ public class SettingsOverlay extends StackPane {
         ToggleSwitch importSwitch = new ToggleSwitch();
         importSwitch.selectedProperty().bindBidirectional(settings.importCopiesMediaProperty());
         importRow.getChildren().add(importSwitch);
-        editingGroup.getChildren().addAll(durationRow, new Separator(), importRow);
+        // Export: from this speed on the nearest keyframe may stand in for the exact frame (FastSpeedup)
+        HBox speedupRow = createSettingRow(I18n.t("Fast speedup"),
+                I18n.t("Clips at this speed or faster export much quicker by using the nearest keyframe, at most a quarter of a frame off. 0 = always the exact frame"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignF.FAST_FORWARD_OUTLINE));
+        TextField speedupField = new TextField(formatSeconds(settings.getFastSpeedup()));
+        speedupField.setId("fast-speedup");
+        speedupField.setPrefWidth(90);
+        speedupField.setMinWidth(Region.USE_PREF_SIZE);
+        Runnable commitSpeedup = () -> {
+            try {
+                float v = Float.parseFloat(speedupField.getText().trim().replace(',', '.').replaceAll("[xX]$", ""));
+                if (v >= 0f && !Float.isInfinite(v)) settings.setFastSpeedup(v);
+            } catch (NumberFormatException ignored) { }
+            speedupField.setText(formatSeconds(settings.getFastSpeedup()));   // shows what was kept
+        };
+        speedupField.setOnAction(e -> commitSpeedup.run());
+        speedupField.focusedProperty().addListener((obs, was, now) -> { if (!now) commitSpeedup.run(); });
+        speedupRow.getChildren().addAll(speedupField, new Label("x"));
+        // How fast the timeline scrolls while a clip or a trim handle is held at its edge
+        HBox edgeRow = createSettingRow(I18n.t("Edge scroll speed"),
+                I18n.t("How fast the timeline scrolls while a clip, a trim handle or a selection is held at its edge. 100% = normal"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignG.GESTURE_SWIPE_HORIZONTAL));
+        javafx.scene.control.Slider edgeSlider = new javafx.scene.control.Slider(
+                AppSettings.MIN_EDGE_SCROLL_SPEED, AppSettings.MAX_EDGE_SCROLL_SPEED, settings.getEdgeScrollSpeed());
+        edgeSlider.setId("edge-scroll-speed");
+        edgeSlider.setMajorTickUnit(25);
+        edgeSlider.setMinorTickCount(0);
+        edgeSlider.setBlockIncrement(25);
+        edgeSlider.setSnapToTicks(true);
+        edgeSlider.setPrefWidth(110);
+        edgeSlider.setMinWidth(Region.USE_PREF_SIZE);
+        Label edgeValue = new Label(settings.getEdgeScrollSpeed() + "%");
+        edgeValue.setMinWidth(44);
+        edgeSlider.valueProperty().addListener((obs, was, now) -> {
+            settings.setEdgeScrollSpeed(now.intValue());
+            edgeValue.setText(settings.getEdgeScrollSpeed() + "%");
+        });
+        edgeRow.getChildren().addAll(edgeSlider, edgeValue);
+        // What clips catch while they are moved or trimmed on the timeline
+        HBox snappingRow = createSettingRow(I18n.t("Clip snapping"),
+                I18n.t("What clips catch when moved or trimmed. Nearby: the playhead, the same track and its neighbors. All: every track, clip edges and keyframes"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MAGNET));
+        ComboBox<String> snappingBox = new ComboBox<>();
+        snappingBox.setId("clip-snapping");
+        snappingBox.getItems().addAll(AppSettings.CLIP_SNAPPINGS);
+        snappingBox.setValue(settings.getClipSnapping());
+        snappingBox.setMinWidth(Region.USE_PREF_SIZE);
+        snappingBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(String mode) {
+                if (mode == null) return "";
+                return switch (mode) {
+                    case "none" -> I18n.t("None");
+                    case "all" -> I18n.t("All tracks");
+                    default -> I18n.t("Nearby tracks");
+                };
+            }
+            @Override public String fromString(String text) { return settings.getClipSnapping(); }
+        });
+        snappingBox.valueProperty().addListener((obs, was, now) -> settings.setClipSnapping(now));
+        snappingRow.getChildren().add(snappingBox);
+        // The tiles of the pickers
+        HBox autoplayRow = createSettingRow(I18n.t("Play previews in pickers"),
+                I18n.t("Transitions, effects and animations play by themselves while you choose. Off: only the one under the mouse plays"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAY_BOX_MULTIPLE_OUTLINE));
+        CheckBox autoplayCheck = new CheckBox();
+        autoplayCheck.setId("picker-autoplay");
+        autoplayCheck.setSelected(settings.isPickerAutoplay());
+        autoplayCheck.selectedProperty().addListener((obs, was, now) -> settings.setPickerAutoplay(now));
+        autoplayRow.getChildren().add(autoplayCheck);
+        editingGroup.getChildren().addAll(autoSaveBox, new Separator(), durationRow, new Separator(), importRow, new Separator(), speedupRow, new Separator(),
+                snappingRow, new Separator(), com.vanvatcorporation.doubleclips.ui.TrackHeightRow.build(), new Separator(), autoplayRow, new Separator(), edgeRow);
+
+        // --- EXPORT ---
+        VBox exportGroup = createGroup(I18n.t("EXPORT"));
+        HBox exportLayoutRow = createSettingRow(I18n.t("Export layout"),
+                I18n.t("Overhaul: two simple cards. Legacy: the window with the FFmpeg command, the log and the progress bars"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignE.EXPORT_VARIANT));
+        ComboBox<Boolean> exportLayoutBox = new ComboBox<>();
+        exportLayoutBox.setId("export-layout");
+        exportLayoutBox.getItems().addAll(true, false);
+        exportLayoutBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(Boolean overhaul) { return overhaul == null ? "" : I18n.t(overhaul ? "Overhaul" : "Legacy"); }
+            @Override public Boolean fromString(String text) { return settings.isExportOverhaul(); }
+        });
+        exportLayoutBox.setValue(settings.isExportOverhaul());
+        exportLayoutBox.setMinWidth(Region.USE_PREF_SIZE);
+        exportLayoutRow.getChildren().add(exportLayoutBox);
+        HBox framesRow = createSettingRow(I18n.t("Show frames while exporting"),
+                I18n.t("The Overhaul layout shows the frame being rendered. With the FFmpeg engine it shows the project's picture"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignI.IMAGE_OUTLINE));
+        CheckBox framesCheck = new CheckBox();
+        framesCheck.setId("export-show-frames");
+        framesCheck.setSelected(settings.isExportShowsFrames());
+        framesCheck.selectedProperty().addListener((obs, was, now) -> settings.setExportShowsFrames(now));
+        framesRow.getChildren().add(framesCheck);
+        framesRow.setDisable(!settings.isExportOverhaul());
+        exportLayoutBox.valueProperty().addListener((obs, was, now) -> {
+            settings.setExportOverhaul(now);
+            framesRow.setDisable(!now);
+        });
+        exportGroup.getChildren().addAll(exportLayoutRow, new Separator(), framesRow);
+
+        VBox rangesGroup = createGroup(I18n.t("PROPERTY SLIDERS"));
+        com.vanvatcorporation.doubleclips.ui.PropertyRangeSettings.addTo(rangesGroup);
 
         // --- KEYBOARD SHORTCUTS ---
         VBox shortcutsGroup = createGroup(I18n.t("KEYBOARD SHORTCUTS"));
+        HBox saveRow = createKeybindRow(I18n.t("Save"), I18n.t("Shortcut to save the project"), settings.saveKeybindProperty());
         HBox undoRow = createKeybindRow(I18n.t("Undo"), I18n.t("Shortcut to revert last action"), settings.undoKeybindProperty());
         HBox redoRow = createKeybindRow(I18n.t("Redo"), I18n.t("Shortcut to re-apply reverted action"), settings.redoKeybindProperty());
         HBox deleteRow = createKeybindRow(I18n.t("Delete Clip/Track"), I18n.t("Shortcut to delete selected items"), settings.deleteKeybindProperty());
@@ -162,12 +296,17 @@ public class SettingsOverlay extends StackPane {
         HBox pasteRow = createKeybindRow(I18n.t("Paste"), I18n.t("Shortcut to paste elements"), settings.togglePasteProperty());
         HBox groupRow = createKeybindRow(I18n.t("Group"), I18n.t("Shortcut to group the selected clips"), settings.groupKeybindProperty());
         HBox ungroupRow = createKeybindRow(I18n.t("Ungroup"), I18n.t("Shortcut to ungroup the selected clips"), settings.ungroupKeybindProperty());
+        HBox prevFrameRow = createKeybindRow(I18n.t("Previous frame"), I18n.t("Shortcut to move the playhead one frame back"), settings.prevFrameKeybindProperty());
+        HBox nextFrameRow = createKeybindRow(I18n.t("Next frame"), I18n.t("Shortcut to move the playhead one frame on"), settings.nextFrameKeybindProperty());
         shortcutsGroup.getChildren().addAll(
+                saveRow, new Separator(),
                 undoRow, new Separator(),
                 redoRow, new Separator(),
                 deleteRow, new Separator(),
                 selectAllRow, new Separator(),
                 togglePlayRow, new Separator(),
+                prevFrameRow, new Separator(),
+                nextFrameRow, new Separator(),
                 copyRow, new Separator(),
                 cutRow, new Separator(),
                 pasteRow, new Separator(),
@@ -286,7 +425,7 @@ public class SettingsOverlay extends StackPane {
             });
         }
 
-        content.getChildren().addAll(generalGroup, editingGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, advancedGroup, aboutGroup);
+        content.getChildren().addAll(generalGroup, editingGroup, exportGroup, rangesGroup, shortcutsGroup, layoutGroup, hiddenGroup, driveGroup, new com.vanvatcorporation.doubleclips.mcp.McpSettingsGroup(), advancedGroup, aboutGroup);
         scrollPane.setContent(content);
 
         settingsCard.getChildren().addAll(header, scrollPane);
@@ -330,7 +469,7 @@ public class SettingsOverlay extends StackPane {
                 boolean on = com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive.client.me().previewThumbnails;
                 javafx.application.Platform.runLater(() -> { sw.setSelected(on); sw.setDisable(false); attachThumbnailsListener(sw); });
             } catch (Exception e) {
-                javafx.application.Platform.runLater(() -> sw.setTooltip(new Tooltip("Couldn't load this setting: " + e.getMessage())));
+                javafx.application.Platform.runLater(() -> sw.setTooltip(new Tooltip(I18n.f("Couldn't load this setting: %s", e.getMessage()))));
             }
         }, "drive-settings-load");
         loader.setDaemon(true);
@@ -345,7 +484,7 @@ public class SettingsOverlay extends StackPane {
                 } catch (Exception e) {
                     javafx.application.Platform.runLater(() -> {      // the server refused: roll back
                         sw.setSelected(was);
-                        new Alert(Alert.AlertType.ERROR, e.getMessage() == null ? "Couldn't save the setting." : e.getMessage()).showAndWait();
+                        new Alert(Alert.AlertType.ERROR, e.getMessage() == null ? I18n.t("Couldn't save the setting.") : e.getMessage()).showAndWait();
                     });
                 }
             }, "drive-settings-save");
@@ -458,7 +597,7 @@ public class SettingsOverlay extends StackPane {
                     // Two actions on one shortcut would make one of them unreachable: refuse and say which.
                     String clash = findConflict(combo, bindProperty);
                     if (clash != null) {
-                        keyBtn.setText("Used by " + clash);
+                        keyBtn.setText(I18n.f("Used by %s", clash));
                         javafx.animation.PauseTransition back = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(1.6));
                         back.setOnFinished(ev -> keyBtn.setText(formatForDisplay(bindProperty.get())));
                         back.play();

@@ -63,7 +63,15 @@ public class HomePane extends VBox {
         sortButton.setGraphic(new FontIcon(MaterialDesignS.SORT_VARIANT));
         sortButton.getStyleClass().addAll("button-transparent");
 
-        HBox header = new HBox(titleLabel, spacer, sortButton);
+        Button sharedButton = new Button(I18n.t("Shared with me"));
+        sharedButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ACCOUNT_MULTIPLE_OUTLINE));
+        sharedButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.SharedProjectsWindow.show(getScene() == null ? null : getScene().getWindow()));
+
+        Button joinButton = new Button(I18n.t("Join on this network"));
+        joinButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAN_CONNECT));
+        joinButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.LanJoinWindow.show(getScene() == null ? null : getScene().getWindow(), null));
+
+        HBox header = new HBox(titleLabel, spacer, joinButton, sharedButton, sortButton);
         header.setAlignment(Pos.CENTER_LEFT);
         header.setSpacing(10);
         header.setPadding(new Insets(0, 0, 8, 0));
@@ -189,7 +197,7 @@ public class HomePane extends VBox {
 
         String stats = project.isCreator() ? creatorStats(project)
                 : DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()) + " • " +
-                       String.format("%.2f MB", project.getProjectSize() / (1024.0 * 1024.0));
+                       com.vanvatcorporation.doubleclips.helper.ProjectBackup.formatBytes(project.getProjectSize());
         Label statsLabel = new Label(stats);
         statsLabel.getStyleClass().add("text-muted");
 
@@ -279,7 +287,7 @@ public class HomePane extends VBox {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("Share Project"));
         chooser.setInitialFileName(ProjectShare.suggestedFileName(project.getProjectTitle()));
-        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Project ZIP", "*.zip"));
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(I18n.t("Project ZIP"), "*.zip"));
         Window owner = getScene() != null ? getScene().getWindow() : null;
         File dest = chooser.showSaveDialog(owner);
         if (dest == null) return;
@@ -331,7 +339,7 @@ public class HomePane extends VBox {
                         double fraction = (double) bytesWritten / Math.max(1L, totalBytes);
                         Platform.runLater(() -> {
                             bar.setProgress(fraction);
-                            status.setText(String.format("Compressing: %s (%.0f%%)", name, fraction * 100));
+                            status.setText(I18n.f("Compressing: %s (%.0f%%)", name, fraction * 100));
                         });
                         TaskbarHelper.updateProgress(fraction);
                     }
@@ -355,7 +363,7 @@ public class HomePane extends VBox {
                 return;
             }
             ButtonType reveal = new ButtonType(getRevealLabel(), ButtonBar.ButtonData.LEFT);
-            Alert done = new Alert(Alert.AlertType.INFORMATION, "Saved to:\n" + destZip.getAbsolutePath(), ButtonType.OK, reveal);
+            Alert done = new Alert(Alert.AlertType.INFORMATION, I18n.f("Saved to:\n%s", destZip.getAbsolutePath()), ButtonType.OK, reveal);
             done.setTitle(I18n.t("Share Project"));
             done.setHeaderText(I18n.t("Project shared"));
             if (owner != null) done.initOwner(owner);
@@ -366,7 +374,7 @@ public class HomePane extends VBox {
             progress.close();
             TaskbarHelper.stopProgress();
             Throwable t = task.getException();
-            Alert alert = new Alert(Alert.AlertType.ERROR, t == null ? "Unknown error." : String.valueOf(t.getMessage()), ButtonType.OK);
+            Alert alert = new Alert(Alert.AlertType.ERROR, t == null ? I18n.t("Unknown error.") : String.valueOf(t.getMessage()), ButtonType.OK);
             alert.setTitle(I18n.t("Share Project"));
             alert.setHeaderText(I18n.t("Couldn't share the project"));
             if (owner != null) alert.initOwner(owner);
@@ -381,7 +389,7 @@ public class HomePane extends VBox {
     private void showRenameDialog(ProjectData project) {
         TextInputDialog dialog = new TextInputDialog(project.getProjectTitle());
         dialog.setTitle(I18n.t("Rename Project"));
-        dialog.setHeaderText("Change title for " + project.getProjectTitle());
+        dialog.setHeaderText(I18n.f("Change title for %s", project.getProjectTitle()));
         dialog.setContentText(I18n.t("New Title:"));
         
         dialog.showAndWait().ifPresent(newName -> {
@@ -394,7 +402,7 @@ public class HomePane extends VBox {
     private void showDeleteConfirmation(ProjectData project) {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         alert.setTitle(I18n.t("Delete Project"));
-        alert.setHeaderText("Delete '" + project.getProjectTitle() + "'?");
+        alert.setHeaderText(I18n.f("Delete '%s'?", project.getProjectTitle()));
         alert.setContentText(I18n.t("This will permanently remove the project folder and all its contents."));
         
         alert.showAndWait().ifPresent(response -> {
@@ -406,8 +414,8 @@ public class HomePane extends VBox {
 
     private String getRevealLabel() {
         String os = System.getProperty("os.name").toLowerCase();
-        if (os.contains("win")) return "Show in Explorer";
-        if (os.contains("mac")) return "Reveal in Finder";
-        return "Open in File Manager";
+        if (os.contains("win")) return I18n.t("Show in Explorer");
+        if (os.contains("mac")) return I18n.t("Reveal in Finder");
+        return I18n.t("Open in File Manager");
     }
 }

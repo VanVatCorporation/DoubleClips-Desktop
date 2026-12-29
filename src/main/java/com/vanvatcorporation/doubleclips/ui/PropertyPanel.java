@@ -4,6 +4,8 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 
 import com.vanvatcorporation.doubleclips.AnimationChoices;
 import com.vanvatcorporation.doubleclips.ClipAnimation;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges.Range;
 import com.vanvatcorporation.doubleclips.data.editing.*;
 import com.vanvatcorporation.doubleclips.history.PropertyChangeCommand;
 import javafx.geometry.Insets;
@@ -25,6 +27,8 @@ public class PropertyPanel extends VBox {
     private final ClipEffectSection clipEffectSection;
     private final BackgroundSection backgroundSection;
     private final MotionSection motionSection;
+    private final SpeedSection speedSection;
+    private final ColorSection colorSection;
     private final EffectStrengthRow effectStrengthRow;
     private final AudioVolumeRow audioVolumeRow;
     private final AudioSection audioSection;
@@ -33,10 +37,12 @@ public class PropertyPanel extends VBox {
     private enum Tab {
         PROPERTIES("Properties", org.kordamp.ikonli.materialdesign2.MaterialDesignT.TUNE_VARIANT),
         AUDIO("Audio", org.kordamp.ikonli.materialdesign2.MaterialDesignW.WAVEFORM),
+        ADJUST("Adjust", org.kordamp.ikonli.materialdesign2.MaterialDesignP.PALETTE_OUTLINE),
         MASK("Mask", org.kordamp.ikonli.materialdesign2.MaterialDesignS.SELECTION_ELLIPSE),
         BLEND("Blend", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CIRCLE_HALF_FULL),
         EFFECT("Effect", org.kordamp.ikonli.materialdesign2.MaterialDesignC.CREATION),
         BACKGROUND("Background", org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAYERS_OUTLINE),
+        SPEED("Speed", org.kordamp.ikonli.materialdesign2.MaterialDesignS.SPEEDOMETER),
         MOTION("Motion", org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOTION_PLAY_OUTLINE),
         ANIMATION("Animation", org.kordamp.ikonli.materialdesign2.MaterialDesignA.ANIMATION_PLAY_OUTLINE);
         final String title;
@@ -45,17 +51,24 @@ public class PropertyPanel extends VBox {
     }
 
     private Tab activeTab = Tab.PROPERTIES;
+    /** Several selected clips edited together: any of them, only the texts, only the effect clips. */
+    private final ClipPeers anyPeers, textPeers, effectPeers;
     /** Sits above the scrolling panel (EditorWindow adds it); rebuilt by every update(), hidden when no clip is selected. */
     private final HBox tabStrip = new HBox(0);
 
     public PropertyPanel(PropertyContext context) {
         super(15);
         this.context = context;
+        this.anyPeers = new ClipPeers(context, c -> true);
+        this.textPeers = new ClipPeers(context, c -> c.type == ClipType.TEXT);
+        this.effectPeers = new ClipPeers(context, c -> c.type == ClipType.EFFECT && c.effect != null);
         this.maskSection = new MaskSection(context);
         this.blendSection = new BlendSection(context);
         this.clipEffectSection = new ClipEffectSection(context);
         this.backgroundSection = new BackgroundSection(context);
         this.motionSection = new MotionSection(context);
+        this.speedSection = new SpeedSection(context);
+        this.colorSection = new ColorSection(context);
         this.effectStrengthRow = new EffectStrengthRow(context);
         this.audioVolumeRow = new AudioVolumeRow(context);
         this.audioSection = new AudioSection(context);
@@ -63,7 +76,17 @@ public class PropertyPanel extends VBox {
         tabStrip.getStyleClass().add("editor-tab-strip");
         tabStrip.setVisible(false);
         tabStrip.setManaged(false);
+        PropertyRanges.revision.addListener(new javafx.beans.WeakInvalidationListener(rangesChanged));
     }
+
+    private final javafx.beans.InvalidationListener rangesChanged = o -> rebuildLater();
+
+    private void rebuildLater() {
+        javafx.application.Platform.runLater(() -> context.updatePropertiesPane());
+    }
+
+    /** See {@link BackgroundSection#ensureCutout}. */
+    void ensureCutout(Clip clip, boolean force) { backgroundSection.ensureCutout(clip, force); }
 
     /** The tab strip to put above this panel (it lives outside the scroll area so it never scrolls away). */
     public HBox getTabStrip() {
@@ -78,21 +101,33 @@ public class PropertyPanel extends VBox {
 
     /** Shows the tabs this clip has and marks the active one (falls back to Properties when the clip lacks it). */
     private void syncTabStrip(Clip clip) {
-        boolean visual = clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE || clip.type == ClipType.TEXT;
         java.util.List<Tab> available = new java.util.ArrayList<>();
-        if (visual) {
-            available.addAll(java.util.Arrays.asList(Tab.values()));
+        for (Tab tab : Tab.values()) if (applies(tab, clip)) available.add(tab);
+        syncTabStrip(available);
+    }
+
+    private static boolean visual(Clip clip) {
+        return clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE || clip.type == ClipType.TEXT;
+    }
+
+    /** Does this tab have anything for this clip? */
+    private static boolean applies(Tab tab, Clip clip) {
+        return switch (tab) {
+            case PROPERTIES -> true;
+            case ANIMATION -> clip.type != ClipType.AUDIO && clip.type != ClipType.SCRIPT;   // sound does not move, a script has no picture
+            case MASK, BLEND, EFFECT -> visual(clip);
             // Chroma keys and the cut-out work on a picture: not on text
-            if (clip.type == ClipType.TEXT) available.remove(Tab.BACKGROUND);
+            case BACKGROUND -> clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE;
+            case ADJUST -> ColorSection.supports(clip);
             // Optical flow and motion blur follow a video's own motion: video clips only
-            if (clip.type != ClipType.VIDEO) available.remove(Tab.MOTION);
+            case MOTION -> clip.type == ClipType.VIDEO;
+            case SPEED -> SpeedSection.supports(clip);
             // The audio tab is for clips that carry sound
-            if (clip.type != ClipType.VIDEO || !clip.isClipHasAudio()) available.remove(Tab.AUDIO);
-        } else {
-            available.add(Tab.PROPERTIES);
-            if (clip.type == ClipType.AUDIO) available.add(Tab.AUDIO);
-            if (clip.type != ClipType.SCRIPT) available.add(Tab.ANIMATION);   // a script clip has no media properties to animate
-        }
+            case AUDIO -> AudioSection.supports(clip);
+        };
+    }
+
+    private void syncTabStrip(java.util.List<Tab> available) {
         if (!available.contains(activeTab)) activeTab = Tab.PROPERTIES;
         tabStrip.getChildren().clear();
         ToggleGroup group = new ToggleGroup();
@@ -159,26 +194,29 @@ public class PropertyPanel extends VBox {
             return;
         }
 
+        // Several clips selected: the same tabs, each editing all of them together ("-" where they differ).
+        java.util.List<Clip> selection = context.getSelectedClips();
+        if (selection.size() > 1) {
+            buildForSeveral(selectedClip, selection);
+            return;
+        }
+
         syncTabStrip(selectedClip);
         if (activeTab != Tab.MASK) maskSection.suspend(selectedClip); // mask handles show on the canvas only on the Mask tab
         switch (activeTab) {
-            case AUDIO: buildAudioTab(selectedClip); return;
-            case MASK: buildMaskTab(selectedClip); return;
-            case BLEND: buildBlendTab(selectedClip); return;
-            case EFFECT: buildClipEffectTab(selectedClip); return;
-            case BACKGROUND: buildBackgroundTab(selectedClip); return;
-            case MOTION: buildMotionTab(selectedClip); return;
-            case ANIMATION: buildAnimationTab(selectedClip); return;
-            default: break;
+            case PROPERTIES: break;
+            default: buildTab(activeTab, selectedClip); return;
         }
 
         Label sectionTitle = new Label(I18n.t("Clip Properties"));
         sectionTitle.getStyleClass().add("inspector-title");
 
         VBox fields = new VBox(10);
-        fields.getChildren().add(buildSectionDivider(I18n.t("Basic")));
+        fields.getChildren().add(buildModeSwitch());
+        VBox basic = section(fields, "Basic");
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
+        if (selectedClip.isMedia()) basic.getChildren().add(buildMediaNameField(selectedClip));
+        else basic.getChildren().add(buildPropertyField(I18n.t("Name"), selectedClip.getClipName(), newValue -> {
             String oldVal = selectedClip.getClipName();
             if (newValue.equals(oldVal)) return;
             context.executePropertyChange("Change Name", () -> {
@@ -192,7 +230,7 @@ public class PropertyPanel extends VBox {
             });
         }));
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Start Time"), String.valueOf(selectedClip.startTime), newValue -> {
+        VBox startTime = buildPropertyField(I18n.t("Start Time"), String.valueOf(selectedClip.startTime), newValue -> {
             try {
                 float val = Float.parseFloat(newValue);
                 float oldVal = selectedClip.startTime;
@@ -207,9 +245,11 @@ public class PropertyPanel extends VBox {
                     context.saveProject();
                 });
             } catch (Exception ignored) {}
-        }));
+        });
+        basic.getChildren().add(startTime);
+        follow(startTime, () -> selectedClip.startTime);
 
-        fields.getChildren().add(buildPropertyField(I18n.t("Duration"), String.valueOf(selectedClip.duration), newValue -> {
+        VBox duration = buildPropertyField(I18n.t("Duration"), String.valueOf(selectedClip.duration), newValue -> {
             try {
                 float val = Float.parseFloat(newValue);
                 float oldVal = selectedClip.duration;
@@ -224,7 +264,9 @@ public class PropertyPanel extends VBox {
                     context.saveProject();
                 });
             } catch (Exception ignored) {}
-        }));
+        });
+        basic.getChildren().add(duration);
+        follow(duration, () -> selectedClip.duration);
 
         // Advanced editing (experimental): a Script clip has no media properties, only its script
         if (selectedClip.type == ClipType.SCRIPT) {
@@ -236,15 +278,17 @@ public class PropertyPanel extends VBox {
         // A reversed video plays backwards, so the clip's LEFT edge is the source's end: the first field ("Start Trim", the left
         // edge, like the left timeline handle) edits endClipTrim and the second ("End Trim", the right edge) edits startClipTrim.
         final boolean reversedVideo = selectedClip.playsBackwards();
-        fields.getChildren().add(buildTrimField(selectedClip, I18n.t("Start Trim"), reversedVideo));
-        fields.getChildren().add(buildTrimField(selectedClip, I18n.t("End Trim"), !reversedVideo));
+        basic.getChildren().add(buildTrimField(selectedClip, I18n.t("Start Trim"), reversedVideo));
+        basic.getChildren().add(buildTrimField(selectedClip, I18n.t("End Trim"), !reversedVideo));
         if(selectedClip.type == ClipType.AUDIO || selectedClip.type == ClipType.VIDEO) {
-            fields.getChildren().add(audioVolumeRow.build(selectedClip));
+            basic.getChildren().add(audioVolumeRow.build(selectedClip));
         }
+        // Sound has no place, size or color: its speed is the only thing of the groups below that it has
+        if (selectedClip.type == ClipType.AUDIO) addKeyframeableField(basic, I18n.t("Speed"), VideoProperties.ValueType.Speed, selectedClip);
 
         if (selectedClip.type == ClipType.TEXT) {
-            fields.getChildren().add(buildSectionDivider(I18n.t("Text")));
-            fields.getChildren().add(buildTextAreaPropertyField(I18n.t("Text Content"), selectedClip.textContent != null ? selectedClip.textContent : "", newValue -> {
+            VBox text = section(fields, "Text");
+            text.getChildren().add(buildTextAreaPropertyField(I18n.t("Text Content"), selectedClip.textContent != null ? selectedClip.textContent : "", newValue -> {
                 String oldVal = selectedClip.textContent;
                 if (newValue.equals(oldVal)) return;
                 context.executePropertyChange("Change Text Content", () -> {
@@ -260,7 +304,7 @@ public class PropertyPanel extends VBox {
             // Advanced editing (experimental): a formula for the text, e.g.  "Frame: " + str(frame)
             buildFormulaRow(fields, I18n.t("Text Content"), selectedClip, com.vanvatcorporation.doubleclips.Formulas.TEXT);
 
-            fields.getChildren().add(buildPropertyField(I18n.t("Font Size"), String.valueOf(selectedClip.fontSize), newValue -> {
+            Consumer<String> setFontSize = newValue -> {
                 try {
                     float val = Float.parseFloat(newValue);
                     float oldVal = selectedClip.fontSize;
@@ -275,37 +319,54 @@ public class PropertyPanel extends VBox {
                         context.saveProject();
                     });
                 } catch (Exception ignored) {}
-            }));
+            };
+            text.getChildren().add(buildNumber(I18n.t("Font Size"), selectedClip.fontSize, Range.FONT_SIZE,
+                    setFontSize));
 
-            addTextStyleFields(fields, selectedClip);
+            addTextStyleFields(text, selectedClip);
         }
 
         if (selectedClip.type == ClipType.EFFECT) {
             addEffectFields(fields, selectedClip);
         }
 
-        if (selectedClip.type != ClipType.EFFECT) {
-            fields.getChildren().add(buildSectionDivider(I18n.t("Transform")));
-            addKeyframeableField(fields, "Position X", selectedClip.videoProperties.valuePosX, VideoProperties.ValueType.PosX, selectedClip);
-            addKeyframeableField(fields, "Position Y", selectedClip.videoProperties.valuePosY, VideoProperties.ValueType.PosY, selectedClip);
-            addKeyframeableField(fields, "Rotation", selectedClip.videoProperties.valueRot, VideoProperties.ValueType.Rot, selectedClip);
-            addKeyframeableField(fields, "Scale X", selectedClip.videoProperties.valueScaleX, VideoProperties.ValueType.ScaleX, selectedClip);
-            addKeyframeableField(fields, "Scale Y", selectedClip.videoProperties.valueScaleY, VideoProperties.ValueType.ScaleY, selectedClip);
-            addKeyframeableField(fields, "Pivot X", selectedClip.videoProperties.valuePivotX, VideoProperties.ValueType.PivotX, selectedClip);
-            addKeyframeableField(fields, "Pivot Y", selectedClip.videoProperties.valuePivotY, VideoProperties.ValueType.PivotY, selectedClip);
-
-            fields.getChildren().add(buildSectionDivider(I18n.t("Color & Effects")));
-            addKeyframeableField(fields, "Opacity", selectedClip.videoProperties.valueOpacity, VideoProperties.ValueType.Opacity, selectedClip);
-            addKeyframeableField(fields, "Speed", selectedClip.videoProperties.valueSpeed, VideoProperties.ValueType.Speed, selectedClip);
-            addKeyframeableField(fields, "Hue", selectedClip.videoProperties.valueHue, VideoProperties.ValueType.Hue, selectedClip);
-            addKeyframeableField(fields, "Saturation", selectedClip.videoProperties.valueSaturation, VideoProperties.ValueType.Saturation, selectedClip);
-            addKeyframeableField(fields, "Brightness", selectedClip.videoProperties.valueBrightness, VideoProperties.ValueType.Brightness, selectedClip);
-            addKeyframeableField(fields, "Temperature", selectedClip.videoProperties.valueTemperature, VideoProperties.ValueType.Temperature, selectedClip);
+        if (selectedClip.type == ClipType.SCENE_3D) {   // everything in the scene has a window of its own
+            VBox scene = section(fields, "3D scene");
+            javafx.scene.control.Button edit = new javafx.scene.control.Button(I18n.t("Edit 3D scene..."));
+            edit.setMaxWidth(Double.MAX_VALUE);
+            edit.setOnAction(e -> Scene3dWindow.open(context, selectedClip));
+            Label about = new Label(I18n.t("Objects, textures, lights, the camera and their keyframes are edited in a window of their own."));
+            about.setWrapText(true);
+            about.getStyleClass().add("text-muted");
+            scene.getChildren().addAll(edit, about);
         }
 
-        fields.getChildren().add(buildSectionDivider(I18n.t("Toggles")));
+        if (selectedClip.type != ClipType.EFFECT && selectedClip.type != ClipType.AUDIO && selectedClip.type != ClipType.SCENE_3D) {
+            VBox transform = section(fields, "Transform", selectedClip, TRANSFORM_TYPES);
+            addKeyframeableField(transform, I18n.t("Position X"), VideoProperties.ValueType.PosX, selectedClip);
+            addKeyframeableField(transform, I18n.t("Position Y"), VideoProperties.ValueType.PosY, selectedClip);
+            addKeyframeableField(transform, I18n.t("Rotation"), VideoProperties.ValueType.Rot, selectedClip);
+            transform.getChildren().add(buildTogglePropertyField(I18n.t("Uniform Scale"), PropertyRanges.isUniformScale(),
+                    PropertyRanges::setUniformScale));
+            addKeyframeableField(transform, I18n.t("Scale X"), VideoProperties.ValueType.ScaleX, selectedClip);
+            addKeyframeableField(transform, I18n.t("Scale Y"), VideoProperties.ValueType.ScaleY, selectedClip);
+            addKeyframeableField(transform, I18n.t("Pivot X"), VideoProperties.ValueType.PivotX, selectedClip);
+            addKeyframeableField(transform, I18n.t("Pivot Y"), VideoProperties.ValueType.PivotY, selectedClip);
+            addHandleRows(transform, selectedClip);
+            addPerspectiveRows(section(fields, "Perspective", selectedClip, VideoProperties.ValueType.PERSPECTIVE), selectedClip);
 
-        fields.getChildren().add(buildTogglePropertyField(I18n.t("Lock for Template"), selectedClip.isLockedForTemplate, newValue -> {
+            VBox color = section(fields, "Color & Effects", selectedClip, COLOR_TYPES);
+            addKeyframeableField(color, I18n.t("Opacity"), VideoProperties.ValueType.Opacity, selectedClip);
+            addKeyframeableField(color, I18n.t("Speed"), VideoProperties.ValueType.Speed, selectedClip);
+            addKeyframeableField(color, I18n.t("Hue"), VideoProperties.ValueType.Hue, selectedClip);
+            addKeyframeableField(color, I18n.t("Saturation"), VideoProperties.ValueType.Saturation, selectedClip);
+            addKeyframeableField(color, I18n.t("Brightness"), VideoProperties.ValueType.Brightness, selectedClip);
+            addKeyframeableField(color, I18n.t("Temperature"), VideoProperties.ValueType.Temperature, selectedClip);
+        }
+
+        VBox toggles = section(fields, "Toggles");
+
+        toggles.getChildren().add(buildTogglePropertyField(I18n.t("Lock for Template"), selectedClip.isLockedForTemplate, newValue -> {
             boolean oldVal = selectedClip.isLockedForTemplate;
             if (newValue == oldVal) return;
             context.executePropertyChange("Toggle Locking For Template", () -> {
@@ -318,8 +379,21 @@ public class PropertyPanel extends VBox {
                 context.saveProject();
             });
         }));
+        if (selectedClip.type == ClipType.TEXT) {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Let template users change font and color"), selectedClip.allowTemplateStyle, newValue -> {
+                boolean oldVal = selectedClip.allowTemplateStyle;
+                if (newValue == oldVal) return;
+                context.executePropertyChange("Toggle Template Text Style", () -> {
+                    selectedClip.allowTemplateStyle = newValue;
+                    context.saveProject();
+                }, () -> {
+                    selectedClip.allowTemplateStyle = oldVal;
+                    context.saveProject();
+                });
+            }));
+        }
         if (selectedClip.type == ClipType.VIDEO || selectedClip.type == ClipType.AUDIO) {
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Mute Audio"), selectedClip.isMute, newValue -> {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Mute Audio"), selectedClip.isMute, newValue -> {
                 boolean oldVal = selectedClip.isMute;
                 if (newValue == oldVal) return;
                 context.executePropertyChange("Toggle Mute", () -> {
@@ -333,7 +407,7 @@ public class PropertyPanel extends VBox {
                 });
             }));
 
-            fields.getChildren().add(buildTogglePropertyField(I18n.t("Reverse"), selectedClip.isReverse, newValue -> {
+            toggles.getChildren().add(buildTogglePropertyField(I18n.t("Reverse"), selectedClip.isReverse, newValue -> {
                 boolean oldVal = selectedClip.isReverse;
                 if (newValue == oldVal) return;
                 context.executePropertyChange("Toggle Reverse", () -> {
@@ -356,7 +430,7 @@ public class PropertyPanel extends VBox {
             reverseBusy.setStyle("-fx-font-size: 11px;");
             reverseBusy.setVisible(false);
             reverseBusy.setManaged(false);
-            fields.getChildren().add(reverseBusy);
+            toggles.getChildren().add(reverseBusy);
             refreshReverseBusy();
         }
 
@@ -368,12 +442,94 @@ public class PropertyPanel extends VBox {
         }
     }
 
+    // ---- several clips -----------------------------------------------------------------------------------
+
+    /** Every tab is there; one that suits none of the selected clips says why it is empty. */
+    private void buildForSeveral(Clip primary, java.util.List<Clip> selection) {
+        syncTabStrip(java.util.Arrays.asList(Tab.values()));
+        if (activeTab != Tab.MASK) maskSection.suspend(primary);
+        java.util.List<Clip> fit = new java.util.ArrayList<>();
+        if (applies(activeTab, primary)) fit.add(primary);
+        for (Clip c : selection) if (c != primary && applies(activeTab, c)) fit.add(c);
+        if (activeTab == Tab.PROPERTIES) {
+            getChildren().add(new MultiClipSection(context, selection, this::addSharedFields));
+            return;
+        }
+        if (fit.isEmpty()) {
+            maskSection.suspend(primary);
+            Label why = new Label(I18n.t(whyEmpty(activeTab)));
+            why.setWrapText(true);
+            why.getStyleClass().add("inspector-empty-hint");
+            VBox empty = new VBox(8, new FontIcon(activeTab.icon), why);
+            empty.setAlignment(Pos.CENTER);
+            empty.setPadding(new Insets(40, 12, 0, 12));
+            getChildren().addAll(tabTitle(I18n.t(activeTab.title)), empty);
+            return;
+        }
+        // The tab shows one clip: the first that already uses it, so its settings are there to change; the edits go to all.
+        Clip shown = fit.get(0);
+        for (Clip c : fit) if (uses(activeTab, c)) { shown = c; break; }
+        buildTab(activeTab, shown);
+        String count = fit.size() == selection.size() ? I18n.f("Changes apply to all %d selected clips. A \"-\" means they differ.", fit.size())
+                : I18n.f("Changes apply to %d of the %d selected clips; this tab does not suit the others. A \"-\" means they differ.", fit.size(), selection.size());
+        Label note = new Label(count);
+        note.setWrapText(true);
+        note.getStyleClass().add("text-muted");
+        note.setStyle("-fx-font-size: 11px;");
+        getChildren().add(1, note);
+    }
+
+    /** Has this clip something set in the tab already? */
+    private static boolean uses(Tab tab, Clip clip) {
+        return switch (tab) {
+            case MASK -> clip.hasMasks();
+            case EFFECT -> clip.clipEffect != null;
+            case BACKGROUND -> clip.removeBackground || clip.chromaKeys != null && !clip.chromaKeys.isEmpty();
+            case ADJUST -> clip.colorGrade != null;
+            case MOTION -> clip.hasOpticalFlow() || clip.hasMotionBlur();
+            case SPEED -> com.vanvatcorporation.doubleclips.SpeedCurveKeys.read(clip) != null;
+            case ANIMATION -> AnimStrengthRow.moves(clip, true) || AnimStrengthRow.moves(clip, false);
+            default -> true;
+        };
+    }
+
+    private static String whyEmpty(Tab tab) {
+        return switch (tab) {
+            case AUDIO -> "None of the selected clips has sound, so there is nothing to change here.";
+            case SPEED -> "Speed curves are for video and audio clips. None is selected.";
+            case MOTION -> "Smooth slow-mo and motion blur follow the movement inside a video. No video clip is selected.";
+            case ADJUST, BACKGROUND -> "This works on video and picture clips. None is selected.";
+            default -> "This works on video, picture and text clips. None is selected.";
+        };
+    }
+
+    /** The parts of the Properties tab only text or effect clips have, for all the selected ones together. */
+    private void addSharedFields(VBox fields, Clip clip) {
+        if (clip.type == ClipType.TEXT) addTextStyleFields(fields, clip);
+        else if (clip.type == ClipType.EFFECT) addEffectFields(fields, clip);
+    }
+
     // ---- the other tabs ---------------------------------------------------------------------------------
 
     private Label tabTitle(String text) {
         Label title = new Label(text);
         title.getStyleClass().add("inspector-title");
         return title;
+    }
+
+    private void buildTab(Tab tab, Clip clip) {
+        switch (tab) {
+            case AUDIO -> buildAudioTab(clip);
+            case MASK -> buildMaskTab(clip);
+            case ADJUST -> getChildren().addAll(tabTitle(I18n.t("Adjust")), colorSection.build(clip));
+            case BLEND -> buildBlendTab(clip);
+            case EFFECT -> buildClipEffectTab(clip);
+            case BACKGROUND -> buildBackgroundTab(clip);
+            case MOTION -> buildMotionTab(clip);
+            case SPEED -> getChildren().addAll(tabTitle(I18n.t("Speed curve")), speedSection.build(clip));
+            case ANIMATION -> buildAnimationTab(clip);
+            default -> { }
+        }
     }
 
     private void buildMaskTab(Clip clip) {
@@ -408,7 +564,7 @@ public class PropertyPanel extends VBox {
         boolean busy = job != null;
         reverseBusy.setVisible(busy);
         reverseBusy.setManaged(busy);
-        if (busy) reverseBusy.setText("Processing " + ClipProcessingTracker.percent(job.progress()));
+        if (busy) reverseBusy.setText(I18n.f("Processing %s", ClipProcessingTracker.percent(job.progress())));
     }
 
     private void buildAudioTab(Clip clip) {
@@ -416,25 +572,35 @@ public class PropertyPanel extends VBox {
     }
 
     private void buildClipEffectTab(Clip clip) {
-        getChildren().addAll(tabTitle(I18n.t("Effect")), clipEffectSection.build(clip));
+        getChildren().addAll(tabTitle(I18n.t("Effect")), buildModeSwitch(), clipEffectSection.build(clip));
     }
 
     /** In / out animations, the packs dialog, and the shortcut to the transition at this clip's end. */
     private void buildAnimationTab(Clip selectedClip) {
-        VBox fields = new VBox(10);
+        VBox fields = new VBox(10, buildModeSwitch());     // how far the strengths go
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.IN);
         addAnimationFields(fields, selectedClip, ClipAnimation.Direction.OUT);
+        Clip text = null;
+        for (Clip c : anyPeers.of(selectedClip)) if (text == null && c.type == ClipType.TEXT) text = c;
+        if (text != null) addTextAnimations(fields, text);
         fields.getChildren().add(buildButton(I18n.t("Animation packs..."), e -> {
             javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
             // the dropdowns re-read the registry once a pack was installed / updated / removed
-            AnimationPackDialog.show(owner, () -> javafx.application.Platform.runLater(context::updatePropertiesPane));
+            AnimationPackDialog.show(owner, () -> context.updatePropertiesPaneSoon());
         }, "import-media-button"));
 
         // The transition at this clip's end is one click away (it used to need a hunt for the small cube on the timeline).
-        if (selectedClip.endTransition != null && context.getTransitionNextClip(selectedClip) != null) {
+        if (!anyPeers.several(selectedClip) && selectedClip.endTransition != null && context.getTransitionNextClip(selectedClip) != null) {
             fields.getChildren().add(buildTransitionShortcut(selectedClip));
         }
         getChildren().addAll(tabTitle(I18n.t("Animation")), fields);
+    }
+
+    private void addTextAnimations(VBox fields, Clip clip) {
+        boolean moves = !AnimationChoices.NONE.equals(AnimationChoices.normalize(clip.inAnimation == null ? null : clip.inAnimation.type))
+                || !AnimationChoices.NONE.equals(AnimationChoices.normalize(clip.outAnimation == null ? null : clip.outAnimation.type));
+        if (moves || clip.effectiveTextStyle().unitMode != null) addTextUnitAnimationFields(fields, clip);
+        addTextAnimationSection(fields, clip);
     }
 
     // ---- transitions: the panel of a selected transition, and the shortcut on its clip A ---------------------------
@@ -448,7 +614,7 @@ public class PropertyPanel extends VBox {
         Label between = new Label(clipA.getClipName() + "  \u2192  " + (clipB != null ? clipB.getClipName() : "?"));
         between.getStyleClass().add("text-muted");
         between.setWrapText(true);
-        getChildren().addAll(title, between, buildTransitionSection(clipA), buildApplyToAll(clipA));
+        getChildren().addAll(title, between, buildModeSwitch(), buildTransitionSection(clipA), buildApplyToAll(clipA));
     }
 
     /**
@@ -480,15 +646,12 @@ public class PropertyPanel extends VBox {
             final java.util.List<com.vanvatcorporation.doubleclips.TransitionLook> before = new java.util.ArrayList<>();
             // What fits between each target's own clips (in the mode being applied): a short pair gets a shorter blend.
             final float[] limits = new float[owners.size()];
-            com.vanvatcorporation.doubleclips.TransitionTiming.Mode timingMode = clipA.endTransition.mode == null
-                    ? com.vanvatcorporation.doubleclips.TransitionTiming.Mode.OVERLAP
-                    : com.vanvatcorporation.doubleclips.TransitionTiming.Mode.valueOf(clipA.endTransition.mode.name());
             for (int i = 0; i < owners.size(); i++) {
                 Clip a = owners.get(i);
                 Clip b = context.getTransitionNextClip(a);
                 targets.add(a.endTransition);
                 before.add(com.vanvatcorporation.doubleclips.TransitionLook.of(a.endTransition));
-                limits[i] = com.vanvatcorporation.doubleclips.TransitionTiming.maxDuration(timingMode, a.duration, b != null ? b.duration : a.duration);
+                limits[i] = clipA.endTransition.maxDuration(a.duration, b != null ? b.duration : a.duration);
             }
             context.executePropertyChange("Apply transition to all", () -> {
                 for (int i = 0; i < targets.size(); i++) look.applyTo(targets.get(i), limits[i]);
@@ -530,7 +693,7 @@ public class PropertyPanel extends VBox {
         VBox box = new VBox(4);
         box.getChildren().add(buildSectionDivider(I18n.t("Transition")));
         Clip clipB = context.getTransitionNextClip(clipA);
-        Label into = new Label("Into \"" + (clipB != null ? clipB.getClipName() : "?") + "\"");
+        Label into = new Label(I18n.f("Into \"%s\"", clipB != null ? clipB.getClipName() : "?"));
         into.getStyleClass().add("text-muted");
         into.setStyle("-fx-font-size: 11px;");
         Button open = buildButton(com.vanvatcorporation.doubleclips.TransitionSummary.of(clipA.endTransition) + "   \u203A", e -> context.selectTransition(clipA), "tool-button");
@@ -545,16 +708,16 @@ public class PropertyPanel extends VBox {
      * An effect clip is an adjustment layer: it filters everything on the tracks above it for as long as it lasts.
      * Here: the effect (opens the tile picker with looping previews) and, for effects that have one, its strength.
      */
-    private void addEffectFields(VBox fields, Clip clip) {
+    private void addEffectFields(VBox parent, Clip clip) {
         EffectTemplate fx = clip.effect;
         if (fx == null) return;
         com.vanvatcorporation.doubleclips.EffectCatalog.Style style = com.vanvatcorporation.doubleclips.EffectCatalog.find(fx.style);
 
-        fields.getChildren().add(buildSectionDivider(I18n.t("Effect")));
+        VBox fields = section(parent, "Effect");
         Label label = new Label(I18n.t("Effect"));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Button open = buildButton((style != null ? style.title : fx.style) + "   \u25B8", e -> showEffectBrowser(clip), "tool-button");
+        Button open = buildButton((effectPeers.mixed(clip, c -> c.effect.style) ? ClipPeers.MIXED : style != null ? style.title : fx.style) + "   \u25B8", e -> showEffectBrowser(clip), "tool-button");
         open.setMaxWidth(Double.MAX_VALUE);
         fields.getChildren().add(new VBox(4, label, open));
 
@@ -589,13 +752,13 @@ public class PropertyPanel extends VBox {
             clip.setClipName(newName);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         }, () -> {
             clip.effect = new EffectTemplate(before);
             clip.setClipName(nameBefore);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         });
     }
 
@@ -614,18 +777,21 @@ public class PropertyPanel extends VBox {
                     () -> context.tilePreviews().effectLoop(st.key, 1f)));
         }
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections = new java.util.ArrayList<>();
-        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section("Effects", tiles));
+        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(I18n.t("Effects"), tiles));
         javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
-        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, "Effect", sections, clip.effect.style,
+        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, I18n.t("Effect"), sections, effectPeers.text(clip, c -> c.effect.style),
                 new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Listener() {
                     @Override
                     public void onPick(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) {
                         com.vanvatcorporation.doubleclips.EffectCatalog.Style chosen = com.vanvatcorporation.doubleclips.EffectCatalog.find(tile.id);
-                        if (chosen == null || chosen.key.equals(clip.effect.style)) return;
-                        EffectTemplate after = new EffectTemplate(clip.effect);
-                        after.style = chosen.key;
-                        after.params = null; // another effect starts at its own default strength
-                        commitEffect(clip, "Change Effect", after, chosen.title);
+                        if (chosen == null) return;
+                        effectPeers.each(clip, c -> {
+                            if (chosen.key.equals(c.effect.style)) return;
+                            EffectTemplate after = new EffectTemplate(c.effect);
+                            after.style = chosen.key;
+                            after.params = null; // another effect starts at its own default strength
+                            commitEffect(c, "Change Effect", after, chosen.title);
+                        });
                     }
 
                     @Override
@@ -671,6 +837,10 @@ public class PropertyPanel extends VBox {
      * "Custom" (it forgets which preset it came from) and keeps Android's spelling of it in step.
      */
     private void editTextStyle(Clip clip, String undoName, java.util.function.Consumer<TextStyleData> change) {
+        textPeers.each(clip, c -> editOneTextStyle(c, undoName, change));
+    }
+
+    private void editOneTextStyle(Clip clip, String undoName, java.util.function.Consumer<TextStyleData> change) {
         TextStyleData before = new TextStyleData(clip.effectiveTextStyle());
         TextStyleData after = new TextStyleData(before);
         change.accept(after);
@@ -699,16 +869,18 @@ public class PropertyPanel extends VBox {
             if (outSlot != null) clip.outAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip(outSlot);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         }, () -> {
             clip.textStyle = new TextStyleData(before);
             clip.inAnimation = inBefore == null ? null : new com.vanvatcorporation.doubleclips.data.editing.AnimationClip(inBefore);
             clip.outAnimation = outBefore == null ? null : new com.vanvatcorporation.doubleclips.data.editing.AnimationClip(outBefore);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         });
     }
+
+    private boolean textMixed(Clip clip, java.util.function.Function<TextStyleData, ?> value) { return textPeers.mixed(clip, c -> value.apply(c.effectiveTextStyle())); }
 
     // ---- style presets ----------------------------------------------------------------------------
 
@@ -734,7 +906,7 @@ public class PropertyPanel extends VBox {
         Label label = new Label(I18n.t("Style"));
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Button open = buildButton(com.vanvatcorporation.doubleclips.TextPresets.labelOf(d) + "   \u25B8", e -> showStyleBrowser(clip), "tool-button");
+        Button open = buildButton(textPeers.text(clip, c -> com.vanvatcorporation.doubleclips.TextPresets.labelOf(c.effectiveTextStyle())) + "   \u25B8", e -> showStyleBrowser(clip), "tool-button");
         open.setMaxWidth(Double.MAX_VALUE);
         fields.getChildren().add(new VBox(4, label, open));
     }
@@ -749,22 +921,22 @@ public class PropertyPanel extends VBox {
 
         java.util.function.Function<TextStyleData, com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tileOf = d ->
                 new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile(d.id, d.name, d.author, enginesOf(d),
-                        () -> thumbnailImage(d, fontsDir), com.vanvatcorporation.doubleclips.TextPresetLibrary.isUserStyle(d));
+                        () -> thumbnailImage(d, fontsDir), com.vanvatcorporation.doubleclips.TextPresetLibrary.isUserStyle(d), null);
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> builtInTiles = new java.util.ArrayList<>();
         for (TextStyleData d : builtIns) builtInTiles.add(tileOf.apply(d));
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> myTiles = new java.util.ArrayList<>();
         for (TextStyleData d : mine) myTiles.add(tileOf.apply(d));
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections = new java.util.ArrayList<>();
-        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section("Styles", builtInTiles));
-        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section("My styles", myTiles));
+        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(I18n.t("Styles"), builtInTiles));
+        sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(I18n.t("My styles"), myTiles));
 
         javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
-        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, "Text style", sections, clip.effectiveTextStyle().id,
+        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, I18n.t("Text style"), sections, textMixed(clip, s -> String.valueOf(s.id)) ? ClipPeers.MIXED : clip.effectiveTextStyle().id,
                 new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Listener() {
                     @Override
                     public void onPick(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) {
                         TextStyleData preset = com.vanvatcorporation.doubleclips.TextPresets.find(everything, tile.id);
-                        if (preset != null) applyStylePreset(clip, preset);
+                        if (preset != null) textPeers.each(clip, c -> applyStylePreset(c, preset));
                     }
 
                     @Override
@@ -773,14 +945,14 @@ public class PropertyPanel extends VBox {
                             library.delete(tile.id);
                             return true;
                         } catch (java.io.IOException ex) {
-                            Alert alert = new Alert(Alert.AlertType.ERROR, "Could not delete the style: " + ex.getMessage());
+                            Alert alert = new Alert(Alert.AlertType.ERROR, I18n.f("Could not delete the style: %s", ex.getMessage()));
                             alert.initOwner(owner);
                             alert.showAndWait();
                             return false;
                         }
                     }
                 },
-                "Save current look as a style...", () -> saveCurrentLookAsStyle(clip, owner));
+                textPeers.several(clip) ? null : I18n.t("Save current look as a style..."), textPeers.several(clip) ? null : () -> saveCurrentLookAsStyle(clip, owner));
     }
 
     /** Puts a preset on the clip (its look and, if it names them, its In / Out animations) as one undo step. */
@@ -816,7 +988,7 @@ public class PropertyPanel extends VBox {
             marked.withAndroidFields();
             commitTextStyle(clip, "Save Text Style", marked, null, null);
         } catch (java.io.IOException ex) {
-            Alert alert = new Alert(Alert.AlertType.ERROR, "Could not save the style: " + ex.getMessage());
+            Alert alert = new Alert(Alert.AlertType.ERROR, I18n.f("Could not save the style: %s", ex.getMessage()));
             alert.initOwner(owner);
             alert.showAndWait();
         }
@@ -827,14 +999,20 @@ public class PropertyPanel extends VBox {
     }
 
     /** A labelled number box that clamps to [min, max] and edits one style field. */
-    private VBox styleNumberField(Clip clip, String label, float value, float min, float max, String undoName,
+    private VBox styleNumberField(Clip clip, String label, java.util.function.Function<TextStyleData, Float> get, float min, float max, String undoName,
                                   java.util.function.BiConsumer<TextStyleData, Float> setter) {
-        return buildPropertyField(label, numberText(value), text -> {
+        Consumer<String> apply = text -> {
             try {
                 float v = Math.max(min, Math.min(max, Float.parseFloat(text.trim())));
                 editTextStyle(clip, undoName, d -> setter.accept(d, v));
             } catch (NumberFormatException ignored) {}
-        });
+        };
+        float value = get.apply(clip.effectiveTextStyle());
+        boolean mixed = textMixed(clip, get);
+        if (PropertyRanges.isAdvanced()) return buildPropertyField(label, mixed ? ClipPeers.MIXED : numberText(value), apply);
+        PropertySlider slider = new PropertySlider(label, value, min, max, 0, null, v -> apply.accept(String.valueOf(v)));
+        if (mixed) slider.showMixed();
+        return slider;
     }
 
     private void addSectionLabel(VBox fields, String label) {
@@ -857,8 +1035,10 @@ public class PropertyPanel extends VBox {
         ComboBox<FontChoice> fontCombo = new ComboBox<>();
         java.util.List<FontChoice> choices = fontChoices(clip);
         fontCombo.getItems().addAll(choices);
+        fontCombo.setPromptText(ClipPeers.MIXED);
+        final boolean fonts = textMixed(clip, s -> s.fontFile + "|" + emptyToNull(s.fontName));
         for (FontChoice c : choices) {
-            if (c.matches(d)) {
+            if (!fonts && c.matches(d)) {
                 fontCombo.setValue(c);
                 break;
             }
@@ -867,7 +1047,7 @@ public class PropertyPanel extends VBox {
         // Set AFTER the initial value: showing a clip must not count as the user picking a font.
         fontCombo.setOnAction(e -> {
             FontChoice chosen = fontCombo.getValue();
-            if (chosen == null || chosen.matches(clip.effectiveTextStyle())) return;
+            if (chosen == null || !fonts && chosen.matches(clip.effectiveTextStyle())) return;
             setFont(clip, chosen.family, chosen.file);
         });
         fontBox.getChildren().addAll(fontLabel, fontCombo);
@@ -879,11 +1059,11 @@ public class PropertyPanel extends VBox {
         styleRow.setAlignment(Pos.CENTER_LEFT);
         ToggleButton bold = new ToggleButton("B");
         bold.setStyle("-fx-font-weight: bold;");
-        bold.setSelected(d.bold);
+        bold.setSelected(d.bold && !textMixed(clip, s -> s.bold));
         bold.setOnAction(e -> { boolean on = bold.isSelected(); editTextStyle(clip, "Change Text Bold", s -> s.bold = on); });
         ToggleButton italic = new ToggleButton("I");
         italic.setStyle("-fx-font-style: italic;");
-        italic.setSelected(d.italic);
+        italic.setSelected(d.italic && !textMixed(clip, s -> s.italic));
         italic.setOnAction(e -> { boolean on = italic.isSelected(); editTextStyle(clip, "Change Text Italic", s -> s.italic = on); });
         Region gap = new Region();
         gap.setMinWidth(12);
@@ -893,9 +1073,9 @@ public class PropertyPanel extends VBox {
         HBox alignRow = new HBox(4);
         for (int i = 0; i < alignNames.length; i++) {
             final int value = i;
-            ToggleButton t = new ToggleButton(alignNames[i]);
+            ToggleButton t = new ToggleButton(I18n.t(alignNames[i]));
             t.setToggleGroup(alignGroup);
-            t.setSelected(d.alignmentIndex() == value);
+            t.setSelected(d.alignmentIndex() == value && !textMixed(clip, TextStyleData::alignmentIndex));
             t.setOnAction(e -> {
                 if (!t.isSelected()) { t.setSelected(true); return; } // clicking the active one must not clear it
                 editTextStyle(clip, "Change Text Alignment", s -> s.setAlignmentIndex(value));
@@ -906,14 +1086,14 @@ public class PropertyPanel extends VBox {
         fields.getChildren().add(styleRow);
 
         // Colour
-        fields.getChildren().add(buildColorField(I18n.t("Color"), d.colorHex, "#FFFFFF", hex ->
+        fields.getChildren().add(buildColorField(I18n.t("Color"), textMixed(clip, s -> String.valueOf(s.colorHex).toUpperCase(java.util.Locale.ROOT)), d.colorHex, "#FFFFFF", hex ->
                 editTextStyle(clip, "Change Text Color", s -> s.colorHex = hex)));
 
         // Spacing (ranges as on iOS)
         addSectionLabel(fields, I18n.t("Spacing"));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Letters"), d.letterSpacing, -5f, 30f, "Change Letter Spacing", (s, v) -> s.letterSpacing = v));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Lines"), d.lineSpacing, -10f, 60f, "Change Line Spacing", (s, v) -> s.lineSpacing = v));
-        String wrapText = d.wrapWidth < 0f ? "clip width" : numberText(Math.round(d.wrapWidth * 100f));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Letters"), s -> s.letterSpacing, -5f, 30f, "Change Letter Spacing", (s, v) -> s.letterSpacing = v));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Lines"), s -> s.lineSpacing, -10f, 60f, "Change Line Spacing", (s, v) -> s.lineSpacing = v));
+        String wrapText = textPeers.text(clip, c -> c.effectiveTextStyle().wrapWidth < 0f ? I18n.t("clip width") : numberText(Math.round(c.effectiveTextStyle().wrapWidth * 100f)));
         fields.getChildren().add(buildPropertyField(I18n.t("Wrap at (% of canvas, 0 = off)"), wrapText, text -> {
             try {
                 float pct = Math.max(0f, Math.min(100f, Float.parseFloat(text.trim())));
@@ -923,26 +1103,25 @@ public class PropertyPanel extends VBox {
 
         // Outline
         addSectionLabel(fields, I18n.t("Outline"));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Width"), d.outlineWidth, 0f, 24f, "Change Text Outline Width", (s, v) -> s.outlineWidth = v));
-        fields.getChildren().add(buildColorField(I18n.t("Outline Color"), d.outlineColorHex, "#000000", hex ->
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Width"), s -> s.outlineWidth, 0f, 24f, "Change Text Outline Width", (s, v) -> s.outlineWidth = v));
+        fields.getChildren().add(buildColorField(I18n.t("Outline Color"), textMixed(clip, s -> String.valueOf(s.outlineColorHex).toUpperCase(java.util.Locale.ROOT)), d.outlineColorHex, "#000000", hex ->
                 editTextStyle(clip, "Change Text Outline Color", s -> s.outlineColorHex = hex)));
 
         // Shadow
         addSectionLabel(fields, I18n.t("Shadow"));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Blur"), d.shadowBlur, 0f, 40f, "Change Shadow Blur", (s, v) -> s.shadowBlur = v));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Offset X"), d.shadowOffsetX, -40f, 40f, "Change Shadow Offset", (s, v) -> s.shadowOffsetX = v));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Offset Y"), d.shadowOffsetY, -40f, 40f, "Change Shadow Offset", (s, v) -> s.shadowOffsetY = v));
-        fields.getChildren().add(buildColorField(I18n.t("Shadow Color"), d.shadowColorHex, "#00000099", hex ->
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Blur"), s -> s.shadowBlur, 0f, 40f, "Change Shadow Blur", (s, v) -> s.shadowBlur = v));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Offset X"), s -> s.shadowOffsetX, -40f, 40f, "Change Shadow Offset", (s, v) -> s.shadowOffsetX = v));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Offset Y"), s -> s.shadowOffsetY, -40f, 40f, "Change Shadow Offset", (s, v) -> s.shadowOffsetY = v));
+        fields.getChildren().add(buildColorField(I18n.t("Shadow Color"), textMixed(clip, s -> String.valueOf(s.shadowColorHex).toUpperCase(java.util.Locale.ROOT)), d.shadowColorHex, "#00000099", hex ->
                 editTextStyle(clip, "Change Shadow Color", s -> s.shadowColorHex = hex)));
 
         // Background box
         addSectionLabel(fields, I18n.t("Background box"));
-        fields.getChildren().add(buildColorField(I18n.t("Box Color (transparent = no box)"), d.backgroundColorHex, "#00000000", hex ->
+        fields.getChildren().add(buildColorField(I18n.t("Box Color (transparent = no box)"), textMixed(clip, s -> String.valueOf(s.backgroundColorHex).toUpperCase(java.util.Locale.ROOT)), d.backgroundColorHex, "#00000000", hex ->
                 editTextStyle(clip, "Change Box Color", s -> s.backgroundColorHex = hex)));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Padding"), d.backgroundPadding, 0f, 80f, "Change Box Padding", (s, v) -> s.backgroundPadding = v));
-        fields.getChildren().add(styleNumberField(clip, I18n.t("Corners"), d.backgroundRadius, 0f, 80f, "Change Box Corners", (s, v) -> s.backgroundRadius = v));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Padding"), s -> s.backgroundPadding, 0f, 80f, "Change Box Padding", (s, v) -> s.backgroundPadding = v));
+        fields.getChildren().add(styleNumberField(clip, I18n.t("Corners"), s -> s.backgroundRadius, 0f, 80f, "Change Box Corners", (s, v) -> s.backgroundRadius = v));
 
-        addTextUnitAnimationFields(fields, clip);
     }
 
     private static final String[] UNIT_LABELS = {"Whole text", "Character", "Word", "Line"};
@@ -963,11 +1142,12 @@ public class PropertyPanel extends VBox {
      */
     private void addTextUnitAnimationFields(VBox fields, Clip clip) {
         TextStyleData d = clip.effectiveTextStyle();
-        addSectionLabel(fields, I18n.t("Text animation"));
+        addSectionLabel(fields, I18n.t("Clip animation on the text"));
 
         ComboBox<String> unitCombo = new ComboBox<>();
-        unitCombo.getItems().addAll(UNIT_LABELS);
-        unitCombo.getSelectionModel().select(indexOfValue(UNIT_VALUES, d.unitMode));
+        unitCombo.getItems().addAll(I18n.all(UNIT_LABELS));
+        unitCombo.setPromptText(ClipPeers.MIXED);
+        if (!textMixed(clip, s -> indexOfValue(UNIT_VALUES, s.unitMode))) unitCombo.getSelectionModel().select(indexOfValue(UNIT_VALUES, d.unitMode));
         unitCombo.setMaxWidth(Double.MAX_VALUE);
         unitCombo.setOnAction(e -> {
             int i = unitCombo.getSelectionModel().getSelectedIndex();
@@ -978,8 +1158,7 @@ public class PropertyPanel extends VBox {
 
         if (d.unitMode == null || d.unitMode.isEmpty()) return; // the rest only matters once a unit is chosen
 
-        float shownStagger = d.stagger > 0f ? d.stagger : com.vanvatcorporation.doubleclips.OpenGLEdit.DEFAULT_TEXT_STAGGER;
-        fields.getChildren().add(buildPropertyField(I18n.t("Stagger (%)"), String.valueOf(Math.round(shownStagger * 100f)), newValue -> {
+        fields.getChildren().add(buildPropertyField(I18n.t("Stagger (%)"), textPeers.text(clip, c -> { float s = c.effectiveTextStyle().stagger; return String.valueOf(Math.round((s > 0f ? s : com.vanvatcorporation.doubleclips.OpenGLEdit.DEFAULT_TEXT_STAGGER) * 100f)); }), newValue -> {
             try {
                 float pct = Math.max(5f, Math.min(95f, Float.parseFloat(newValue.trim())));
                 editTextStyle(clip, "Change Text Stagger", s -> s.stagger = pct / 100f);
@@ -987,8 +1166,9 @@ public class PropertyPanel extends VBox {
         }));
 
         ComboBox<String> orderCombo = new ComboBox<>();
-        orderCombo.getItems().addAll(ORDER_LABELS);
-        orderCombo.getSelectionModel().select(indexOfValue(ORDER_VALUES, d.unitOrder));
+        orderCombo.getItems().addAll(I18n.all(ORDER_LABELS));
+        orderCombo.setPromptText(ClipPeers.MIXED);
+        if (!textMixed(clip, s -> indexOfValue(ORDER_VALUES, s.unitOrder))) orderCombo.getSelectionModel().select(indexOfValue(ORDER_VALUES, d.unitOrder));
         orderCombo.setMaxWidth(Double.MAX_VALUE);
         orderCombo.setOnAction(e -> {
             int i = orderCombo.getSelectionModel().getSelectedIndex();
@@ -997,9 +1177,7 @@ public class PropertyPanel extends VBox {
         });
         fields.getChildren().add(new VBox(4, new Label(I18n.t("Order")), orderCombo));
 
-        String note = d.hasBackground()
-                ? "A background box is on, so the text animates as one block. Turn the box off to animate each unit."
-                : "Plays this clip's In and Out animation on each unit in turn. Needs the OpenGL render engine; FFmpeg export animates the text as one block.";
+        String note = I18n.t("Plays this clip's In and Out animation on each unit in turn. Needs the OpenGL render engine; FFmpeg export animates the text as one block.");
         Label hint = new Label(note);
         hint.setWrapText(true);
         hint.getStyleClass().add("text-muted");
@@ -1008,18 +1186,19 @@ public class PropertyPanel extends VBox {
     }
 
     /** A label and a color picker; reports "#RRGGBB" (or "#RRGGBBAA" when translucent) when the user picks one. */
-    private VBox buildColorField(String label, String hex, String defaultHex, Consumer<String> onPicked) {
+    private VBox buildColorField(String label, boolean mixed, String hex, String defaultHex, Consumer<String> onPicked) {
         VBox box = new VBox(4);
         Label lbl = new Label(label);
         lbl.getStyleClass().add("text-muted");
         lbl.setStyle("-fx-font-size: 11px;");
+        ClipPeers.mark(lbl, mixed);
         Color initial;
         try {
             initial = Color.web(hex != null ? hex : defaultHex);
         } catch (IllegalArgumentException ex) {
             initial = Color.web(defaultHex);
         }
-        ColorPicker picker = new ColorPicker(initial);
+        ColorPicker picker = new ColorPicker(mixed ? null : initial); // no colour chosen yet: picking any one counts
         picker.setMaxWidth(Double.MAX_VALUE);
         picker.setOnAction(e -> {
             Color c = picker.getValue();
@@ -1040,12 +1219,12 @@ public class PropertyPanel extends VBox {
             setter.accept(newVal);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         }, () -> {
             setter.accept(oldVal);
             context.refreshTimelineUI();
             context.saveProject();
-            javafx.application.Platform.runLater(context::updatePropertiesPane);
+            context.updatePropertiesPaneSoon();
         });
     }
 
@@ -1060,7 +1239,7 @@ public class PropertyPanel extends VBox {
     /** The dropdown's entries: default, this project's imported fonts, then every installed family. */
     private java.util.List<FontChoice> fontChoices(Clip clip) {
         java.util.List<FontChoice> choices = new java.util.ArrayList<>();
-        choices.add(new FontChoice("Default", null, null));
+        choices.add(new FontChoice(I18n.t("Default"), null, null));
 
         java.util.List<String> importedNames = new java.util.ArrayList<>();
         String dir = com.vanvatcorporation.doubleclips.TextStyle.fontsDirOf(context.getProject());
@@ -1084,7 +1263,7 @@ public class PropertyPanel extends VBox {
         for (String family : families) choices.add(new FontChoice(family, family, null));
         String wanted = emptyToNull(current.fontName);
         if (current.fontFile == null && wanted != null && !families.contains(wanted)) {
-            choices.add(new FontChoice(wanted + "  (not installed)", wanted, null));
+            choices.add(new FontChoice(I18n.f("%s (not installed)", wanted), wanted, null));
         }
         return choices;
     }
@@ -1094,12 +1273,12 @@ public class PropertyPanel extends VBox {
         javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
         javafx.stage.FileChooser chooser = new javafx.stage.FileChooser();
         chooser.setTitle(I18n.t("Import font"));
-        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("Fonts (*.ttf, *.otf)", "*.ttf", "*.otf"));
+        chooser.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(I18n.t("Fonts (*.ttf, *.otf)"), "*.ttf", "*.otf"));
         java.io.File picked = chooser.showOpenDialog(owner);
         if (picked == null) return;
 
         if (!com.vanvatcorporation.doubleclips.TextLayoutEngine.isLoadableFont(picked)) {
-            Alert alert = new Alert(Alert.AlertType.ERROR, "That file isn't a font this editor can read.");
+            Alert alert = new Alert(Alert.AlertType.ERROR, I18n.t("That file isn't a font this editor can read."));
             alert.initOwner(owner);
             alert.showAndWait();
             return;
@@ -1121,7 +1300,7 @@ public class PropertyPanel extends VBox {
             String family = com.vanvatcorporation.doubleclips.TextLayoutEngine.familyOfFile(target);
             setFont(clip, family, target.getName());
         } catch (java.io.IOException ex) {
-            Alert alert = new Alert(Alert.AlertType.ERROR, "Could not import the font: " + ex.getMessage());
+            Alert alert = new Alert(Alert.AlertType.ERROR, I18n.f("Could not import the font: %s", ex.getMessage()));
             alert.initOwner(owner);
             alert.showAndWait();
         }
@@ -1131,6 +1310,16 @@ public class PropertyPanel extends VBox {
 
     private static AnimationClip animationSlot(Clip clip, ClipAnimation.Direction dir) {
         return dir == ClipAnimation.Direction.IN ? clip.inAnimation : clip.outAnimation;
+    }
+
+    private static String typeOf(Clip clip, ClipAnimation.Direction dir) {
+        AnimationClip slot = animationSlot(clip, dir);
+        return AnimationChoices.normalize(slot != null ? slot.type : null);
+    }
+
+    private static float lengthOf(Clip clip, ClipAnimation.Direction dir) {
+        AnimationClip slot = animationSlot(clip, dir);
+        return slot != null ? slot.duration : 0.5f;
     }
 
     /** Writes type + duration into the clip's in/out slot, creating the slot if the clip has none yet. */
@@ -1155,7 +1344,7 @@ public class PropertyPanel extends VBox {
      * "<id> (not installed)", so opening and closing a project never drops it.
      */
     private void addAnimationFields(VBox fields, Clip clip, ClipAnimation.Direction dir) {
-        String title = dir == ClipAnimation.Direction.IN ? "In Animation" : "Out Animation";
+        String title = I18n.t(dir == ClipAnimation.Direction.IN ? "In Animation" : "Out Animation");
         AnimationClip slot = animationSlot(clip, dir);
         String currentType = AnimationChoices.normalize(slot != null ? slot.type : null);
 
@@ -1164,57 +1353,130 @@ public class PropertyPanel extends VBox {
         typeLabel.getStyleClass().add("text-muted");
         typeLabel.setStyle("-fx-font-size: 11px;");
 
-        ComboBox<AnimationChoices.Choice> combo = new ComboBox<>();
         java.util.List<AnimationChoices.Choice> choices = AnimationChoices.choices(dir, currentType);
-        combo.getItems().addAll(choices);
-        combo.setValue(choices.get(AnimationChoices.indexOf(choices, currentType)));
+        AnimationChoices.Choice current = choices.get(AnimationChoices.indexOf(choices, currentType));
+        Button combo = new Button((anyPeers.mixed(clip, c -> typeOf(c, dir)) ? ClipPeers.MIXED : current.label) + "  \u25BE");
         combo.setMaxWidth(Double.MAX_VALUE);
-        // Set AFTER the initial value: ComboBox fires its action for programmatic changes too, and
-        // showing a clip must not count as the user picking something.
+        combo.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        // The same tile picker as the clip effect and the transitions: each tile is the animation as the real renderer plays it.
         combo.setOnAction(e -> {
-            AnimationChoices.Choice chosen = combo.getValue();
-            if (chosen == null) return;
-            AnimationClip now = animationSlot(clip, dir);
-            String oldType = AnimationChoices.normalize(now != null ? now.type : null);
-            float oldDuration = now != null ? now.duration : 0.5f;
-            if (chosen.id.equals(oldType)) return;
-            float defaultDuration = AnimationChoices.defaultDurationOf(chosen.id);
-            String newType = chosen.id;
-            float newDuration = defaultDuration > 0f ? defaultDuration : oldDuration;
-            context.executePropertyChange("Change " + title + " Type", () -> {
-                setAnimation(clip, dir, newType, newDuration);
-                context.refreshTimelineUI();
-                context.saveProject();
-                javafx.application.Platform.runLater(context::updatePropertiesPane); // shows the new duration
-            }, () -> {
-                setAnimation(clip, dir, oldType, oldDuration);
-                context.refreshTimelineUI();
-                context.saveProject();
-                javafx.application.Platform.runLater(context::updatePropertiesPane);
-            });
+            java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile> tiles = new java.util.ArrayList<>();
+            for (AnimationChoices.Choice c : choices) {
+                final com.vanvatcorporation.doubleclips.ClipAnimation def = AnimationChoices.NONE.equals(c.id)
+                        ? null : com.vanvatcorporation.doubleclips.ClipAnimationLoader.get(c.id);
+                tiles.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile(c.id, c.label, null,
+                        java.util.Collections.<String>emptySet(),
+                        () -> context.tilePreviews().animationStill(c.id), false,
+                        () -> {
+                            javafx.scene.image.Image[] drawn = context.tilePreviews().animationLoop(c.id);
+                            return drawn != null ? drawn // no GPU worker: the simple card, better than nothing
+                                    : com.vanvatcorporation.doubleclips.ui.components.AnimationTilePreview.loop(def);
+                        }));
+            }
+            java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections = new java.util.ArrayList<>();
+            sections.add(new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section(title, tiles));
+            String selected = anyPeers.text(clip, c -> typeOf(c, dir));
+            javafx.stage.Window owner = combo.getScene() != null ? combo.getScene().getWindow() : null;
+            com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, I18n.t(title), sections, selected,
+                    new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Listener() {
+                @Override public void onPick(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) {
+                    anyPeers.each(clip, c -> pickAnimation(c, dir, title, tile.id));
+                }
+                @Override public boolean onDelete(com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Tile tile) { return false; }
+            }, null, null, com.vanvatcorporation.doubleclips.ui.components.GpuTilePreviews.ANIMATION_FPS);
         });
         typeBox.getChildren().addAll(typeLabel, combo);
         fields.getChildren().add(typeBox);
 
-        fields.getChildren().add(buildPropertyField(title + " Duration (s)", String.valueOf(slot != null ? slot.duration : 0.5f), newValue -> {
+        fields.getChildren().add(buildPropertyField(I18n.f("%s Duration (s)", title), anyPeers.text(clip, c -> String.valueOf(lengthOf(c, dir))), newValue -> {
             try {
                 float val = Float.parseFloat(newValue.trim());
                 if (!(val > 0f) || Float.isInfinite(val)) return; // keep the previous duration
-                AnimationClip now = animationSlot(clip, dir);
-                float oldVal = now != null ? now.duration : 0.5f;
-                String type = AnimationChoices.normalize(now != null ? now.type : null);
-                if (val == oldVal) return;
-                context.executePropertyChange("Change " + title + " Duration", () -> {
-                    setAnimation(clip, dir, type, val);
-                    context.refreshTimelineUI();
-                    context.saveProject();
-                }, () -> {
-                    setAnimation(clip, dir, type, oldVal);
-                    context.refreshTimelineUI();
-                    context.saveProject();
+                anyPeers.each(clip, c -> {
+                    float oldVal = lengthOf(c, dir);
+                    String type = typeOf(c, dir);
+                    if (val == oldVal) return;
+                    context.executePropertyChange("Change " + title + " Duration", () -> {
+                        setAnimation(c, dir, type, val);
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                    }, () -> {
+                        setAnimation(c, dir, type, oldVal);
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                    });
                 });
             } catch (NumberFormatException ignored) {}
         }));
+        for (Clip c : anyPeers.of(clip)) if (AnimStrengthRow.moves(c, dir == ClipAnimation.Direction.IN)) {
+            fields.getChildren().add(new AnimStrengthRow(context).build(c, dir));
+            break;
+        }
+    }
+
+    /** The text's own In / Out / Loop (text clips only); one undo step per change. */
+    private void addTextAnimationSection(VBox fields, Clip clip) {
+        addSectionLabel(fields, I18n.t("Text animations"));
+        fields.getChildren().add(new TextAnimationRows(context.tilePreviews(), clip::textAnimation, (d, next) -> {
+            textPeers.each(clip, c -> setTextAnimation(c, d, next));
+        }, !textPeers.several(clip) ? null : new TextAnimationRows.Several() {
+            @Override public boolean mixed(ClipAnimation.Direction d, int what) {
+                return textPeers.mixed(clip, c -> {
+                    AnimationClip s = c.textAnimation(d);
+                    return what == 0 ? (s == null ? "" : s.type) : s == null ? null : what == 1 ? (Object) s.duration : s.strength;
+                });
+            }
+            @Override public void tune(ClipAnimation.Direction d, Float duration, Float strength) {
+                textPeers.each(clip, c -> {
+                    AnimationClip s = c.textAnimation(d);
+                    if (s == null) return;
+                    AnimationClip next = new AnimationClip(s);
+                    if (duration != null) next.duration = duration;
+                    if (strength != null) next.strength = strength;
+                    if (next.duration != s.duration || next.strength != s.strength) setTextAnimation(c, d, next);
+                });
+            }
+        }));
+        Label hint = new Label(I18n.t("Letters, words or lines move on their own. Needs the OpenGL render engine; a background box stays still under them."));
+        hint.setWrapText(true);
+        hint.getStyleClass().add("text-muted");
+        hint.setStyle("-fx-font-size: 11px;");
+        fields.getChildren().add(hint);
+    }
+
+    private void setTextAnimation(Clip clip, ClipAnimation.Direction d, AnimationClip next) {
+        AnimationClip before = clip.textAnimation(d);
+        AnimationClip own = next == null ? null : new AnimationClip(next);   // never one object on two clips
+        context.executePropertyChange("Change Text Animation", () -> showTextAnimation(clip, d, own), () -> showTextAnimation(clip, d, before));
+    }
+
+    private void showTextAnimation(Clip clip, ClipAnimation.Direction d, AnimationClip slot) {
+        clip.setTextAnimation(d, slot);
+        context.refreshTimelineUI();
+        context.saveProject();
+        context.updatePropertiesPaneSoon();
+    }
+
+    /** The picked tile: type (and that animation's own default duration) into the slot, as one undo step. */
+    private void pickAnimation(Clip clip, ClipAnimation.Direction dir, String title, String pickedId) {
+        AnimationClip now = animationSlot(clip, dir);
+        String oldType = AnimationChoices.normalize(now != null ? now.type : null);
+        float oldDuration = now != null ? now.duration : 0.5f;
+        if (pickedId.equals(oldType)) return;
+        float defaultDuration = AnimationChoices.defaultDurationOf(pickedId);
+        String newType = pickedId;
+        float newDuration = defaultDuration > 0f ? defaultDuration : oldDuration;
+        context.executePropertyChange("Change " + title + " Type", () -> {
+            setAnimation(clip, dir, newType, newDuration);
+            context.refreshTimelineUI();
+            context.saveProject();
+            context.updatePropertiesPaneSoon();
+        }, () -> {
+            setAnimation(clip, dir, oldType, oldDuration);
+            context.refreshTimelineUI();
+            context.saveProject();
+            context.updatePropertiesPaneSoon();
+        });
     }
 
     /** Is the playhead inside the clip (a keyframe can only be set there)? */
@@ -1227,35 +1489,195 @@ public class PropertyPanel extends VBox {
      * property there (updating the keyframe that is there, or adding one); a property without keyframes is
      * edited as a plain value.
      */
-    private void addKeyframeableField(VBox parent, String label, float currentVal, VideoProperties.ValueType type, Clip clip) {
+    private void addKeyframeableField(VBox parent, String label, VideoProperties.ValueType type, Clip clip) {
         // Show the value at the playhead (an animated property's static value is not what is on screen).
-        float shown = clip.keyframes != null ? clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type) : currentVal;
-        parent.getChildren().add(buildKeyframeablePropertyField(label, String.valueOf(shown), newValue -> {
-            try {
-                float val = Float.parseFloat(newValue);
-                float time = context.getCurrentTime();
-                float oldVal = clip.keyframes.getValueAtTime(clip, time, type);
-                if (val == oldVal) return;
-                if (clip.keyframes.isAnimated(type) && !playheadInside(clip, time)) return; // nowhere to put a keyframe
-                KeyframesSnapshot before = KeyframesSnapshot.of(clip);
-                int frameRate = context.getVideoSettings().frameRate;
-                // Speed changes how long the clip plays the source: the timeline length follows (video / audio), like iOS.
-                final boolean refit = type == VideoProperties.ValueType.Speed && (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO);
-                final float oldDuration = clip.duration;
-                context.executePropertyChange("Change " + label, () -> {
-                    if (clip.keyframes.isAnimated(type)) clip.keyframes.setKey(clip, time, type, val, frameRate);
-                    else clip.videoProperties.setValue(val, type);
-                    if (refit) clip.refitDuration();
-                    context.refreshTimelineUI();
-                    context.saveProject();
-                }, () -> {
-                    before.restore(clip);
-                    if (refit) clip.duration = oldDuration;
-                    context.refreshTimelineUI();
-                    context.saveProject();
-                });
-            } catch (Exception ignored) {}
-        }, clip, type));
+        float shown = clip.keyframes != null ? clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type) : clip.videoProperties.getValue(type);
+        if (PropertyRanges.isAdvanced()) {
+            parent.getChildren().add(buildKeyframeablePropertyField(label, String.valueOf(shown), newValue -> {
+                try {
+                    float val = Float.parseFloat(newValue.trim().replace(',', '.'));
+                    float old = clip.keyframes.getValueAtTime(clip, context.getCurrentTime(), type);
+                    // Leaving a box that only shows the value rounded must not count as an edit
+                    if (!Float.isFinite(val) || val == old || newValue.equals(shortNumber(old))) return;
+                    commitValues(clip, label, edit(clip, type, val, context.getCurrentTime()));
+                } catch (NumberFormatException ignored) {}
+            }, clip, type));
+            addFormulaRow(parent, label, type, clip);
+            return;
+        }
+        Range range = rangeOf(type);
+        float min = range.min(), max = range.max();
+        if (range == Range.POSITION) {
+            VideoSettings vs = context.getVideoSettings();
+            float side = type == VideoProperties.ValueType.PosX ? vs.videoWidth : vs.videoHeight;
+            min *= side;
+            max *= side;
+        }
+        final SliderDrag drag = new SliderDrag(clip);
+        // Speed changes the clip's length, so it is applied on release only
+        Consumer<Float> live = type == VideoProperties.ValueType.Speed ? null : v -> drag.preview(type, v);
+        PropertySlider slider = new PropertySlider(label, shown, min, max, range.decimals, live,
+                v -> drag.commit(label, type, v));
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            if (clip.keyframes != null) slider.show(clip.keyframes.getValueAtTime(clip, time, type));
+        });
+        parent.getChildren().add(new HBox(4, slider, buildResetButton(label, false, clip, java.util.List.of(type)), buildKeyButton(label, clip, type)));
+        addFormulaRow(parent, label, type, clip);
+    }
+
+    private static Range rangeOf(VideoProperties.ValueType type) {
+        return switch (type) {
+            case PosX, PosY -> Range.POSITION;
+            case Rot -> Range.ROTATION;
+            case ScaleX, ScaleY -> Range.SCALE;
+            case PivotX, PivotY -> Range.PIVOT;
+            case Speed -> Range.SPEED;
+            case Hue -> Range.HUE;
+            case Saturation -> Range.SATURATION;
+            case Brightness -> Range.BRIGHTNESS;
+            case Temperature -> Range.TEMPERATURE;
+            case PerspX0, PerspY0, PerspX1, PerspY1, PerspX2, PerspY2, PerspX3, PerspY3 -> Range.PERSPECTIVE;
+            default -> Range.OPACITY;
+        };
+    }
+
+    /** What an edit of one property changes: itself, plus the other scale axis when Uniform Scale is on (ratio kept). A perspective corner stops where the picture can't be drawn any more. */
+    private java.util.Map<VideoProperties.ValueType, Float> edit(Clip clip, VideoProperties.ValueType type, float val, float time) {
+        java.util.Map<VideoProperties.ValueType, Float> values = new java.util.EnumMap<>(VideoProperties.ValueType.class);
+        int corner = VideoProperties.ValueType.PERSPECTIVE.indexOf(type);
+        if (corner >= 0) {
+            float[] from = new float[8];
+            for (int i = 0; i < 8; i++) from[i] = clip.keyframes.getValueAtTime(clip, time, VideoProperties.ValueType.PERSPECTIVE.get(i));
+            float[] to = from.clone();
+            to[corner] = val;
+            val = com.vanvatcorporation.doubleclips.Perspective.limit(from, to)[corner];
+        }
+        values.put(type, val);
+        boolean scale = type == VideoProperties.ValueType.ScaleX || type == VideoProperties.ValueType.ScaleY;
+        if (scale && PropertyRanges.isUniformScale()) {
+            VideoProperties.ValueType other = type == VideoProperties.ValueType.ScaleX
+                    ? VideoProperties.ValueType.ScaleY : VideoProperties.ValueType.ScaleX;
+            float old = clip.keyframes.getValueAtTime(clip, time, type);
+            float otherOld = clip.keyframes.getValueAtTime(clip, time, other);
+            values.put(other, Math.abs(old) < 1e-4f ? val : otherOld * (val / old));
+        }
+        return values;
+    }
+
+    /** One undo step: a key at the playhead for the animated properties, the plain value for the others. */
+    private void commitValues(Clip clip, String label, java.util.Map<VideoProperties.ValueType, Float> values) {
+        commitValues(clip, "Change " + label, values, () -> {});
+    }
+
+    private void commitValues(Clip clip, String undoName, java.util.Map<VideoProperties.ValueType, Float> values, Runnable after) {
+        float time = context.getCurrentTime();
+        boolean animated = values.keySet().stream().anyMatch(clip.keyframes::isAnimated);
+        if (animated && !playheadInside(clip, time)) return; // nowhere to put a keyframe
+        KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+        int frameRate = context.getVideoSettings().frameRate;
+        // Speed changes how long the clip plays the source: the timeline length follows (video / audio), like iOS.
+        final boolean refit = values.containsKey(VideoProperties.ValueType.Speed)
+                && (clip.type == ClipType.VIDEO || clip.type == ClipType.AUDIO);
+        final float oldDuration = clip.duration;
+        context.executePropertyChange(undoName, () -> {
+            values.forEach((t, v) -> {
+                if (clip.keyframes.isAnimated(t)) clip.keyframes.setKey(clip, time, t, v, frameRate);
+                else clip.videoProperties.setValue(v, t);
+            });
+            if (refit) clip.refitDuration();
+            context.refreshTimelineUI();
+            context.saveProject();
+            after.run();
+        }, () -> {
+            before.restore(clip);
+            if (refit) clip.duration = oldDuration;
+            context.refreshTimelineUI();
+            context.saveProject();
+            after.run();
+        });
+    }
+
+    /** A slider drag: streamed to the preview while held, then taken back and committed as one undo step. */
+    private final class SliderDrag {
+        private final Clip clip;
+        private KeyframesSnapshot before;
+
+        SliderDrag(Clip clip) { this.clip = clip; }
+
+        void preview(VideoProperties.ValueType type, float val) {
+            float time = context.getCurrentTime();
+            java.util.Set<VideoProperties.ValueType> types = edit(clip, type, val, time).keySet();
+            if (types.stream().anyMatch(clip.keyframes::isAnimated) && !playheadInside(clip, time)) return;
+            if (before == null) {
+                before = KeyframesSnapshot.of(clip);
+                // Like the canvas gizmo: an animated property needs a key here before it can be previewed
+                boolean inserted = false;
+                for (VideoProperties.ValueType t : types) {
+                    if (clip.keyframes.isAnimated(t) && clip.keyframes.getKeyframeAtTime(clip, time, t) == null) {
+                        clip.keyframes.setKey(clip, time, t, clip.keyframes.plainValueAtTime(clip, time, t),
+                                context.getVideoSettings().frameRate);
+                        inserted = true;
+                    }
+                }
+                if (inserted) context.syncPreview();
+            }
+            // The uniform ratio comes from the current values, so it survives every step of the drag
+            java.util.Map<VideoProperties.ValueType, Float> values = edit(clip, type, val, time);
+            VideoProperties look = new VideoProperties(clip.videoProperties);
+            for (VideoProperties.ValueType t : VideoProperties.ValueType.CHANNELS) {
+                if (clip.keyframes.isAnimated(t)) look.setValue(clip.keyframes.getValueAtTime(clip, time, t), t);
+            }
+            values.forEach((t, v) -> look.setValue(v, t));
+            Keyframe key = clip.keyframes.getKeyframeAtTime(clip, time, type);
+            context.showLiveProperties(clip, look, key == null ? -1 : clip.keyframes.keyframes.indexOf(key));
+        }
+
+        void commit(String label, VideoProperties.ValueType type, float val) {
+            boolean previewed = before != null;
+            if (previewed) before.restore(clip); // the legacy preview writes into the clip itself
+            before = null;
+            commitValues(clip, label, edit(clip, type, val, context.getCurrentTime()));
+            if (previewed) context.syncPreview();
+            if (clip.keyframes.isAnimated(type)) rebuildLater(); // the keyframe list changed
+        }
+    }
+
+    private HBox buildModeSwitch() {
+        ToggleGroup group = new ToggleGroup();
+        HBox row = new HBox(4);
+        for (boolean advanced : new boolean[]{false, true}) {
+            ToggleButton b = new ToggleButton(I18n.t(advanced ? "Advanced" : "Simple"));
+            b.setToggleGroup(group);
+            b.getStyleClass().add("inspector-tab");
+            b.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(b, Priority.ALWAYS);
+            b.setSelected(PropertyRanges.isAdvanced() == advanced);
+            b.setOnAction(e -> {
+                b.setSelected(true);
+                if (PropertyRanges.isAdvanced() == advanced) return;
+                PropertyRanges.setAdvanced(advanced);
+                rebuildLater();
+            });
+            row.getChildren().add(b);
+        }
+        return row;
+    }
+
+    private VBox buildNumber(String label, float value, Range range, Consumer<String> apply) {
+        if (PropertyRanges.isAdvanced()) return buildPropertyField(label, String.valueOf(value), apply);
+        return new PropertySlider(label, value, range.min(), range.max(), range.decimals, null,
+                v -> apply.accept(String.valueOf(v)));
+    }
+
+    private static String shortNumber(float v) {
+        if (v == (long) v) return String.valueOf((long) v);
+        return String.format("%.2f", v).replaceAll("0*$", "").replaceAll("\\.$", "");
+    }
+
+    /** Only the six main properties can have a formula. */
+    private void addFormulaRow(VBox parent, String label, VideoProperties.ValueType type, Clip clip) {
         switch (type) {
             case PosX: case PosY: case ScaleX: case ScaleY: case Rot: case Opacity: buildFormulaRow(parent, label, clip, type.name()); break;
             default: break;
@@ -1382,13 +1804,14 @@ public class PropertyPanel extends VBox {
     }
 
     private VBox buildKeyframesSection(Clip clip) {
-        VBox box = new VBox(8);
-        box.setPadding(new Insets(0, 0, 8, 0));
-        Label title = new Label(I18n.t("Keyframes"));
-        title.setStyle("-fx-font-size: 13px; -fx-font-weight: bold;");
+        CollapsibleSection section = new CollapsibleSection("Keyframes");
+        section.setPadding(new Insets(0, 0, 8, 0));
+        VBox box = section.body;
 
         int count = clip.keyframes != null && clip.keyframes.keyframes != null ? clip.keyframes.keyframes.size() : 0;
-        Label countLbl = new Label(count + " keyframe" + (count == 1 ? "" : "s"));
+        int outside = 0;   // trimmed away: kept for when the edge moves back, but not listed
+        if (count > 0) for (Keyframe k : clip.keyframes.keyframes) if (!com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip)) outside++;
+        Label countLbl = new Label(I18n.f(count - outside == 1 ? "%s keyframe%s" : "%s keyframes%s", count - outside, outside == 0 ? "" : I18n.f(" (+%s outside the clip)", outside)));
         countLbl.getStyleClass().add("text-muted");
         countLbl.setStyle("-fx-font-size: 11px;");
 
@@ -1402,13 +1825,14 @@ public class PropertyPanel extends VBox {
 
         btnRow.getChildren().addAll(addBtn, clearBtn, importBtn, exportBtn);
 
-        box.getChildren().addAll(buildSectionDivider(I18n.t("Keyframes")), countLbl, btnRow);
+        box.getChildren().addAll(countLbl, btnRow);
 
         if (count > 0) {
             VBox kfList = new VBox(4);
             java.util.Map<Keyframe, FontIcon> icons = new java.util.LinkedHashMap<>();
             java.util.Map<Keyframe, EasingChip> chips = new java.util.LinkedHashMap<>();
             for (Keyframe k : clip.keyframes.keyframes) {
+                if (!com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip)) continue;
                 HBox kfRow = new HBox(8);
                 kfRow.setAlignment(Pos.CENTER_LEFT);
                 kfRow.setPadding(new Insets(6, 8, 6, 8));
@@ -1419,7 +1843,7 @@ public class PropertyPanel extends VBox {
                 icons.put(k, icon);
 
                 // "0.50s" with the properties it holds under it ("All", or e.g. "Pos X, Scale Y")
-                Label timeLbl = new Label(String.format("%.2fs", k.getLocalTime()));
+                Label timeLbl = new Label(I18n.f("%.2fs", k.getLocalTime()));
                 timeLbl.setStyle("-fx-font-size: 11px;");
                 Label channelsLbl = new Label(k.channelSummary());
                 channelsLbl.setStyle("-fx-font-size: 10px;");
@@ -1460,7 +1884,7 @@ public class PropertyPanel extends VBox {
             box.getChildren().add(kfList);
         }
 
-        return box;
+        return section;
     }
 
     /** Sets the easing of the curve that starts at {@code k} (undoable) and refreshes its chip. */
@@ -1514,7 +1938,7 @@ public class PropertyPanel extends VBox {
         typeButton.getStyleClass().add("tool-button");
         typeButton.setMaxWidth(Double.MAX_VALUE);
         int currentIndex = com.vanvatcorporation.doubleclips.TransitionStyleCatalog.indexOf(styleEntries, currentStyle == null ? "none" : currentStyle);
-        typeButton.setText(currentIndex >= 0 ? plainTitle.apply(styleEntries.get(currentIndex)) : "None");
+        typeButton.setText(currentIndex >= 0 ? plainTitle.apply(styleEntries.get(currentIndex)) : I18n.t("None"));
         typeButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignV.VIEW_GRID));
         typeButton.setContentDisplay(ContentDisplay.RIGHT);
 
@@ -1539,6 +1963,7 @@ public class PropertyPanel extends VBox {
                 }
             }
             commitTransitionEdit("Change Transition Type", tc, before);
+            rebuildLater();      // another style may have a strength, or none
         };
         typeButton.setOnAction(e -> showTransitionBrowser(styleEntries, plainTitle,
                 tc.effect != null ? tc.effect.style : null, pick));
@@ -1549,27 +1974,89 @@ public class PropertyPanel extends VBox {
         modeLabel.getStyleClass().add("text-muted");
         modeLabel.setStyle("-fx-font-size: 11px;");
 
-        ComboBox<String> modeCombo = new ComboBox<>();
-        modeCombo.getItems().addAll("End First", "Overlap", "Begin Second");
-        switch (tc.mode) {
-            case END_FIRST -> modeCombo.setValue("End First");
-            case OVERLAP -> modeCombo.setValue("Overlap");
-            case BEGIN_SECOND -> modeCombo.setValue("Begin Second");
-        }
+        final Clip clipB = context.getTransitionNextClip(clip);
+        final float bDuration = clipB != null ? clipB.duration : clip.duration;
+        ComboBox<com.vanvatcorporation.doubleclips.TransitionTiming.Mode> modeCombo = new ComboBox<>();
+        modeCombo.getItems().addAll(com.vanvatcorporation.doubleclips.TransitionTiming.Mode.values());
+        modeCombo.setConverter(new javafx.util.StringConverter<>() {
+            @Override public String toString(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) { return mode == null ? "" : I18n.t(transitionModeName(mode)); }
+            @Override public com.vanvatcorporation.doubleclips.TransitionTiming.Mode fromString(String text) { return null; }
+        });
+        modeCombo.setValue(tc.timing());
         modeCombo.setMaxWidth(Double.MAX_VALUE);
+        Label modeHint = new Label(I18n.t(transitionModeHint(tc.timing())));
+        modeHint.getStyleClass().add("text-muted");
+        modeHint.setStyle("-fx-font-size: 11px;");
+        modeHint.setWrapText(true);
+
+        // Custom: how far the middle of the blend sits from the cut (below 0 = earlier). Shown for that mode only.
+        final double offsetLow = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(-1e6f, clip.duration, bDuration), offsetHigh = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(1e6f, clip.duration, bDuration);
+        final Spinner<Double> offsetSpinner = new Spinner<>(offsetLow, offsetHigh, (double) com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(tc.offsetSeconds(), clip.duration, bDuration), 0.1);
+        offsetSpinner.setEditable(true);
+        offsetSpinner.setMaxWidth(Double.MAX_VALUE);
+        Label offsetLabel = new Label(I18n.t("Offset from the cut (s)"));
+        offsetLabel.getStyleClass().add("text-muted");
+        offsetLabel.setStyle("-fx-font-size: 11px;");
+        VBox offsetBox = new VBox(4, offsetLabel, offsetSpinner);
+
+        // The longest blend depends on the mode and the offset: say what fits, and keep the spinner inside it.
+        Label fitLabel = new Label();
+        fitLabel.getStyleClass().add("text-muted");
+        fitLabel.setStyle("-fx-font-size: 11px;");
+        final Runnable showLimits = () -> {
+            boolean custom = tc.timing() == com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM;
+            offsetBox.setVisible(custom);
+            offsetBox.setManaged(custom);
+            modeHint.setText(I18n.t(transitionModeHint(tc.timing())));
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            fitLabel.setText(I18n.f("Up to %.1f s fits here", Math.floor(limit * 10f + 1e-3f) / 10f));
+        };
+        // Shortens the blend when the new mode or offset has no room for it (part of the same undo step).
+        final Runnable fitDuration = () -> {
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            if (tc.duration <= limit + 1e-4f) return;
+            quietSpinner[0] = true;
+            try {
+                durSpinner.getValueFactory().setValue(Math.floor(limit * 100f + 1e-3f) / 100.0);
+            } finally {
+                quietSpinner[0] = false;
+            }
+        };
         modeCombo.setOnAction(e -> {
-            if (modeCombo.getValue() == null) return;
-            TransitionClip.TransitionMode chosen = switch (modeCombo.getValue()) {
-                case "End First" -> TransitionClip.TransitionMode.END_FIRST;
-                case "Begin Second" -> TransitionClip.TransitionMode.BEGIN_SECOND;
-                default -> TransitionClip.TransitionMode.OVERLAP;
-            };
-            if (chosen == tc.mode) return;
+            com.vanvatcorporation.doubleclips.TransitionTiming.Mode chosen = modeCombo.getValue();
+            if (chosen == null || chosen == tc.timing()) return;
             final com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
-            tc.mode = chosen;
+            // Custom starts from where the blend is now, so nothing jumps until the offset is changed.
+            float offset = com.vanvatcorporation.doubleclips.TransitionTiming.clampOffset(com.vanvatcorporation.doubleclips.TransitionTiming.centre(tc.timing(), tc.duration, tc.offsetSeconds()), clip.duration, bDuration);
+            tc.setTiming(chosen, offset);
+            quietSpinner[0] = true;
+            try {
+                offsetSpinner.getValueFactory().setValue(Math.round(offset * 100f) / 100.0);
+            } finally {
+                quietSpinner[0] = false;
+            }
+            fitDuration.run();
+            showLimits.run();
             commitTransitionEdit("Change Transition Mode", tc, before);
         });
-        modePicker.getChildren().addAll(modeLabel, modeCombo);
+        final com.vanvatcorporation.doubleclips.TransitionLook[] offsetBefore = {null};
+        final javafx.animation.PauseTransition offsetSettle = new javafx.animation.PauseTransition(javafx.util.Duration.millis(500));
+        offsetSettle.setOnFinished(e -> {
+            com.vanvatcorporation.doubleclips.TransitionLook before = offsetBefore[0];
+            offsetBefore[0] = null;
+            if (before != null) commitTransitionEdit("Change Transition Offset", tc, before);
+        });
+        offsetSpinner.valueProperty().addListener((obs, old, nv) -> {
+            if (nv == null || quietSpinner[0] || tc.timing() != com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM) return;
+            if (offsetBefore[0] == null) offsetBefore[0] = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+            tc.setTiming(com.vanvatcorporation.doubleclips.TransitionTiming.Mode.CUSTOM, nv.floatValue());
+            fitDuration.run();
+            showLimits.run();
+            context.saveProject();
+            offsetSettle.playFromStart();
+        });
+        showLimits.run();
+        modePicker.getChildren().addAll(modeLabel, modeCombo, modeHint);
 
         VBox durBox = new VBox(4);
         Label durLabel = new Label(I18n.t("Duration (s)"));
@@ -1590,16 +2077,53 @@ public class PropertyPanel extends VBox {
         durSpinner.valueProperty().addListener((obs, old, nv) -> {
             if (nv == null) return;
             if (!quietSpinner[0] && burstBefore[0] == null) burstBefore[0] = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+            // Never longer than what fits in this mode; the spinner shows the length that is used.
+            float limit = Math.min(10f, tc.maxDuration(clip.duration, bDuration));
+            if (nv > limit + 1e-3f) {
+                double fits = Math.floor(limit * 100f + 1e-3f) / 100.0;
+                if (Math.abs(nv - fits) > 1e-6) {
+                    durSpinner.getValueFactory().setValue(fits);
+                    return;
+                }
+            }
             tc.duration = nv.floatValue();
             if (tc.effect != null) tc.effect.duration = tc.duration;
             if (quietSpinner[0]) return;               // part of another edit that makes its own undo step
             context.saveProject();
             settle.playFromStart();
         });
-        durBox.getChildren().addAll(durLabel, durSpinner);
+        durBox.getChildren().addAll(durLabel, durSpinner, fitLabel);
 
-        box.getChildren().addAll(typePicker, modePicker, durBox);
+        box.getChildren().addAll(typePicker, modePicker, offsetBox, durBox);
+        com.vanvatcorporation.doubleclips.TransitionStyle moving = tc.effect == null ? null : com.vanvatcorporation.doubleclips.TransitionStyleLoader.get(tc.effect.style);
+        if (moving != null && moving.hasStrength()) {
+            float max = PropertyRanges.max(2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, tc.strength());
+            box.getChildren().add(new PropertySlider(I18n.t("Strength"), tc.strength(), 0f, max, 2, null, v -> {
+                if (v == tc.strength()) return;
+                com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
+                tc.effect.setIntensity(v);
+                commitTransitionEdit("Change Transition Strength", tc, before);
+            }));
+        }
         return box;
+    }
+
+    private static String transitionModeName(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) {
+        return switch (mode) {
+            case END_FIRST -> "End First";
+            case OVERLAP -> "Overlap";
+            case BEGIN_SECOND -> "Begin Second";
+            case CUSTOM -> "Custom";
+        };
+    }
+
+    private static String transitionModeHint(com.vanvatcorporation.doubleclips.TransitionTiming.Mode mode) {
+        return switch (mode) {
+            case END_FIRST -> "Finishes at the cut: the first clip ends inside the blend.";
+            case OVERLAP -> "Half before the cut, half after it.";
+            case BEGIN_SECOND -> "Starts at the cut: the first clip plays on into the second.";
+            case CUSTOM -> "You choose how far the blend sits from the cut.";
+        };
     }
 
     /**
@@ -1630,7 +2154,7 @@ public class PropertyPanel extends VBox {
         java.util.List<com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Section> sections =
                 com.vanvatcorporation.doubleclips.ui.components.TransitionTiles.sections(entries, plainTitle, previews);
         javafx.stage.Window owner = getScene() != null ? getScene().getWindow() : null;
-        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, "Transition", sections,
+        com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.show(owner, I18n.t("Transition"), sections,
                 currentStyle == null ? "none" : currentStyle,
                 new com.vanvatcorporation.doubleclips.ui.components.TileGridDialog.Listener() {
                     @Override
@@ -1644,6 +2168,121 @@ public class PropertyPanel extends VBox {
                         return false;
                     }
                 }, null, null);
+    }
+
+    private static final java.util.List<VideoProperties.ValueType> TRANSFORM_TYPES = java.util.List.of(
+            VideoProperties.ValueType.PosX, VideoProperties.ValueType.PosY, VideoProperties.ValueType.Rot,
+            VideoProperties.ValueType.ScaleX, VideoProperties.ValueType.ScaleY,
+            VideoProperties.ValueType.PivotX, VideoProperties.ValueType.PivotY);
+    private static final java.util.List<VideoProperties.ValueType> COLOR_TYPES = java.util.List.of(
+            VideoProperties.ValueType.Opacity, VideoProperties.ValueType.Speed, VideoProperties.ValueType.Hue,
+            VideoProperties.ValueType.Saturation, VideoProperties.ValueType.Brightness, VideoProperties.ValueType.Temperature);
+
+    /** Adds a group that opens and closes; the rows go into what is returned. */
+    private static VBox section(VBox parent, String title, javafx.scene.Node... tools) {
+        CollapsibleSection section = new CollapsibleSection(title, tools);
+        parent.getChildren().add(section);
+        return section.body;
+    }
+
+    /** A group of keyframeable properties: its title has a reset and a diamond for all of them. */
+    private VBox section(VBox parent, String title, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        return section(parent, title, buildResetButton(title, true, clip, types), buildGroupKeyButton(title, clip, types));
+    }
+
+    /**
+     * Puts the properties back to their defaults, as one undo step: an animated one gets the default as a key at the playhead, and is
+     * left alone when the playhead is not over the clip. The button is off while there is nothing to put back.
+     */
+    private Button buildResetButton(String label, boolean group, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        final VideoProperties defaults = new VideoProperties();
+        final java.util.function.Function<Float, java.util.Map<VideoProperties.ValueType, Float>> changes = time -> {
+            java.util.Map<VideoProperties.ValueType, Float> values = new java.util.EnumMap<>(VideoProperties.ValueType.class);
+            for (VideoProperties.ValueType t : MultiClipSection.withPair(types)) {
+                if (clip.keyframes.isAnimated(t) && !playheadInside(clip, time)) continue;
+                if (Math.abs(clip.keyframes.getValueAtTime(clip, time, t) - defaults.getValue(t)) > 1e-4f) values.put(t, defaults.getValue(t));
+            }
+            return values;
+        };
+        Button reset = CollapsibleSection.resetButton(group, () -> {
+            java.util.Map<VideoProperties.ValueType, Float> values = changes.apply(context.getCurrentTime());
+            if (!values.isEmpty()) commitValues(clip, "Reset " + label, values, context::updatePropertiesPaneSoon);
+        });
+        Runnable follow = () -> reset.setDisable(changes.apply(context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime()).isEmpty());
+        follow.run();
+        context.addPropertyUpdater(follow);
+        return reset;
+    }
+
+    /** One diamond for all the keyframeable properties of a group: keys them all at the playhead, or removes those keys. */
+    private Button buildGroupKeyButton(String label, Clip clip, java.util.List<VideoProperties.ValueType> types) {
+        Button btn = new Button();
+        btn.getStyleClass().add("tool-button");
+        btn.setPadding(new Insets(4));
+        KeyDiamond diamond = new KeyDiamond();
+        diamond.setState(clip.keyframes.stateOfAll(clip, context.getCurrentTime(), types));
+        btn.setGraphic(diamond);
+        btn.setDisable(!playheadInside(clip, context.getCurrentTime()));
+        Tooltip.install(btn, new Tooltip(I18n.t("Keyframe all in this section")));
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            diamond.setState(clip.keyframes.stateOfAll(clip, time, types));
+            btn.setDisable(!playheadInside(clip, time));
+        });
+        btn.setOnAction(e -> {
+            float time = context.getCurrentTime();
+            if (!playheadInside(clip, time)) return;
+            KeyframesSnapshot before = KeyframesSnapshot.of(clip);
+            int frameRate = context.getVideoSettings().frameRate;
+            context.executePropertyChange("Keyframe " + label, () -> {
+                clip.keyframes.toggleKeys(clip, time, types, frameRate);
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            }, () -> {
+                before.restore(clip);
+                context.refreshTimelineUI();
+                context.saveProject();
+                context.updatePropertiesPane();
+            });
+        });
+        return btn;
+    }
+
+    /** What the handles on the preview do (box or perspective). */
+    private void addHandleRows(VBox fields, Clip clip) {
+        HBox modes = new HBox(6);
+        ToggleGroup group = new ToggleGroup();
+        String[] names = {"Box", "Perspective"};
+        String[] tips = {"The handles on the preview move, scale and turn the clip", "Drag the corners or edges on the preview to pull the picture into a perspective"};
+        for (GizmoMode mode : GizmoMode.values()) {
+            ToggleButton button = new ToggleButton(I18n.t(names[mode.ordinal()]));
+            button.getStyleClass().add("tool-button");
+            button.setToggleGroup(group);
+            button.setSelected(GizmoMode.of(clip) == mode);
+            button.setTooltip(new Tooltip(I18n.t(tips[mode.ordinal()])));
+            button.setOnAction(e -> {
+                button.setSelected(true);
+                GizmoMode.set(clip, mode);
+            });
+            modes.getChildren().add(button);
+        }
+        Label title = new Label(I18n.t("Handles on the preview"));
+        title.getStyleClass().add("text-muted");
+        Label pivotHint = new Label(I18n.t("Drag the cross on the preview: scaling and rotation happen around it"));
+        pivotHint.getStyleClass().add("text-muted");
+        pivotHint.setWrapText(true);
+        pivotHint.setStyle("-fx-font-size: 11px;");
+        fields.getChildren().addAll(title, modes, pivotHint);
+    }
+
+    /** The perspective: how far each corner is pulled. */
+    private void addPerspectiveRows(VBox fields, Clip clip) {
+        String[] corners = {"Top left X", "Top left Y", "Top right X", "Top right Y", "Bottom right X", "Bottom right Y", "Bottom left X", "Bottom left Y"};
+        for (int i = 0; i < corners.length; i++) {
+            VideoProperties.ValueType type = VideoProperties.ValueType.PERSPECTIVE.get(i);
+            addKeyframeableField(fields, I18n.t(corners[i]), type, clip);
+        }
     }
 
     private HBox buildSectionDivider(String label) {
@@ -1682,6 +2321,15 @@ public class PropertyPanel extends VBox {
         });
     }
 
+    /** A number field shows a value that something else changed (the clip was dragged), unless it is being typed in. */
+    private void follow(VBox field, java.util.function.Supplier<Float> value) {
+        TextField tf = (TextField) field.getUserData();
+        context.addPropertyUpdater(() -> {
+            String now = String.valueOf(value.get());
+            if (!tf.isFocused() && !tf.getText().equals(now)) tf.setText(now);
+        });
+    }
+
     private VBox buildPropertyField(String label, String value, Consumer<String> onUpdate) {
         VBox box = new VBox(4);
         Label lbl = new Label(label);
@@ -1697,6 +2345,46 @@ public class PropertyPanel extends VBox {
 
         box.getChildren().addAll(lbl, tf);
         box.setUserData(tf);
+        return box;
+    }
+
+    /**
+     * The Name of a clip made from a media file: the file is renamed with it, for every clip that uses it. When it can't be, the old name
+     * comes back and the reason shows under the field.
+     */
+    private VBox buildMediaNameField(Clip clip) {
+        Label problem = new Label();
+        problem.setWrapText(true);
+        problem.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-danger-fg;");
+        problem.setVisible(false);
+        problem.setManaged(false);
+        TextField[] field = new TextField[1];
+        VBox box = buildPropertyField(I18n.t("Name"), clip.getClipName(), typed -> {
+            if (typed.equals(clip.getClipName())) return;
+            String why = null;
+            try {
+                com.vanvatcorporation.doubleclips.history.RenameMediaCommand rename = com.vanvatcorporation.doubleclips.history.RenameMediaCommand.start(
+                        context.getTimeline(), context.getProject().getProjectPath(), clip.getClipName(), typed, "Change Name",
+                        context::mediaFilesChanged, p -> context.notice(I18n.t(p)));
+                if (rename != null) {
+                    Runnable after = () -> {
+                        context.refreshTimelineUI();
+                        context.saveProject();
+                        context.updatePropertiesPaneSoon();
+                    };
+                    context.executePropertyChange("Change Name", () -> { rename.execute(); after.run(); }, () -> { rename.undo(); after.run(); });
+                }
+            } catch (com.vanvatcorporation.doubleclips.ProjectLibrary.LibraryException e) {
+                why = I18n.t(e.getMessage());
+                context.notice(why);   // the panel may be gone already: the field was left by clicking another clip
+            }
+            field[0].setText(clip.getClipName());
+            problem.setText(why == null ? "" : why);
+            problem.setVisible(why != null);
+            problem.setManaged(why != null);
+        });
+        field[0] = (TextField) box.getUserData();
+        box.getChildren().add(problem);
         return box;
     }
 
@@ -1723,6 +2411,15 @@ public class PropertyPanel extends VBox {
         HBox.setHgrow(fieldBox, Priority.ALWAYS);
         TextField tf = (TextField) fieldBox.getUserData();
 
+        context.addPropertyUpdater(() -> {
+            float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
+            if (clip.keyframes != null && !tf.isFocused()) tf.setText(shortNumber(clip.keyframes.getValueAtTime(clip, time, vType)));
+        });
+
+        return new HBox(4, fieldBox, buildResetButton(label, false, clip, java.util.List.of(vType)), buildKeyButton(label, clip, vType));
+    }
+
+    private Button buildKeyButton(String label, Clip clip, VideoProperties.ValueType vType) {
         // The diamond: hollow = not animated, half = animated but no keyframe at the playhead,
         // filled purple = this property has a keyframe at the playhead.
         Button kfBtn = new Button();
@@ -1737,13 +2434,6 @@ public class PropertyPanel extends VBox {
 
         context.addPropertyUpdater(() -> {
             float time = context.getTempTime() >= 0 ? context.getTempTime() : context.getCurrentTime();
-            if (clip.keyframes != null && !tf.isFocused()) {
-                float interpolated = clip.keyframes.getValueAtTime(clip, time, vType);
-                String displayStr = (interpolated == (long) interpolated)
-                    ? String.format("%d", (long) interpolated)
-                    : String.format("%.2f", interpolated).replaceAll("0*$", "").replaceAll("\\.$", "");
-                tf.setText(displayStr);
-            }
             diamond.setState(clip.keyframes.stateAt(clip, time, vType));
             kfBtn.setDisable(!playheadInside(clip, time));
         });
@@ -1754,7 +2444,7 @@ public class PropertyPanel extends VBox {
             KeyframesSnapshot before = KeyframesSnapshot.of(clip);
             int frameRate = context.getVideoSettings().frameRate;
             context.executePropertyChange("Keyframe " + label, () -> {
-                clip.keyframes.toggleKey(clip, time, vType, frameRate);
+                clip.keyframes.toggleKeyLinked(clip, time, vType, frameRate);   // X/Y pairs key together while neither is animated
                 context.refreshTimelineUI();
                 context.saveProject();
                 context.updatePropertiesPane();
@@ -1766,7 +2456,7 @@ public class PropertyPanel extends VBox {
             });
         });
 
-        return new HBox(8, fieldBox, kfBtn);
+        return kfBtn;
     }
 
     private HBox buildTogglePropertyField(String label, boolean isSelected, Consumer<Boolean> onUpdate) {

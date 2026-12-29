@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
 import com.vanvatcorporation.doubleclips.data.editing.Timeline;
@@ -57,6 +59,7 @@ public final class TemplateResources {
         for (Track track : timeline.tracks) {
             if (track.clips == null) continue;
             for (Clip clip : track.clips) {
+                raw.addAll(ProjectLibrary.sceneFiles(clip));
                 switch (TemplateTimelineInfo.roleOf(clip)) {
                     case LOCKED: case AUDIO:
                         raw.add(clip.getClipName());
@@ -99,7 +102,7 @@ public final class TemplateResources {
         if (names.isEmpty()) return;
         File cache = cacheFolder(cacheRoot, template);
         if (!cache.isDirectory() && !cache.mkdirs()) {
-            throw new TemplateRenderer.RenderError("The template's files couldn't be downloaded: the cache folder can't be created.");
+            throw new TemplateRenderer.RenderError(I18n.t("The template's files couldn't be downloaded: the cache folder can't be created."));
         }
         String base = template.getResolvedContentLink();
         HttpClient http = null;
@@ -125,7 +128,7 @@ public final class TemplateResources {
             }
         }
         if (!failed.isEmpty()) {
-            throw new TemplateRenderer.RenderError("The template's files couldn't be downloaded: " + String.join(", ", failed));
+            throw new TemplateRenderer.RenderError(I18n.f("The template's files couldn't be downloaded: %s", String.join(", ", failed)));
         }
     }
 

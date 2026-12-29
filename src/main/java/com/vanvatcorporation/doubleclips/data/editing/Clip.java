@@ -16,6 +16,12 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Override public JsonObject getUnknownKeys() { return unknownKeys; }
     @Override public void setUnknownKeys(JsonObject keys) { unknownKeys = keys; }
 
+    /**
+     * A stable id of this clip across saves, copies of the project and versions (the MCP bridge and the version history name clips
+     * by it). Made on the first save, never copied by {@link #Clip(Clip)}: a split part or a clone is a new clip with its own id.
+     * Other platforms keep it as an unknown key. See {@link Timeline#ensureIds()}.
+     */
+    @Expose public String uid;
     @Expose public ClipType type;
     @Expose private String clipName;
     @Expose public float startTime; // seconds
@@ -33,6 +39,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public int trackIndex;
     @Expose public int width;
     @Expose public int height;
+    /** The size of the picture when the clip's frame (width x height) has another shape and the picture is cut to fill it; 0 = the
+     *  frame is the picture's own. See {@link com.vanvatcorporation.doubleclips.FrameFill}. */
+    @Expose public int mediaWidth;
+    @Expose public int mediaHeight;
     @Expose public String additionalFFmpegCommand;
     @Expose public VideoProperties videoProperties;
     @Expose public AnimatedProperty keyframes = new AnimatedProperty();
@@ -53,6 +63,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public java.util.List<ClipMask> masks;
     /** How the clip mixes with what is drawn below it (iOS's {@code blendMode} key); null = normal. */
     @Expose public ClipBlendMode blendMode;
+    /** The colour behind this clip, over the whole canvas ("#RRGGBB"): it shows around a smaller picture and through transparent parts. null = none. */
+    @Expose public String backgroundFill;
     /** iOS's single mask and its keyframes. Only READ, from a project that has them: folded into {@link #masks} on load. */
     @Expose public ClipMask mask;
     @Expose public java.util.List<ClipMask.MaskKeyframe> maskKeys;
@@ -191,8 +203,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
     /** Noise reduction by {@code audioDenoiseDb} dB (see AudioDenoise). Same keys as iOS / Android. */
     @Expose public boolean audioDenoise = false;
     @Expose public float audioDenoiseDb = 12f;
-    /** Voice clean-up of an audio clip: "echo", "enhance" or null = off (see VoiceCleanup). Same key on iOS / Android. */
+    /** Voice clean-up of a clip's sound (audio or video): "echo", "enhance" or null = off (see VoiceCleanup). Same key on iOS / Android. */
     @Expose public String voiceCleanup;
+    /** Voice filter (VoiceFilter): its id, null = none, and how strong it is (0 ... 1). Same keys as iOS / Android. */
+    @Expose public String voiceFilter;
+    @Expose public float voiceFilterAmount = 1f;
     /** Pitch shift in semitones (-12 ... 12), the duration kept. */
     @Expose public float audioPitchSemitones = 0f;
     /**
@@ -202,6 +217,8 @@ public class Clip implements Serializable, UnknownKeysHolder {
      */
     @Expose public boolean audioAdjustPitch = true;
     @Expose public boolean isLockedForTemplate;
+    /** TEXT: whoever uses this project as a template may also change the text's font and colour (its words can be changed unless it is locked). */
+    @Expose public boolean allowTemplateStyle;
     /**
      * Set only in a PUBLISHED template (iOS: TemplateGrouping): replaceable clips that share one source carry the same id
      * ("g1", "g2", ... in order of first appearance); null = the clip stands alone. "Use template" fills every member of a
@@ -238,12 +255,34 @@ public class Clip implements Serializable, UnknownKeysHolder {
     @Expose public java.util.List<ChromaKey> chromaKeys;
     /** Frame interpolation of this clip (the Motion tab), see {@link ClipOpticalFlow}; null = off. Desktop only. */
     @Expose public ClipOpticalFlow opticalFlow;
+    /** The look that comes and goes with the clip's speed curve (see {@link com.vanvatcorporation.doubleclips.VelocityEffect}): its id, null = none. */
+    @Expose public String velocityEffect;
+    /** The Adjust tab: colour grading of a video or picture clip. null = none. */
+    @Expose public com.vanvatcorporation.doubleclips.ColorGrade colorGrade;
     /** Streaks along the clip's motion (the Motion tab), see {@link ClipMotionBlur}; null = off. Desktop only. */
     @Expose public ClipMotionBlur motionBlur;
+    /**
+     * The object in a video clip this clip follows (the Motion tracking window), see {@link com.vanvatcorporation.doubleclips.MotionTracking};
+     * null = none. Its position / scale keyframes are made from it, so nothing that draws the clip reads this. Same JSON on Android / iOS.
+     */
+    @Expose public com.vanvatcorporation.doubleclips.MotionTracking motionTracking;
     
     @Expose public AnimationClip inAnimation = null;
     @Expose public AnimationClip outAnimation = null;
     @Expose public AnimationClip comboAnimation = null;
+    /**
+     * A text clip's own animations ("Text animations"), apart from its In / Out animation: {@code type} is the id of a
+     * SharedPackage.TextAnimation, a loop's {@code duration} is one period. null = none (and every project saved before they existed).
+     */
+    @Expose public AnimationClip textInAnimation, textOutAnimation, textLoopAnimation;
+
+    public AnimationClip textAnimation(com.vanvatcorporation.doubleclips.ClipAnimation.Direction d) {
+        return switch (d) { case IN -> textInAnimation; case OUT -> textOutAnimation; case LOOP -> textLoopAnimation; };
+    }
+
+    public void setTextAnimation(com.vanvatcorporation.doubleclips.ClipAnimation.Direction d, AnimationClip slot) {
+        switch (d) { case IN -> textInAnimation = slot; case OUT -> textOutAnimation = slot; case LOOP -> textLoopAnimation = slot; }
+    }
 
     // UI Handle (Optional for desktop, can be used for the JavaFX Node)
     public transient Object viewRef;
@@ -298,16 +337,23 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.audioDuckDb = other.audioDuckDb;
         this.audioDenoise = other.audioDenoise;
         this.voiceCleanup = other.voiceCleanup;
+        this.voiceFilter = other.voiceFilter;
+        this.voiceFilterAmount = other.voiceFilterAmount;
         this.audioDenoiseDb = other.audioDenoiseDb;
         this.audioPitchSemitones = other.audioPitchSemitones;
         this.audioAdjustPitch = other.audioAdjustPitch;
         this.width = other.width;
         this.height = other.height;
+        this.mediaWidth = other.mediaWidth;
+        this.mediaHeight = other.mediaHeight;
         this.videoProperties = new VideoProperties(other.videoProperties);
         this.keyframes = new AnimatedProperty(other.keyframes);
         this.inAnimation = new AnimationClip(other.inAnimation);
         this.outAnimation = new AnimationClip(other.outAnimation);
         this.comboAnimation = new AnimationClip(other.comboAnimation);
+        this.textInAnimation = other.textInAnimation == null ? null : new AnimationClip(other.textInAnimation);
+        this.textOutAnimation = other.textOutAnimation == null ? null : new AnimationClip(other.textOutAnimation);
+        this.textLoopAnimation = other.textLoopAnimation == null ? null : new AnimationClip(other.textLoopAnimation);
         this.endTransition = other.endTransition == null ? null : new TransitionClip(other.endTransition); // its own copy, never the same object
         this.endTransitionEnabled = other.endTransitionEnabled;
         this.textContent = other.textContent;
@@ -327,6 +373,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.textStyle = other.textStyle == null ? null : new TextStyleData(other.textStyle);
         this.masks = other.copyOfMasks();
         this.blendMode = other.blendMode;
+        this.backgroundFill = other.backgroundFill;
         this.effect = other.effect == null ? null : new EffectTemplate(other.effect); // an effect clip keeps its effect and strength when copied
         this.clipEffect = other.clipEffect == null ? null : new EffectTemplate(other.clipEffect);
         this.sceneConfig = other.sceneConfig;
@@ -342,9 +389,13 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.removeBackgroundWhole = other.removeBackgroundWhole;
         this.removeBackgroundStrokes = other.removeBackgroundStrokes;
         this.chromaKeys = ChromaKey.copyAll(other.chromaKeys);
+        this.velocityEffect = other.velocityEffect;
+        this.colorGrade = com.vanvatcorporation.doubleclips.ColorGrade.copy(other.colorGrade);
         this.opticalFlow = other.opticalFlow == null ? null : new ClipOpticalFlow(other.opticalFlow);
         this.motionBlur = other.motionBlur == null ? null : new ClipMotionBlur(other.motionBlur);
+        this.motionTracking = com.vanvatcorporation.doubleclips.MotionTracking.copy(other.motionTracking);
         this.isLockedForTemplate = other.isLockedForTemplate;
+        this.allowTemplateStyle = other.allowTemplateStyle;
         this.templateGroup = other.templateGroup;
         this.groupId = other.groupId;
         this.formulas = other.formulas == null ? null : new java.util.LinkedHashMap<>(other.formulas);
@@ -453,6 +504,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
             }
             keyframes.sortKeyframe();
         }
+        if (motionTracking != null && motionTracking.baseKeys != null) {
+            for (com.vanvatcorporation.doubleclips.MotionTracking.BaseKey k : motionTracking.baseKeys) k.time += delta;
+        }
+        if (colorGrade != null) colorGrade.shiftKeys(delta);
         if (masks != null) {
             for (ClipMask m : masks) {
                 if (m == null || m.keys == null) continue;
@@ -545,6 +600,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
         if (masks.isEmpty()) masks = null;
     }
 
+    /** The clip is made from a media file, which it finds by its name: renaming the clip means renaming the file (RenameMediaCommand). */
+    public boolean isMedia() {
+        return type == ClipType.VIDEO || type == ClipType.AUDIO || type == ClipType.IMAGE;
+    }
+
     public String getAbsolutePath(ProjectData data) {
         if (data == null) return clipName;
         // A copy in Clips is read from there; media imported as a pointer is read from where it was left (MediaLinks).
@@ -566,8 +626,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
      * The clip's media name as a single flat file-name part for the files in Cutouts: no extension and no folder part (a clip name
      * can carry one, e.g. {@code EditResources/pic.png}; used as it is it would point into a Cutouts subfolder that does not exist).
      */
-    public String getCutoutBase() {
-        String name = clipName.replace('\\', '/');
+    public String getCutoutBase() { return cutoutBaseOf(clipName); }
+
+    /** {@link #getCutoutBase} for a media name. */
+    public static String cutoutBaseOf(String mediaName) {
+        String name = mediaName.replace('\\', '/');
         String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
         return base.replace('/', '_').replace(':', '_');
     }
@@ -635,6 +698,11 @@ public class Clip implements Serializable, UnknownKeysHolder {
             if (new java.io.File(cutout).isFile()) return cutout;
         }
         return getAbsolutePath(data);
+    }
+
+    /** Can a transition join this clip to its neighbour? Sound has no picture to blend, and an effect clip only filters what is under it. */
+    public boolean canTransition() {
+        return type != ClipType.AUDIO && type != ClipType.EFFECT;
     }
 
     public boolean isClipTransitionAvailable() {

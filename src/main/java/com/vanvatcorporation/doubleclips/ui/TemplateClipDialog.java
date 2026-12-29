@@ -37,7 +37,7 @@ final class TemplateClipDialog {
         if (!slot.isFilled()) return;
 
         Stage stage = new Stage();
-        stage.setTitle("Clip " + (index + 1));
+        stage.setTitle(I18n.f("Clip %s", index + 1));
         if (owner != null) { stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); }
 
         // ---- what it is
@@ -52,7 +52,7 @@ final class TemplateClipDialog {
             if (img != null) { preview.setImage(img); preview.setViewport(MediaThumbnails.coverSquare(img)); }
         });
 
-        Label title = new Label("Clip " + (index + 1));
+        Label title = new Label(I18n.f("Clip %s", index + 1));
         title.getStyleClass().add("storage-dialog-title");
         Label file = new Label(slot.fileName);
         file.getStyleClass().add("storage-row-name");
@@ -80,8 +80,8 @@ final class TemplateClipDialog {
             Label length = new Label();
             length.getStyleClass().add("storage-meta");
             Label keeps = new Label(slot.targetDuration > 0
-                    ? "The template keeps this clip on screen for " + seconds(slot.targetDuration) + "."
-                    : "The template does not say how long this clip lasts.");
+                    ? I18n.f("The template keeps this clip on screen for %s.", seconds(slot.targetDuration))
+                    : I18n.t("The template does not say how long this clip lasts."));
             keeps.getStyleClass().add("tpl-hint");
             keeps.setWrapText(true);
             Label warn = new Label(I18n.t("This is shorter than the template's clip: it will end early."));
@@ -109,16 +109,15 @@ final class TemplateClipDialog {
             none.setWrapText(true);
             trimCard.getChildren().addAll(trimTitle, none);
         } else {
-            Label none = new Label("A photo has nothing to trim: it stays on screen as long as the template's clip does"
-                    + (slot.targetDuration > 0 ? " (" + seconds(slot.targetDuration) + ")." : "."));
+            Label none = new Label(I18n.f("A photo has nothing to trim: it stays on screen as long as the template's clip does%s", slot.targetDuration > 0 ? " (" + seconds(slot.targetDuration) + ")." : "."));
             none.getStyleClass().add("storage-meta");
             none.setWrapText(true);
             trimCard.getChildren().addAll(trimTitle, none);
         }
 
         // ---- buttons
-        Button cancel = AppUi.button("Cancel", null, false);
-        Button done = AppUi.button("Done", null, true);
+        Button cancel = AppUi.button(I18n.t("Cancel"), null, false);
+        Button done = AppUi.button(I18n.t("Done"), null, true);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox buttons = new HBox(10, spacer, cancel, done);

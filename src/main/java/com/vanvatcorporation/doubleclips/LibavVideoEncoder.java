@@ -156,6 +156,8 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
                 int r = avcodec_receive_packet(codec, packet);
                 if (r == AVERROR_EAGAIN() || r == AVERROR_EOF()) break;
                 check(r, "get an encoded frame");
+                // Every frame lasts one tick. VideoToolbox doesn't say so, and the .mp4 then gives the last frame no length: players skip it.
+                if (packet.duration() <= 0) packet.duration(1);
                 av_packet_rescale_ts(packet, codec.time_base(), stream.time_base());
                 packet.stream_index(stream.index());
                 check(av_interleaved_write_frame(format, packet), "write the file");
@@ -268,7 +270,7 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
     }
 
     /** At most this many surfaces wait for the encoder: a slow encoder makes the loop wait instead of piling up buffers. */
-    private final java.util.concurrent.Semaphore surfaceSlots = new java.util.concurrent.Semaphore(4);
+    private final java.util.concurrent.Semaphore surfaceSlots = new java.util.concurrent.Semaphore(6);
 
     /** The next pixel buffer to draw into (its IOSurface); waits while the encoder is behind. */
     Surface nextSurface() throws IOException, InterruptedException {

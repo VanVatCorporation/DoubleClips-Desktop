@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   "schema": 1,
  *   "id": "heartbeat",                // [a-z0-9_-]{1,64}: the style key an effect clip stores
  *   "name": "Heartbeat",
+ *   "names": { "vi": "Nhịp tim" },     // optional, the name in other languages (StyleNames)
  *   "description": "...",             // optional, 256 characters at most
  *   "author": "...",                  // optional (default: EffectStyle.BUILTIN_AUTHOR)
  *   "intensity": { "label": "Strength", "min": 0.2, "max": 3 },  // optional; absent = no strength slider
@@ -50,6 +51,11 @@ public final class EffectStyleLoader {
 
     private static final Map<String, EffectStyle> REGISTRY = new ConcurrentHashMap<>();
 
+    /** Where the package editor keeps the item it is previewing: no file can have this id, and the lists leave it out. */
+    static final String DRAFT = "~draft";
+
+    static void putDraft(EffectStyle style) { REGISTRY.put(DRAFT, style); }
+
     private EffectStyleLoader() {}
 
     // ---- lookup (thread-safe: the render threads read it) -------------------------------
@@ -64,7 +70,8 @@ public final class EffectStyleLoader {
 
     /** All registered styles, sorted by name. */
     public static List<EffectStyle> list() {
-        List<EffectStyle> all = new ArrayList<>(REGISTRY.values());
+        List<EffectStyle> all = new ArrayList<>();
+        for (Map.Entry<String, EffectStyle> e : REGISTRY.entrySet()) if (!DRAFT.equals(e.getKey())) all.add(e.getValue());
         Collections.sort(all, new Comparator<EffectStyle>() {
             @Override public int compare(EffectStyle a, EffectStyle b) {
                 int c = a.getName().compareToIgnoreCase(b.getName());
@@ -112,7 +119,7 @@ public final class EffectStyleLoader {
     // ---- parse + validate --------------------------------------------------------------
 
     private static final String[] TOP_KEYS = {
-            "schema", "id", "name", "description", "author", "intensity", "period", "span", "referenceFrames", "channels",
+            "schema", "id", "name", "names", "description", "author", "intensity", "period", "span", "referenceFrames", "channels",
             "filters", "filterStrength"
     };
 
@@ -139,13 +146,15 @@ public final class EffectStyleLoader {
         String author = ClipAnimationLoader.optString(top, "author", "$", MAX_NAME_CHARS);
         if (author == null || author.isEmpty()) author = EffectStyle.BUILTIN_AUTHOR;
 
+        Map<String, String> labels = java.util.Collections.emptyMap();
         String label = null;
         float lo = DEFAULT_MIN, hi = DEFAULT_MAX;
         if (top.containsKey("intensity")) {
             Map<String, Object> object = ClipAnimationLoader.asObject(top.get("intensity"), "$.intensity");
-            ClipAnimationLoader.allowKeys(object, "$.intensity", "label", "min", "max");
+            ClipAnimationLoader.allowKeys(object, "$.intensity", "label", "labels", "min", "max");
             label = ClipAnimationLoader.optString(object, "label", "$.intensity", 32);
             if (label == null || label.isEmpty()) label = "Strength";
+            labels = StyleNames.read(object, "labels", "$.intensity", 32);
             double dlo = DEFAULT_MIN, dhi = DEFAULT_MAX;
             if (object.containsKey("min")) dlo = ClipAnimationLoader.reqNumber(object, "min", "$.intensity");
             if (object.containsKey("max")) dhi = ClipAnimationLoader.reqNumber(object, "max", "$.intensity");
@@ -208,7 +217,10 @@ public final class EffectStyleLoader {
                     ClipAnimationLoader.asObject(e.getValue(), path), channel, referenceFrames, path));
         }
         ClipAnimation animation = new ClipAnimation(id, name, ClipAnimation.Direction.IN, 1f, curves, false, referenceFrames);
-        return new EffectStyle(id, name, description, author, label, lo, hi, period, span, animation, filters, filterStrength);
+        EffectStyle made = new EffectStyle(id, name, description, author, label, lo, hi, period, span, animation, filters, filterStrength);
+        made.names = StyleNames.read(top, "names", "$", MAX_NAME_CHARS);
+        made.intensityLabels = labels;
+        return made;
     }
 
     private static String fmt(double d) {

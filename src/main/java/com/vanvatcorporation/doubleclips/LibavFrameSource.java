@@ -99,6 +99,16 @@ final class LibavFrameSource {
     private boolean demuxEnded = false, decoderEnded = false;
     private boolean started = false;
 
+    // a planned stream (the export): only the slots that will be shown are made, see plan()
+    private volatile boolean planned = false;
+    private final java.util.concurrent.BlockingQueue<Long> plan = new java.util.concurrent.LinkedBlockingQueue<>();
+    private long lastPlanned;                // guarded by plan
+    private long lastTarget;                 // the last slot of a step (decode thread)
+    private boolean soughtOnce = false;      // some formats (mkv) only read their keyframe index at the first seek
+    private boolean mustSeek = false;        // the decoder was drained after a single keyframe: it can't simply go on
+    private long demuxedTo = Long.MIN_VALUE; // timestamp of the last packet of our stream that was read
+    private long wholeFrom = Long.MIN_VALUE; // packets before this timestamp only matter as references
+
     /**
      * @param baseFrame the first grid slot {@link #nextSlot} fills (the decode is sought to just before it)
      * @param hwaccel   hardware decoding (VideoToolbox / D3D11VA / VAAPI), downloaded for the scaler; software if unavailable
@@ -109,6 +119,8 @@ final class LibavFrameSource {
         this.yuvOut = yuvOut;
         this.fps = fps;
         this.slot = baseFrame - 1;
+        this.lastPlanned = baseFrame - 1;
+        this.lastTarget = baseFrame - 1;
 
         AVFormatContext fmt = new AVFormatContext(null);
         check(avformat_open_input(fmt, path, (org.bytedeco.ffmpeg.avformat.AVInputFormat) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null), "open " + path);
@@ -119,6 +131,7 @@ final class LibavFrameSource {
             int index = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, (PointerPointer<?>) null, 0);
             check(index, "find a video stream");
             this.streamIndex = index;
+            for (int i = 0; i < fmt.nb_streams(); i++) if (i != index) fmt.streams(i).discard(AVDISCARD_ALL);   // no sound read here
             AVStream stream = fmt.streams(index);
             this.timeBase = av_q2d(stream.time_base());
             this.streamStart = stream.start_time() == AV_NOPTS_VALUE ? 0.0 : stream.start_time() * timeBase;
@@ -274,6 +287,14 @@ final class LibavFrameSource {
                     break;
                 }
                 boolean ours = packet.stream_index() == streamIndex;
+                if (ours) {
+                    long at = timestampOf(packet);
+                    if (at != AV_NOPTS_VALUE) {
+                        demuxedTo = Math.max(demuxedTo, at);
+                        // On the way to a slot further on, frames nothing else is built from are not decoded at all.
+                        codec.skip_frame(at < wholeFrom ? AVDISCARD_NONREF : AVDISCARD_DEFAULT);
+                    }
+                }
                 int sent = ours ? avcodec_send_packet(codec, packet) : 0;
                 av_packet_unref(packet);
                 if (ours) {
@@ -283,6 +304,168 @@ final class LibavFrameSource {
             }
         }
         return false;
+    }
+
+    private static long timestampOf(AVPacket p) {
+        return p.pts() != AV_NOPTS_VALUE ? p.pts() : p.dts();
+    }
+
+    // ---- jumping ahead (a planned stream) -------------------------------------------------------------
+
+    /** From this many slots on, a jump looks for a keyframe to continue from instead of decoding every frame up to the slot. */
+    private static final long JUMP_SLOTS = 8;
+    private static final int[] SEEK_BACK_SECONDS = {3, 11, 31};
+
+    /** Steps of this many slots and more may show a keyframe close by instead of the exact slot (a step is a whole number, hence the - 1). */
+    private double nearKeyframeFrom = Double.POSITIVE_INFINITY;
+
+    /** {@code seconds}: how far one output frame has to move on for that, {@link FastSpeedup#minStep}. */
+    void setNearKeyframeFrom(double seconds) {
+        nearKeyframeFrom = seconds * fps;
+    }
+
+    /** The stream makes only the slots given to {@link #plan}, jumping over the others. Call before the first frame. */
+    void setPlanned() {
+        planned = true;
+    }
+
+    /** One more slot that will be asked for (any thread; slots at or before one already planned are ignored). */
+    void plan(long wantedSlot) {
+        synchronized (plan) {
+            if (wantedSlot <= lastPlanned) return;
+            lastPlanned = wantedSlot;
+            plan.add(wantedSlot);
+        }
+    }
+
+    private long ticksOf(double slotPosition) {
+        return (long) Math.floor((slotPosition / fps + streamStart) / timeBase);
+    }
+
+    /** Timestamp of the last (backward) / first keyframe the file's index has at or before / after {@code ticks}. */
+    private long keyframe(long ticks, boolean backward) {
+        org.bytedeco.ffmpeg.avformat.AVIndexEntry e = avformat_index_get_entry_from_timestamp(
+                format.streams(streamIndex), ticks, backward ? AVSEEK_FLAG_BACKWARD : 0);
+        return e == null || e.isNull() ? AV_NOPTS_VALUE : e.timestamp();
+    }
+
+    private void seek(long ticks) {
+        av_seek_frame(format, streamIndex, ticks, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(codec);
+        av_frame_unref(decoded);
+        aheadValid = aheadShown = false;
+        demuxEnded = decoderEnded = mustSeek = false;
+        soughtOnce = sought = true;
+        demuxedTo = Long.MIN_VALUE;
+    }
+
+    /**
+     * The longest stretch without a keyframe between two times of a video, in seconds, read from the file's own index (nothing is
+     * decoded). Infinity when that can't be told: no index, no such file, or the libraries are not there.
+     */
+    static double longestKeyframeGap(String path, double fromSec, double toSec) {
+        if (!(toSec > fromSec) || path == null || !new java.io.File(path).isFile()) return Double.POSITIVE_INFINITY;
+        try {
+            AVFormatContext fmt = new AVFormatContext(null);
+            if (avformat_open_input(fmt, path, (org.bytedeco.ffmpeg.avformat.AVInputFormat) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null) < 0)
+                return Double.POSITIVE_INFINITY;
+            try {
+                if (avformat_find_stream_info(fmt, (PointerPointer<?>) null) < 0) return Double.POSITIVE_INFINITY;
+                int index = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, (PointerPointer<?>) null, 0);
+                if (index < 0) return Double.POSITIVE_INFINITY;
+                AVStream stream = fmt.streams(index);
+                double tb = av_q2d(stream.time_base());
+                double start = stream.start_time() == AV_NOPTS_VALUE ? 0.0 : stream.start_time() * tb;
+                av_seek_frame(fmt, index, Math.round((start + fromSec) / tb), AVSEEK_FLAG_BACKWARD);   // an mkv reads its index on the first seek
+                double last = fromSec, longest = 0;
+                int n = avformat_index_get_entries_count(stream), keys = 0;
+                for (int i = 0; i < n; i++) {
+                    org.bytedeco.ffmpeg.avformat.AVIndexEntry e = avformat_index_get_entry(stream, i);
+                    if (e == null || e.isNull() || (e.flags() & 1) == 0) continue;          // 1 = AVINDEX_KEYFRAME (not in the bindings)
+                    double t = e.timestamp() * tb - start;
+                    if (t <= fromSec) continue;
+                    if (t >= toSec) break;
+                    longest = Math.max(longest, t - last);
+                    last = t;
+                    keys++;
+                }
+                return keys == 0 ? Double.POSITIVE_INFINITY : Math.max(longest, toSec - last);
+            } finally {
+                avformat_close_input(fmt);
+            }
+        } catch (Throwable t) {
+            return Double.POSITIVE_INFINITY;
+        }
+    }
+
+    /**
+     * Puts the decoder just before slot {@code k}, which is further on than the next one. A fast clip shows one source frame in
+     * many (at 480x one every 16 seconds), so what lies between is sought over when the file has a keyframe there. Returns the
+     * picture itself when a keyframe close enough to {@code k} stands in for it, else null (the caller decodes up to {@code k}).
+     */
+    private Object jumpTo(long k) throws InterruptedException {
+        long step = k - lastTarget;
+        long from = aheadValid ? Math.max(slot, aheadSlot) : slot;
+        if (!mustSeek && k - from < JUMP_SLOTS) return null;
+        if (!soughtOnce && k - from >= fps) seek(ticksOf(k));          // (reads the index of a format that has it elsewhere)
+        long target = ticksOf(k + 0.5);
+        long before = keyframe(target, true), after = keyframe(target, false);
+
+        // A clip at the "Fast speedup" setting or above (FastSpeedup): a keyframe within a quarter of a step is a quarter of an output frame off at
+        // most, which can't be seen, and it is the only frame that has to be decoded.
+        if (!cpuOnly && step > nearKeyframeFrom - 1) {                             // (cpuOnly: the frame just before is needed too)
+            long near = before;
+            if (near == AV_NOPTS_VALUE || after != AV_NOPTS_VALUE && after - target < target - near) near = after;
+            if (near != AV_NOPTS_VALUE && Math.abs(near - target) * timeBase * fps <= step / 4.0 && near != shownKey) {
+                Object picture = keyframePicture(near, target, step / 4.0);
+                if (picture != null) return picture;
+            }
+        }
+
+        // Exactly slot k: from the last keyframe before it, unless the decoder is past that one already.
+        long safe = ticksOf(k - 4);                                    // (some indexes hold decode times, a few frames early)
+        boolean indexGoesOn = after != AV_NOPTS_VALUE;
+        long key = keyframe(safe, true);
+        boolean keyAhead = key != AV_NOPTS_VALUE && key > demuxedTo;
+        boolean unknown = !indexGoesOn && k - from >= 5 * fps;          // no index to ask: seek over a long way only
+        if (mustSeek || keyAhead || unknown) seek(safe);
+        return null;
+    }
+
+    /** The keyframe shown last on its own: not shown twice running. */
+    private long shownKey = Long.MIN_VALUE;
+    private boolean sought = false;          // the jump just made went through a seek
+
+    /**
+     * Decodes the one keyframe the index has at {@code ticks}, nothing else; null when that didn't give a picture, or the seek
+     * landed on another one (further than {@code slots} from {@code target}): an mp4's index holds decode times but is sought by
+     * presentation time, so the seek aims a few frames later and the packet's own time is what counts.
+     */
+    private Object keyframePicture(long ticks, long target, double slots) throws InterruptedException {
+        seek(ticks + (long) Math.ceil(4 / fps / timeBase));
+        boolean sent = false;
+        while (!sent && av_read_frame(format, packet) >= 0) {
+            if (packet.stream_index() == streamIndex && (packet.flags() & AV_PKT_FLAG_KEY) != 0) {
+                long at = timestampOf(packet);
+                if (at != AV_NOPTS_VALUE && Math.abs(at - target) * timeBase * fps > slots + 1) {
+                    av_packet_unref(packet);
+                    break;
+                }
+                codec.skip_frame(AVDISCARD_DEFAULT);
+                sent = avcodec_send_packet(codec, packet) >= 0;
+                av_packet_unref(packet);
+                break;
+            }
+            av_packet_unref(packet);
+        }
+        mustSeek = true;                                                // the decoder is drained here: whatever comes next seeks
+        if (!sent) return null;
+        avcodec_send_packet(codec, (AVPacket) null);
+        if (avcodec_receive_frame(codec, decoded) < 0) return null;
+        Object picture = convertInto(decoded);
+        av_frame_unref(decoded);
+        if (picture != null) shownKey = ticks;
+        return picture;
     }
 
     private long slotOf(AVFrame frame) {
@@ -301,14 +484,38 @@ final class LibavFrameSource {
     }
 
     /**
-     * Fills {@code next} with the picture of the next grid slot; {@code current} holds the previous slot's picture (repeated when no
-     * new frame is due). False at the end of the file, with nothing written (the caller holds its last frame).
+     * The picture of grid slot {@code k} (the next one, or further on in a planned stream): {@link #REPEAT} when no new
+     * frame is due (the previous slot's picture stays), {@link #END} at the end of the file.
      */
-    private Object produceSlot() throws InterruptedException {
-        long k = slot + 1;
-        if (!started) {
+    private Object produceSlot(long k) throws InterruptedException {
+        boolean jumps = planned && (mustSeek || k > slot + 1);
+        sought = false;
+        if (jumps) {
+            Object keyframe = jumpTo(k);
+            lastTarget = k;
+            if (keyframe != null) {
+                slot = k;
+                started = hasPicture = true;
+                return keyframe;
+            }
+            // Until shortly before k only the reference frames are decoded (a quarter of a second is left for uneven timestamps).
+            wholeFrom = ticksOf(k - Math.max(4, fps / 4));
+        }
+        lastTarget = k;
+        if (!started || jumps && !aheadValid && !decoderEnded) {
+            boolean placed = started ? sought : k > 0;                  // the decoder was sought to somewhere before k
             started = true;
             pullAhead();
+            // A format without an index (.ts) is sought to any packet, and decoding then only starts at the next keyframe, which can
+            // be seconds past k: go further back until it starts before k.
+            for (int back = 0; placed && aheadValid && aheadSlot > k && back < SEEK_BACK_SECONDS.length; back++) {
+                double earlier = k - SEEK_BACK_SECONDS[back] * fps;
+                seek(ticksOf(Math.max(0, earlier)));
+                // the very start: by position, a search by time lands just after the first keyframe of a .ts
+                if (earlier <= 0 && (format.iformat().flags() & AVFMT_NO_BYTE_SEEK) == 0) av_seek_frame(format, -1, 0, AVSEEK_FLAG_BYTE);
+                pullAhead();
+                if (earlier <= 0) break;
+            }
         }
         // Every decoded frame at or before slot k is passed; the latest of them is the picture. Only that one is scaled.
         boolean due = false, dueShown = false;
@@ -323,7 +530,7 @@ final class LibavFrameSource {
         if (due) {
             token = dueShown ? REPEAT : convertInto(candidate);
             av_frame_unref(candidate);
-        } else if (slot < 0 || !hasPicture) {
+        } else if (slot < 0 || !hasPicture || sought) {
             // nothing at or before the first slot (the file starts later): its first frame stands in until its own slot comes
             if (!aheadValid) return END;
             token = convertInto(decoded);
@@ -347,7 +554,10 @@ final class LibavFrameSource {
     private Object convertInto(AVFrame frame) throws InterruptedException {
         if (gpuMode && GpuFrames.enabled() && frame.hw_frames_ctx() != null && frame.format() == AV_PIX_FMT_VIDEOTOOLBOX) {
             long pixelBuffer = frame.data(3).address();
-            if (pixelBuffer != 0 && MacVideo.supported(MacVideo.pixelFormat(pixelBuffer))) return MacVideo.retain(pixelBuffer);
+            if (pixelBuffer != 0 && MacVideo.supported(MacVideo.pixelFormat(pixelBuffer))) {
+                GpuProfile.DECODE_ZERO_COPY.incrementAndGet();
+                return MacVideo.retain(pixelBuffer);
+            }
         }
         ByteBuffer target = free.take();
         if (convert(frame, target)) return target;
@@ -424,8 +634,10 @@ final class LibavFrameSource {
     private void produce() {
         try {
             while (!stopping) {
-                Object token = produceSlot();
+                long k = planned ? plan.take() : slot + 1;
+                Object token = produceSlot(k);
                 ready.put(token);
+                readySlots.add(k);
                 if (token == END) return;
             }
         } catch (InterruptedException ignored) {
@@ -455,6 +667,11 @@ final class LibavFrameSource {
             ready.offer(END);                                   // stays at the end
             return false;
         }
+        try {
+            handedOut = readySlots.take();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         if (token == REPEAT) {
             long held = GpuFrames.get(current);
             if (held != 0) GpuFrames.replace(next, MacVideo.retain(held));      // the same GPU frame again
@@ -471,6 +688,15 @@ final class LibavFrameSource {
             free.add(frame);
         }
         return true;
+    }
+
+    /** The grid slot of every picture in {@code ready}, in the same order. */
+    private final java.util.concurrent.BlockingQueue<Long> readySlots = new java.util.concurrent.LinkedBlockingQueue<>();
+    private long handedOut = -1;
+
+    /** The absolute grid slot {@link #nextSlot} filled last. */
+    long lastSlot() {
+        return handedOut;
     }
 
     private volatile boolean producerStarted = false;
@@ -512,13 +738,17 @@ final class LibavFrameSource {
         AVFrame frame = source;
         if (source.hw_frames_ctx() != null) {             // a hardware frame: download it for the scaler
             av_frame_unref(software);
+            long downloadStart = System.nanoTime();
             if (av_hwframe_transfer_data(software, source, 0) < 0) {
                 error("couldn't download a hardware frame");
                 return false;
             }
+            GpuProfile.DECODE_DOWNLOADED.incrementAndGet();
+            GpuProfile.DECODE_DOWNLOAD_NANOS.addAndGet(System.nanoTime() - downloadStart);
             av_frame_copy_props(software, source);
             frame = software;
         }
+        if (source.hw_frames_ctx() == null) GpuProfile.DECODE_SOFTWARE.incrementAndGet();
         int srcFormat = frame.format();
         boolean fullRange = frame.color_range() == AVCOL_RANGE_JPEG;
         int space = frame.colorspace();

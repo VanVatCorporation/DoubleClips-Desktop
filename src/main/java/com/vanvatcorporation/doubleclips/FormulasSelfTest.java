@@ -46,6 +46,12 @@ public class FormulasSelfTest {
         // plain value is what a new keyframe records
         Formulas.set(c, "Opacity", "99");
         eq("plain value ignores formula", c.keyframes.plainValueAtTime(c, 4f, ValueType.Opacity), 0.5f);
+        Clip keyed = new Clip(c);
+        keyed.keyframes.toggleKeyLinked(keyed, 4f, ValueType.Opacity, 30);
+        eq("the diamond records the plain value", keyed.keyframes.plainValueAtTime(keyed, 4f, ValueType.Opacity), 0.5f);
+        keyed = new Clip(c);
+        keyed.keyframes.toggleKeys(keyed, 4f, java.util.List.of(ValueType.Opacity), 30);
+        eq("a section's diamond too", keyed.keyframes.plainValueAtTime(keyed, 4f, ValueType.Opacity), 0.5f);
         // text formula
         Clip t = new Clip();
         t.startTime = 0f; t.duration = 4f; t.textContent = "plain"; t.type = com.vanvatcorporation.doubleclips.data.editing.ClipType.TEXT;

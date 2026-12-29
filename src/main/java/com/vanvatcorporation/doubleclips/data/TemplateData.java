@@ -31,10 +31,17 @@ public class TemplateData implements Serializable {
     private int bookmarkCount;
     /** Comments on the template, as the server counts them (the list in `comments` is only filled when the tab is opened). */
     private int commentCount;
+    /** How often its link was sent to an app or copied (0 from an older server). */
+    private int shareCount;
     /** false = the author turned comments off: the list is still readable, nobody can add to it. Older servers send nothing = on. */
     private boolean commentsEnabled = true;
     /** The author lets viewers open the filled template in the editor. Older servers send nothing = yes. */
     private boolean editable = true;
+    /** Address of the author's project as a ZIP ("Edit with my resources"). Null/empty = the author didn't share it. */
+    private String templateProjectLink;
+    /** The signed-in account follows the author. null = an older server, which knows nothing about following. */
+    private Boolean isFollowingAuthor;
+    public Boolean isFollowingAuthor() { return isFollowingAuthor; }
     public boolean isLiked;
     public boolean isBookmarked;
     private ArrayList<TemplateComment> comments = new ArrayList<>();
@@ -58,9 +65,12 @@ public class TemplateData implements Serializable {
     public int getHeartCount() { return heartCount; }
     public int getBookmarkCount() { return bookmarkCount; }
     public int getCommentCount() { return commentCount; }
+    public int getShareCount() { return shareCount; }
     public boolean isCommentsEnabled() { return commentsEnabled; }
     public boolean isEditable() { return editable; }
     public void setEditable(boolean on) { this.editable = on; }
+    /** The author's whole project to open in the editor, or "" when there is none (or editing is off). */
+    public String getTemplateProjectLink() { return editable ? cleanLink(templateProjectLink) : ""; }
     public void setCommentsEnabled(boolean on) { this.commentsEnabled = on; }
     /** The timeline's address, or "" when the server has none: a null, "null", or anything that is not an http(s) address counts as none. */
     public String getTemplateTimelineLink() { return cleanLink(templateTimelineLink); }
@@ -139,6 +149,7 @@ public class TemplateData implements Serializable {
     public void setBookmarkCount(int bookmarkCount) { this.bookmarkCount = bookmarkCount; }
     public void setUseCount(int useCount) { this.useCount = useCount; }
     public void setCommentCount(int commentCount) { this.commentCount = commentCount; }
+    public void setShareCount(int shareCount) { this.shareCount = shareCount; }
 
     public void setFfmpegCommand(String ffmpegCommand) {
         this.ffmpegCommand = ffmpegCommand;

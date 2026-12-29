@@ -43,6 +43,8 @@ public final class TemplateUseModel {
         public double endTrim;
         /** How long the template keeps this clip on screen (seconds; 0 = unknown, an old template). */
         public double targetDuration;
+        /** Seconds of footage that takes at the clip's speed (2x: twice {@link #targetDuration}); 0 = unknown. */
+        public double sourceLength;
         /** Id of the group the template put this clip in (clips that share one source); null = it stands alone. */
         public String group;
         /** The person gave this clip its own media after the group was filled: the group no longer sets it. */
@@ -60,13 +62,14 @@ public final class TemplateUseModel {
 
         /** A video that ends before the template clip does: the clip just ends early. */
         public boolean endsEarly() {
-            return kind == Kind.VIDEO && targetDuration > 0 && trimmedLength() < targetDuration - 0.05;
+            return kind == Kind.VIDEO && targetDuration > 0 && trimmedLength() < sourceLength - 0.05;
         }
 
         /** An empty slot that keeps what the template says about the clip. */
         Slot emptied() {
             Slot s = new Slot();
             s.targetDuration = targetDuration;
+            s.sourceLength = sourceLength;
             s.group = group;
             s.sourceTrim = sourceTrim;
             return s;
@@ -120,10 +123,14 @@ public final class TemplateUseModel {
             for (TemplateTimelineInfo.Slot si : info.slots) {
                 Slot s = new Slot();
                 s.targetDuration = si.duration;
+                s.sourceLength = si.sourceLength();
                 slots.add(s);
             }
         } else {
-            for (int i = 0; i < slots.size(); i++) slots.get(i).targetDuration = info.slots.get(i).duration;
+            for (int i = 0; i < slots.size(); i++) {
+                slots.get(i).targetDuration = info.slots.get(i).duration;
+                slots.get(i).sourceLength = info.slots.get(i).sourceLength();
+            }
         }
         for (int i = 0; i < slots.size() && i < info.slots.size(); i++) {
             slots.get(i).group = info.slots.get(i).group;
@@ -254,6 +261,7 @@ public final class TemplateUseModel {
             slot.typeDescription = origin.typeDescription;
             slot.mediaDuration = origin.mediaDuration;
             slot.targetDuration = slots.get(m).targetDuration;
+            slot.sourceLength = slots.get(m).sourceLength;
             slot.shortFix = origin.shortFix;
             slot.group = slots.get(m).group;
             slot.sourceTrim = slots.get(m).sourceTrim;
@@ -266,7 +274,7 @@ public final class TemplateUseModel {
     private static void applyDefaultTrim(Slot slot) {
         if (slot.kind != Kind.VIDEO) return;
         double media = slot.mediaDuration;
-        double want = slot.targetDuration > 0 ? Math.min(media, slot.targetDuration) : media;
+        double want = slot.sourceLength > 0 ? Math.min(media, slot.sourceLength) : media;
         double start = slot.group != null ? Math.min(Math.max(0, slot.sourceTrim), Math.max(0, media - want)) : 0;
         slot.startTrim = start;
         slot.endTrim = Math.min(media, start + want);
@@ -277,6 +285,7 @@ public final class TemplateUseModel {
         Slot old = slots.get(index);
         Slot slot = new Slot();
         slot.targetDuration = old.targetDuration;
+        slot.sourceLength = old.sourceLength;
         slot.group = old.group;
         slot.sourceTrim = old.sourceTrim;
         slot.detached = detach && slot.group != null;
@@ -286,7 +295,7 @@ public final class TemplateUseModel {
         if (media.isVideo) {
             slot.kind = Kind.VIDEO;
             slot.mediaDuration = Double.isFinite(media.duration) ? Math.max(0, media.duration) : 0;
-            applyDefaultTrim(slot);   // the template keeps this clip on screen for targetDuration: start with that much
+            applyDefaultTrim(slot);   // start with the footage the template clip plays
         } else {
             slot.kind = Kind.IMAGE;
         }

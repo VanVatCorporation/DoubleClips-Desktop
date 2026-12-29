@@ -86,7 +86,15 @@ public class ProfilePane extends VBox {
         summaryLabel = new Label("");
         summaryLabel.getStyleClass().add("profile-summary");
 
-        profileHeader = new VBox(8, avatar, nameLabel, emailLabel, summaryLabel);
+        // My own creator page: how others see me, and where I write my name, bio and links
+        Button myPage = new Button(I18n.t("See my page"));
+        myPage.getStyleClass().add("app-button");
+        myPage.setOnAction(e -> {
+            User me = AuthRepository.getInstance().getCurrentUser();
+            if (me != null) com.vanvatcorporation.doubleclips.ui.CreatorWindow.open(me.getUsername(), getScene().getWindow());
+        });
+
+        profileHeader = new VBox(8, avatar, nameLabel, emailLabel, summaryLabel, myPage);
         profileHeader.setAlignment(Pos.CENTER);
         VBox.setMargin(nameLabel, new Insets(10, 0, 0, 0));
         VBox.setMargin(summaryLabel, new Insets(8, 0, 0, 0));

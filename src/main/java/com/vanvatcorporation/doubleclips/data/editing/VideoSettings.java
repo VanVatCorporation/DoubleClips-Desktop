@@ -28,6 +28,17 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     // field existed will Gson-deserialize it to null; getRenderEngine() below
     // falls back to "ffmpeg" for exactly that case.
     @Expose public String renderEngine;
+    // True once the user picked an engine themselves. Until then the engine is OpenGL (the default for every project, old
+    // ones included: their saved "ffmpeg" was only the old default, not a choice).
+    @Expose public boolean renderEngineChosen;
+
+    /** The file an export ends in ({@link com.vanvatcorporation.doubleclips.ExportFormat}); null in older projects = MP4. The phones use the same key. */
+    @Expose public String exportFormat;
+    /** How big an exported GIF gets ({@link com.vanvatcorporation.doubleclips.ExportFormat.GifSize}). */
+    @Expose public String exportGifSize;
+    /** Optical flow for the whole exported video, up to {@link #exportOpticalFlowFps} (0 = never chosen, see ExportSmoothing). The phones use the same keys. */
+    @Expose public boolean exportOpticalFlow;
+    @Expose public int exportOpticalFlowFps;
 
     public int outputWidth;
     public int outputHeight;
@@ -43,7 +54,7 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
         this.tune = tune;
         this.isStretchToFull = false;
         this.useHardwareAccel = true;
-        this.renderEngine = "ffmpeg";
+        this.renderEngine = "opengl";
     }
 
     public static VideoSettings createDefault() {
@@ -76,9 +87,18 @@ public class VideoSettings implements Serializable, UnknownKeysHolder {
     public boolean isStretchToFull() { return isStretchToFull; }
     public boolean isUseHardwareAccel() { return useHardwareAccel; }
 
-    public String getRenderEngine() { return renderEngine != null ? renderEngine : "ffmpeg"; }
-    public void setRenderEngine(String renderEngine) { this.renderEngine = renderEngine; }
+    public String getRenderEngine() { return renderEngineChosen && renderEngine != null ? renderEngine : "opengl"; }
+    public void setRenderEngine(String renderEngine) { this.renderEngine = renderEngine; this.renderEngineChosen = true; }
     public boolean isOpenGlRenderEngine() { return "opengl".equals(getRenderEngine()); }
+
+    /** The same picture with fewer losses, for a render that is encoded once more afterwards. */
+    public VideoSettings forIntermediate() {
+        VideoSettings s = new VideoSettings(videoWidth, videoHeight, frameRate, Math.max(1, crf - 8), clipCap, preset, tune);
+        s.bitrate = bitrate > Integer.MAX_VALUE / 2 ? bitrate : bitrate * 2;
+        s.isStretchToFull = isStretchToFull;
+        s.useHardwareAccel = useHardwareAccel;
+        return s;
+    }
 
     public int getClipCap() { return clipCap; }
 

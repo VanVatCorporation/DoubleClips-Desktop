@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.TemplateStripMath;
 import com.vanvatcorporation.doubleclips.TemplateTimelineInfo;
 import com.vanvatcorporation.doubleclips.TemplateTimelineInfo.StripClip;
@@ -160,7 +162,7 @@ public final class TemplateTimelineStrip extends Region {
             g.setFill(Color.web("#a0a0a0"));
             g.setFont(Font.font(12));
             g.setTextAlign(TextAlignment.CENTER);
-            g.fillText("The timeline appears when the preview has loaded", w / 2, h / 2 + 4);
+            g.fillText(I18n.t("The timeline appears when the preview has loaded"), w / 2, h / 2 + 4);
             return;
         }
         double pps = pixelsPerSecond();

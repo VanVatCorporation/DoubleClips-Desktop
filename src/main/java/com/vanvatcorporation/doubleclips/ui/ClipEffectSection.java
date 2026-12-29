@@ -4,6 +4,7 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 
 import com.vanvatcorporation.doubleclips.EffectCatalog;
 import com.vanvatcorporation.doubleclips.data.editing.Clip;
+import com.vanvatcorporation.doubleclips.data.editing.ClipType;
 import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty.KeyState;
 import com.vanvatcorporation.doubleclips.data.editing.EffectTemplate;
 import com.vanvatcorporation.doubleclips.data.editing.Keyframe;
@@ -50,10 +51,12 @@ final class ClipEffectSection {
     private static final String NONE = "none";
 
     private final PropertyContext context;
+    private final ClipPeers peers;
     private Image noneTile;
 
     ClipEffectSection(PropertyContext context) {
         this.context = context;
+        this.peers = new ClipPeers(context, c -> c.type == ClipType.VIDEO || c.type == ClipType.IMAGE || c.type == ClipType.TEXT);
     }
 
     VBox build(Clip clip) {
@@ -65,7 +68,7 @@ final class ClipEffectSection {
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
         String shown = fx == null ? "None" : (style != null ? style.title : fx.style + " (not installed)");
-        Button open = new Button(shown + "   \u25B8");
+        Button open = new Button((peers.mixed(clip, c -> c.clipEffect == null ? NONE : c.clipEffect.style) ? ClipPeers.MIXED : shown) + "   \u25B8");
         open.getStyleClass().add("tool-button");
         open.setMaxWidth(Double.MAX_VALUE);
         open.setOnAction(e -> showBrowser(clip, open));
@@ -76,8 +79,7 @@ final class ClipEffectSection {
             return box;
         }
         if (style == null) {
-            box.getChildren().add(note("This effect comes from a newer version of the app, so it isn't drawn here. "
-                    + "It is kept in the project until you pick another."));
+            box.getChildren().add(note(I18n.t("This effect comes from a newer version of the app, so it isn't drawn here. It is kept in the project until you pick another.")));
             return box;
         }
 
@@ -87,9 +89,24 @@ final class ClipEffectSection {
         float room = Math.max(0f, clip.duration - start);
         float length = fx.duration > 0f ? Math.min(fx.duration, room) : room;
         final float shownStart = start, shownLength = length;
-        TextField startField = field(shownStart);
-        TextField lengthField = field(shownLength);
+        final boolean many = peers.of(clip).size() > 1;
+        TextField startField = new TextField(peers.text(clip, c -> c.clipEffect == null ? null : trim(window(c)[0])));
+        TextField lengthField = new TextField(peers.text(clip, c -> c.clipEffect == null ? null : trim(window(c)[1])));
         Runnable applyTiming = () -> {
+            if (many) {
+                // a box still showing "-" leaves that value of each clip alone; so does one that was not touched
+                String s = startField.getText(), l = lengthField.getText();
+                boolean newStart = !s.equals(peers.text(clip, c -> c.clipEffect == null ? null : trim(window(c)[0])));
+                boolean newLength = !l.equals(peers.text(clip, c -> c.clipEffect == null ? null : trim(window(c)[1])));
+                if (newStart || newLength) peers.each(clip, c -> {
+                    if (c.clipEffect == null) return;
+                    float[] w = window(c);
+                    // a window that lasts until the clip ends keeps doing so
+                    float lasts = newLength ? parse(lengthField, w[1]) : c.clipEffect.duration > 0f ? w[1] : 0f;
+                    commitTiming(c, newStart ? parse(startField, w[0]) : w[0], lasts);
+                });
+                return;
+            }
             if (!commitTiming(clip, parse(startField, shownStart), parse(lengthField, shownLength))) {
                 startField.setText(trim(shownStart));   // nothing changed (or the typed value was out of range): show what is kept
                 lengthField.setText(trim(shownLength));
@@ -106,9 +123,10 @@ final class ClipEffectSection {
             Label strengthLabel = new Label(style.intensityLabel);
             strengthLabel.getStyleClass().add("text-muted");
             strengthLabel.setStyle("-fx-font-size: 11px;");
-            Label number = new Label(strengthText(value));
+            Label number = new Label(peers.text(clip, c -> strengthLabel(c, shownTime)));
             number.setStyle("-fx-font-size: 11px;");
-            Slider slider = new Slider(style.intensityMin, style.intensityMax, value);
+            Slider slider = new Slider(style.intensityMin, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(style.intensityMax, EffectCatalog.STRENGTH_MAX, value), value);
+            slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
             slider.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(slider, Priority.ALWAYS);
             final boolean[] fromCode = {false};
@@ -116,10 +134,10 @@ final class ClipEffectSection {
             slider.valueProperty().addListener((o, was, now) -> {
                 number.setText(strengthText(now.floatValue()));
                 if (fromCode[0]) return;
-                if (!slider.isValueChanging()) commitStrength(clip, now.floatValue());
+                if (!slider.isValueChanging()) peers.each(clip, c -> commitStrength(c, now.floatValue()));
             });
             slider.valueChangingProperty().addListener((o, was, changing) -> {
-                if (!changing) commitStrength(clip, (float) slider.getValue());
+                if (!changing) peers.each(clip, c -> commitStrength(c, (float) slider.getValue()));
             });
 
             Button keyButton = new Button();
@@ -127,10 +145,10 @@ final class ClipEffectSection {
             keyButton.setPadding(new Insets(4));
             keyButton.setMaxHeight(Double.MAX_VALUE);
             KeyDiamond diamond = new KeyDiamond();
-            diamond.setState(clip.keyframes == null ? KeyState.NONE : clip.keyframes.stateAt(clip, shownTime, VideoProperties.ValueType.Strength));
+            diamond.setState(peers.state(clip, shownTime, c -> strengthState(c, shownTime)));
             keyButton.setGraphic(diamond);
-            keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-            keyButton.setOnAction(e -> toggleStrengthKey(clip));
+            keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+            keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> strengthState(c, context.getCurrentTime()), this::toggleStrengthKey));
 
             // Follows the playhead (scrubbing, playing): the strength there and the diamond's state.
             context.addPropertyUpdater(() -> {
@@ -138,13 +156,14 @@ final class ClipEffectSection {
                 if (clip.clipEffect == null) return;
                 float v = EffectCatalog.clampIntensity(style, strengthAt(clip, time));
                 if (!slider.isValueChanging()) {
+                    String now = peers.text(clip, c -> strengthLabel(c, time));
                     fromCode[0] = true;
-                    slider.setValue(v);
+                    slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
                     fromCode[0] = false;
+                    number.setText(now);
                 }
-                number.setText(strengthText(v));
-                diamond.setState(clip.keyframes == null ? KeyState.NONE : clip.keyframes.stateAt(clip, time, VideoProperties.ValueType.Strength));
-                keyButton.setDisable(!playheadInside(clip, time));
+                diamond.setState(peers.state(clip, time, c -> strengthState(c, time)));
+                keyButton.setDisable(!peers.anyInside(clip, time));
             });
 
             HBox strengthRow = new HBox(8, slider, number, keyButton);
@@ -152,9 +171,27 @@ final class ClipEffectSection {
             box.getChildren().add(new VBox(4, strengthLabel, strengthRow));
         }
 
-        box.getChildren().add(note("Filters this clip only, after its mask and before its blend mode. The diamond animates the strength "
-                + "over the clip. Drawn by the OpenGL engine (the FFmpeg export skips it)."));
+        box.getChildren().add(note(I18n.t("Filters this clip only, after its mask and before its blend mode. The diamond animates the strength over the clip. Drawn by the OpenGL engine (the FFmpeg export skips it).")));
         return box;
+    }
+
+    /** When the clip's effect shows inside the clip: start and length in seconds. */
+    private static float[] window(Clip clip) {
+        EffectTemplate fx = clip.clipEffect;
+        float start = fx.offset == null ? 0f : Math.max(0f, fx.offset.floatValue());
+        if (start >= clip.duration) start = 0f;
+        float room = Math.max(0f, clip.duration - start);
+        return new float[]{start, fx.duration > 0f ? Math.min(fx.duration, room) : room};
+    }
+
+    /** The strength as the slider writes it; null for a clip without an effect that has one. */
+    private static String strengthLabel(Clip clip, float time) {
+        EffectCatalog.Style s = clip.clipEffect == null ? null : EffectCatalog.find(clip.clipEffect.style);
+        return s == null || !s.hasIntensity() ? null : strengthText(EffectCatalog.clampIntensity(s, strengthAt(clip, time)));
+    }
+
+    private static KeyState strengthState(Clip clip, float time) {
+        return clip.keyframes == null ? KeyState.NONE : clip.keyframes.stateAt(clip, time, VideoProperties.ValueType.Strength);
     }
 
     // ---- edits ---------------------------------------------------------------------------------
@@ -213,7 +250,7 @@ final class ClipEffectSection {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     private static boolean playheadInside(Clip clip, float time) {
@@ -294,7 +331,7 @@ final class ClipEffectSection {
 
     private void showBrowser(Clip clip, Button owner) {
         List<TileGridDialog.Tile> tiles = new ArrayList<>();
-        tiles.add(new TileGridDialog.Tile(NONE, "None", null, Collections.<String>emptySet(), this::noneTile, false));
+        tiles.add(new TileGridDialog.Tile(NONE, I18n.t("None"), null, Collections.<String>emptySet(), this::noneTile, false));
         for (EffectCatalog.Style st : EffectCatalog.styles()) {
             Set<String> engines = new LinkedHashSet<>();
             for (String engine : st.engines()) {
@@ -306,12 +343,14 @@ final class ClipEffectSection {
                     () -> context.tilePreviews().effectLoop(st.key, 1f)));
         }
         List<TileGridDialog.Section> sections = new ArrayList<>();
-        sections.add(new TileGridDialog.Section("Clip effect", tiles));
+        sections.add(new TileGridDialog.Section(I18n.t("Clip effect"), tiles));
         Window window = owner.getScene() != null ? owner.getScene().getWindow() : null;
-        String selected = clip.clipEffect == null ? NONE : clip.clipEffect.style;
-        TileGridDialog.show(window, "Clip effect", sections, selected, new TileGridDialog.Listener() {
+        String selected = peers.text(clip, c -> c.clipEffect == null ? NONE : c.clipEffect.style);
+        TileGridDialog.show(window, I18n.t("Clip effect"), sections, selected, new TileGridDialog.Listener() {
             @Override
-            public void onPick(TileGridDialog.Tile tile) {
+            public void onPick(TileGridDialog.Tile tile) { peers.each(clip, c -> pick(c, tile)); }
+
+            private void pick(Clip clip, TileGridDialog.Tile tile) {
                 if (NONE.equals(tile.id)) {
                     if (clip.clipEffect != null) commit(clip, "Remove Clip Effect", null);
                     return;

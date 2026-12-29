@@ -78,6 +78,7 @@ public final class PreviewClient {
     private final WritableImage[] images = new WritableImage[2];
     private int nextImage = 1;               // FX thread: the one to write next
     private volatile WritableImage image;    // the one holding the newest complete frame
+    private int imageSeq;                    // FX thread: which request that frame answers
 
     // FX-thread state
     private String lastTimelineJson;
@@ -89,6 +90,7 @@ public final class PreviewClient {
     private final ArrayBlockingQueue<byte[]> freeBuffers = new ArrayBlockingQueue<>(FRAME_BUFFERS);
     private final Object deliverLock = new Object();
     private byte[] pendingFrame;      // guarded by deliverLock
+    private int pendingSeq;           // guarded by deliverLock
     private boolean deliverScheduled; // guarded by deliverLock
 
     /**
@@ -113,6 +115,12 @@ public final class PreviewClient {
 
     /** The image holding the newest frame; null until {@link Listener#onReady()}. Changes on every frame. */
     public WritableImage image() { return image; }
+
+    /** The number of the request {@link #image()} answers (FX thread); see {@link #lastRequest()}. */
+    public int imageSeq() { return imageSeq; }
+
+    /** The number of the newest frame request. Only the newest is ever rendered, so an older one may never be answered. */
+    public int lastRequest() { return seq.get(); }
 
     public boolean isUsable() { return !failed && !closing; }
 
@@ -232,6 +240,16 @@ public final class PreviewClient {
                 + ",\"playing\":" + playing + "}");
     }
 
+    /** The package editor: the draft item the stand-in clips show (see PackageDraftPreview), read by the worker before the next frame. */
+    public void setPackageDraft(String draft, String section, String itemText) {
+        JsonObject cmd = new JsonObject();
+        cmd.addProperty("cmd", "draft");
+        cmd.addProperty("package", draft);
+        cmd.addProperty("section", section);
+        cmd.addProperty("item", itemText);
+        send(cmd.toString());
+    }
+
     /**
      * The worker's copy of the timeline no longer matches the editor's (a gesture patched it, then
      * was cancelled or committed): the next requestFrame re-sends the whole timeline.
@@ -287,6 +305,15 @@ public final class PreviewClient {
                 + ",\"playing\":false}");
     }
 
+    /** The Adjust tab in flight: streams one clip's whole colour grading (null = none) and asks for a frame. */
+    public void requestLiveGrade(int trackIndex, int clipIndex, com.vanvatcorporation.doubleclips.ColorGrade grade, float timeSeconds) {
+        if (failed || closing) return;
+        lastTimelineJson = null; // the worker's copy is about to differ from the editor's
+        send("{\"cmd\":\"livegrade\",\"track\":" + trackIndex + ",\"clip\":" + clipIndex + ",\"grade\":" + GSON.toJson(grade) + "}");
+        lastRenderNanos = System.nanoTime();
+        send("{\"cmd\":\"render\",\"seq\":" + seq.incrementAndGet() + ",\"t\":" + timeSeconds + ",\"playing\":false}");
+    }
+
     // ── picker tiles (made by the worker's real renderer, see TileRenderer) ──────────────────
 
     private static final class PendingTile {
@@ -304,18 +331,18 @@ public final class PreviewClient {
 
     /**
      * Asks the worker for {@code frames} pictures of a transition ({@code kind} "transition", progress 0 to 1) or of an
-     * effect ({@code kind} "effect", spread over its loop), {@code side} pixels square, BGRA with the top row first.
+     * effect ({@code kind} "effect", spread over its loop) or of an In / Out animation ("animation"), BGRA with the top row first.
      * The future gives null when the worker cannot make it (a style the renderer does not draw, no worker, a timeout).
      * Any thread; do not block the FX thread on it.
      */
-    public java.util.concurrent.CompletableFuture<byte[][]> requestTile(String kind, String style, float intensity, int side, int frames) {
+    public java.util.concurrent.CompletableFuture<byte[][]> requestTile(String kind, String style, float intensity, int width, int height, int frames) {
         if (!isUsable() || frames < 1 || frames > 200) return java.util.concurrent.CompletableFuture.completedFuture(null);
         int req = tileCounter.incrementAndGet() & 0x7FFFFF;
         PendingTile pending = new PendingTile(frames);
         tiles.put(req, pending);
         pending.future.orTimeout(30, TimeUnit.SECONDS).whenComplete((r, e) -> tiles.remove(req));
         send("{\"cmd\":\"tile\",\"req\":" + req + ",\"kind\":" + GSON.toJson(kind) + ",\"style\":" + GSON.toJson(style)
-                + ",\"frames\":" + frames + ",\"side\":" + side + ",\"intensity\":" + intensity + "}");
+                + ",\"frames\":" + frames + ",\"w\":" + width + ",\"h\":" + height + ",\"intensity\":" + intensity + "}");
         return pending.future.handle((r, e) -> e == null ? r : null);
     }
 
@@ -383,7 +410,7 @@ public final class PreviewClient {
                 byte[] buffer = freeBuffers.poll();
                 if (buffer == null || buffer.length != length) buffer = new byte[length];
                 in.readFully(buffer, 0, length);
-                deliver(buffer, w, h);
+                deliver(buffer, frameSeq, w, h);
             }
         } catch (IOException e) {
             if (!closing) {
@@ -410,17 +437,20 @@ public final class PreviewClient {
         });
     }
 
-    private void deliver(byte[] frame, int w, int h) {
+    private void deliver(byte[] frame, int frameSeq, int w, int h) {
         synchronized (deliverLock) {
             if (pendingFrame != null) freeBuffers.offer(pendingFrame); // the UI never got to it: drop it
             pendingFrame = frame;
+            pendingSeq = frameSeq;
             if (deliverScheduled) return;
             deliverScheduled = true;
         }
         Platform.runLater(() -> {
             byte[] toShow;
+            int shownSeq;
             synchronized (deliverLock) {
                 toShow = pendingFrame;
+                shownSeq = pendingSeq;
                 pendingFrame = null;
                 deliverScheduled = false;
             }
@@ -432,6 +462,7 @@ public final class PreviewClient {
                 // each pixel of every frame (up to 8 MB a frame) on this thread for nothing.
                 target.getPixelWriter().setPixels(0, 0, w, h, PixelFormat.getByteBgraPreInstance(), toShow, 0, w * 4);
                 image = target;
+                imageSeq = shownSeq;
                 nextImage ^= 1;
                 listener.onFrame(); // the view switches to the image that was just completed
             }

@@ -18,6 +18,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 
 import java.util.Locale;
+import com.vanvatcorporation.doubleclips.data.PropertyRanges;
 
 /**
  * The "Audio Volume" row of a video / audio clip's Properties tab, with the keyframe diamond beside it (the iOS design):
@@ -33,9 +34,11 @@ import java.util.Locale;
 final class AudioVolumeRow {
 
     private final PropertyContext context;
+    private final ClipPeers peers;
 
     AudioVolumeRow(PropertyContext context) {
         this.context = context;
+        this.peers = new ClipPeers(context, AudioSection::supports);
     }
 
     VBox build(Clip clip) {
@@ -44,13 +47,13 @@ final class AudioVolumeRow {
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
 
-        TextField field = new TextField(number(valueAt(clip, shownTime)));
+        TextField field = new TextField(text(clip, shownTime));
         field.getStyleClass().add("editor-textfield");
         field.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(field, Priority.ALWAYS);
-        field.setOnAction(e -> commitValue(clip, field));
+        field.setOnAction(e -> commitAll(clip, field));
         field.focusedProperty().addListener((o, was, focused) -> {
-            if (!focused) commitValue(clip, field);
+            if (!focused) commitAll(clip, field);
         });
 
         Button keyButton = new Button();
@@ -58,23 +61,47 @@ final class AudioVolumeRow {
         keyButton.setPadding(new Insets(4));
         keyButton.setMaxHeight(Double.MAX_VALUE);
         KeyDiamond diamond = new KeyDiamond();
-        diamond.setState(stateAt(clip, shownTime));
+        diamond.setState(peers.state(clip, shownTime, c -> stateAt(c, shownTime)));
         keyButton.setGraphic(diamond);
-        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-        keyButton.setOnAction(e -> toggleKey(clip));
+        keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+        keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> stateAt(c, context.getCurrentTime()), this::toggleKey));
 
         // Follows the playhead (scrubbing, playing): the volume there and the diamond's state.
         context.addPropertyUpdater(() -> {
             float time = shownTime();
-            if (!field.isFocused()) field.setText(number(valueAt(clip, time)));
-            diamond.setState(stateAt(clip, time));
-            keyButton.setDisable(!playheadInside(clip, time));
+            if (!field.isFocused()) field.setText(text(clip, time));
+            diamond.setState(peers.state(clip, time, c -> stateAt(c, time)));
+            keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
-        HBox row = new HBox(8, field, keyButton);
+        Button reset = CollapsibleSection.resetButton(false, () -> peers.each(clip, c -> commitValue(c, "1")));
+        Runnable canReset = () -> {
+            float time = shownTime();
+            reset.setDisable(peers.of(clip).stream().allMatch(c -> Math.abs(valueAt(c, time) - 1f) < 1e-4f || VolumeCurve.isAnimated(c) && !playheadInside(c, time)));
+        };
+        canReset.run();
+        context.addPropertyUpdater(canReset);
+
+        HBox row = new HBox(4, field, reset, keyButton);
         row.setAlignment(Pos.CENTER_LEFT);
-        return new VBox(4, label, row);
+        if (PropertyRanges.isAdvanced()) return new VBox(4, label, row);
+
+        PropertySlider slider = new PropertySlider(I18n.t("Audio Volume"), valueAt(clip, shownTime),
+                PropertyRanges.Range.VOLUME.min(), PropertyRanges.Range.VOLUME.max(), PropertyRanges.Range.VOLUME.decimals,
+                null, v -> {
+                    field.setText(String.valueOf(v));
+                    commitAll(clip, field);
+                });
+        HBox.setHgrow(slider, Priority.ALWAYS);
+        Runnable follow = () -> {
+            if (ClipPeers.MIXED.equals(text(clip, shownTime()))) slider.showMixed(); else slider.show(valueAt(clip, shownTime()));
+        };
+        follow.run();
+        context.addPropertyUpdater(follow);
+        return new VBox(new HBox(4, slider, reset, keyButton));
     }
+
+    private String text(Clip clip, float time) { return peers.text(clip, c -> number(valueAt(c, time))); }
 
     // ---- reading -------------------------------------------------------------------------------
 
@@ -133,7 +160,7 @@ final class AudioVolumeRow {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     private static void setPlain(Clip clip, float value) {
@@ -141,27 +168,31 @@ final class AudioVolumeRow {
     }
 
     /** The typed volume. Not animated: the plain volume. Animated: the key at the playhead (one is added when there is none). */
-    private void commitValue(Clip clip, TextField field) {
+    private void commitAll(Clip clip, TextField field) {
+        if (!field.getText().equals(text(clip, shownTime()))) {
+            final String typed = field.getText();
+            peers.each(clip, c -> commitValue(c, typed));
+        }
+        field.setText(text(clip, shownTime()));   // what is kept: a value that is not a number, or can't be placed, is put back
+    }
+
+    private void commitValue(Clip clip, String text) {
         final float time = context.getCurrentTime();
         float typed;
         try {
-            typed = Float.parseFloat(field.getText().trim().replace(',', '.'));
+            typed = Float.parseFloat(text.trim().replace(',', '.'));
         } catch (NumberFormatException e) {
-            field.setText(number(valueAt(clip, shownTime()))); // not a number: show what is kept
             return;
         }
         if (Float.isNaN(typed) || Float.isInfinite(typed)) {
-            field.setText(number(valueAt(clip, shownTime())));
             return;
         }
         final float value = Math.max(0f, typed);
         if (Math.abs(value - valueAt(clip, time)) < 1e-4f) {
-            field.setText(number(valueAt(clip, shownTime()))); // unchanged (or a negative typed: put back)
             return;
         }
         if (VolumeCurve.isAnimated(clip)) {
             if (!playheadInside(clip, time)) {
-                field.setText(number(valueAt(clip, shownTime()))); // a key can't be placed outside the clip
                 return;
             }
             final int fps = context.getVideoSettings().frameRate;

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui.components;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.FXCommandEmitter;
 import com.vanvatcorporation.doubleclips.OpenGLEdit;
 import com.vanvatcorporation.doubleclips.TransitionStyle;
@@ -39,7 +41,7 @@ public final class TransitionTiles {
 
     /** The entry's label without the "[FFmpeg only ...]" / "[OpenGL only ...]" suffix (the tile's badges say it already). */
     public static String plainTitle(TransitionStyleCatalog.Entry entry) {
-        return entry.label.replaceAll("\\s*\\[(FFmpeg only|OpenGL only)[^\\]]*\\]$", "");
+        return TransitionStyleCatalog.plainTitle(entry);
     }
 
     /** The tiles grouped by the engines that draw them: "Both engines", "OpenGL only", "FFmpeg only", "Not installed". */
@@ -83,7 +85,7 @@ public final class TransitionTiles {
                 TransitionStyleCatalog.Engine.UNKNOWN};
         for (int i = 0; i < order.length; i++) {
             List<TileGridDialog.Tile> tiles = groups.get(order[i]);
-            if (tiles != null) sections.add(new TileGridDialog.Section(titles[i], tiles));
+            if (tiles != null) sections.add(new TileGridDialog.Section(I18n.t(titles[i]), tiles));
         }
         return sections;
     }

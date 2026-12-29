@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -73,6 +75,8 @@ public final class SttClient {
     public static final class Me {
         public String planName = "";
         public double creditsUsed, creditsLimit;
+        /** What usage credits can pay on top of the daily limit. */
+        public double creditsExtra;
         public Instant resetsAt;
         public boolean ready, translateReady;
         public long maxUploadBytes;
@@ -80,7 +84,7 @@ public final class SttClient {
         public double creditsPerAudioMinute, minBilledSeconds, autoDetectSurchargeCredits, wordTimestampsMultiplier = 1;
         public double translateCreditsPerAudioMinute;
 
-        public double remaining() { return Math.max(0, creditsLimit - creditsUsed); }
+        public double remaining() { return Math.max(0, creditsLimit - creditsUsed) + creditsExtra; }
     }
 
     public static final class Language {
@@ -176,6 +180,7 @@ public final class SttClient {
         if (compute != null) {
             m.creditsUsed = DriveJson.dbl(compute, "used", 0);
             m.creditsLimit = DriveJson.dbl(compute, "limit", 0);
+            m.creditsExtra = DriveJson.dbl(compute, "extra", 0);
             m.resetsAt = DriveJson.date(compute, "resetsAt");
         }
         m.ready = DriveJson.bool(o, "ready");
@@ -291,7 +296,7 @@ public final class SttClient {
 
     private HttpRequest.Builder builder(String path, java.util.Map<String, String> query, Duration timeout) throws DriveError {
         String token = tokenProvider.get();
-        if (token == null || token.isEmpty()) throw new DriveError(401, "no_session", "You are not signed in.");
+        if (token == null || token.isEmpty()) throw new DriveError(401, "no_session", I18n.t("You are not signed in."));
         StringBuilder url = new StringBuilder(base).append(path);
         char sep = '?';
         if (query != null) {
@@ -339,9 +344,9 @@ public final class SttClient {
         if (!fresh.isEmpty() && onFresh != null) onFresh.accept(fresh);
         if (status >= 200 && status < 300) return;
 
-        String message = status == 401 ? "Your session expired. Please sign in again."
-                : status == 429 ? "You do not have enough compute quota left for this."
-                : "The speech-to-text service answered HTTP " + status + ".";
+        String message = status == 401 ? I18n.t("Your session expired. Please sign in again.")
+                : status == 429 ? I18n.t("You do not have enough compute quota left for this.")
+                : I18n.f("The speech-to-text service answered HTTP %s.", status);
         String code = null;
         JsonObject o = tryObject(body);
         if (o != null) {
@@ -367,7 +372,7 @@ public final class SttClient {
 
     private static JsonObject parse(byte[] body) throws IOException {
         JsonObject o = tryObject(body);
-        if (o == null) throw new IOException("The speech-to-text service sent an answer that is not JSON.");
+        if (o == null) throw new IOException(I18n.t("The speech-to-text service sent an answer that is not JSON."));
         return o;
     }
 

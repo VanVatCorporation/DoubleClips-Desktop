@@ -83,6 +83,7 @@ public class TimelineRenderer {
             @Override public void onFrame() {
                 // The client alternates between two images (see PreviewClient); show the finished one.
                 if (gpuView != null && client != null && client.image() != null) gpuView.setImage(client.image());
+                if (client != null && client.image() != null) serveCapture();
             }
             @Override public void onFailed(String reason) { fallBackToLegacy(); }
         }, settings.videoWidth, settings.videoHeight, settings.frameRate,
@@ -98,6 +99,52 @@ public class TimelineRenderer {
     }
 
     private boolean gpuUseProxy;
+
+    /** A picture somebody asked for (see {@link #captureFrame}): at which time, as which request of the client, for whom. */
+    private static final class Capture {
+        final float time;
+        final java.util.function.Consumer<javafx.scene.image.Image> out;
+        int seq, tries;
+        Capture(float time, java.util.function.Consumer<javafx.scene.image.Image> out) { this.time = time; this.out = out; }
+    }
+    /** How often a capture that lost its turn to a newer request (playback, scrubbing) asks again before it is dropped. */
+    private static final int CAPTURE_TRIES = 200;
+    /** FX thread. Only the first one is asked for at a time. */
+    private final java.util.ArrayDeque<Capture> captures = new java.util.ArrayDeque<>();
+
+    private void requestCapture(Capture c) {
+        client.requestFrame(timeline, c.time, false);
+        c.seq = client.lastRequest();
+    }
+
+    /** A frame has arrived: hands it over if it is the one the first capture asked for (not just any frame that was on its way). */
+    private void serveCapture() {
+        Capture c = captures.peek();
+        if (c == null || client.imageSeq() < c.seq) return;   // an older request's frame
+        boolean served = client.imageSeq() == c.seq;
+        if (!served && ++c.tries < CAPTURE_TRIES) { requestCapture(c); return; }   // a newer request replaced ours
+        captures.remove();
+        if (!captures.isEmpty()) requestCapture(captures.peek());
+        if (served) c.out.accept(copyOf(client.image()));   // a copy: the client's image is drawn into again by a later frame
+    }
+
+    private static javafx.scene.image.WritableImage copyOf(javafx.scene.image.Image src) {
+        int w = (int) src.getWidth(), h = (int) src.getHeight();
+        javafx.scene.image.WritableImage copy = new javafx.scene.image.WritableImage(w, h);
+        copy.getPixelWriter().setPixels(0, 0, w, h, src.getPixelReader(), 0, 0);
+        return copy;
+    }
+
+    /**
+     * Asks the GPU preview for the picture at {@code time} and hands a copy of it to {@code out} (FX thread, once). Returns false when
+     * the GPU preview is not running. Nothing arrives if the worker dies; the caller should time out.
+     */
+    public boolean captureFrame(float time, java.util.function.Consumer<javafx.scene.image.Image> out) {
+        if (!isGpuPreviewActive() || client.image() == null) return false;
+        captures.add(new Capture(time, out));
+        if (captures.size() == 1) requestCapture(captures.peek());
+        return true;
+    }
 
     /**
      * The project's canvas size or frame rate changed (the editor's video settings): resizes the picture area (black box,
@@ -216,6 +263,7 @@ public class TimelineRenderer {
     }
 
     private void removeGpuView() {
+        captures.clear();   // they were waiting for the worker that is gone
         if (gpuView != null) {
             renderPane.getChildren().remove(gpuView);
             gpuView = null;
@@ -295,6 +343,14 @@ public class TimelineRenderer {
         int clipIndex = timeline.tracks.get(clip.trackIndex).clips.indexOf(clip);
         if (clipIndex < 0) return;
         client.requestLiveChroma(clip.trackIndex, clipIndex, keys, time);
+    }
+
+    /** Shows an Adjust slider or point that is being dragged, without committing it; {@code grade} as the drag would leave it. */
+    public void showLiveGrade(Clip clip, com.vanvatcorporation.doubleclips.ColorGrade grade, float time) {
+        if (!streamsLiveToWorker(clip)) return;
+        lastTime = time;
+        int clipIndex = timeline.tracks.get(clip.trackIndex).clips.indexOf(clip);
+        if (clipIndex >= 0) client.requestLiveGrade(clip.trackIndex, clipIndex, grade, time);
     }
 
     /** Puts values straight into the clip (the gizmo's commit, undo/redo and cancel use this). */

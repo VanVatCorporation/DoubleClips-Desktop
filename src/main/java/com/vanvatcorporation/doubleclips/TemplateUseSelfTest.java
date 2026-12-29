@@ -50,14 +50,14 @@ public class TemplateUseSelfTest {
         tl.tracks.add(track(0,
                 clip("v.mp4", 0, 2, 0), clip("p.png", 2, 2, 0), clip("v.mp4", 4, 2, 3),
                 clip("x.mp4", 6, 2, 0), clip("p.png", 8, 1, 0), clip("v.mp4", 10, 2, 6)));
-        TemplateGrouping.assign(tl);
+        String[] groups = {"g1", "g2", "g1", null, "g2", "g1"};     // v.mp4's pieces: put together by the author, or an older template
+        for (int i = 0; i < groups.length; i++) tl.tracks.get(0).clips.get(i).templateGroup = groups[i];
         return TemplateTimelineInfo.make(tl);
     }
 
     private static TemplateTimelineInfo plainInfo() {
         Timeline tl = new Timeline();
         tl.tracks.add(track(0, clip("a.mp4", 0, 2, 0), clip("b.mp4", 2, 3, 0)));
-        TemplateGrouping.assign(tl);
         return TemplateTimelineInfo.make(tl);
     }
 

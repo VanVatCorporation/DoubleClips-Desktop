@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui.overlays;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.auth.TemplateFeedSource;
 import com.vanvatcorporation.doubleclips.ui.TemplateGridView;
 import javafx.application.Platform;
@@ -39,7 +41,7 @@ public class TemplateCollectionOverlay extends StackPane {
         card.setPadding(new Insets(24));
         StackPane.setMargin(card, new Insets(28));
 
-        Label title = new Label(mine ? "My templates" : saved ? "Saved templates" : "Liked templates");
+        Label title = new Label(mine ? I18n.t("My templates") : I18n.t(saved ? "Saved templates" : "Liked templates"));
         title.setStyle("-fx-font-size: 24px; -fx-font-weight: bold;");
         HBox.setHgrow(title, Priority.ALWAYS);
         title.setMaxWidth(Double.MAX_VALUE);

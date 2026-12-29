@@ -65,6 +65,7 @@ final class ClipCurveLayer extends Pane {
     private Label chip;
     /** What the layer was last built from (see {@link #signature}): a rebuild that would draw the same thing is skipped. */
     private String builtFrom;
+    private String builtStructure;
 
     /** One curve as it is drawn. */
     private final class Strand {
@@ -112,8 +113,13 @@ final class ClipCurveLayer extends Pane {
 
     /** Everything the drawing depends on. */
     private String signature() {
-        StringBuilder sb = new StringBuilder(64).append(w).append('x').append(h).append('|').append(active)
-                .append('|').append(host.pixelsPerSecond()).append('|').append(clip.duration).append('|').append(clip.type).append(clip.isClipHasAudio);
+        return w + "|" + host.pixelsPerSecond() + "|" + clip.duration + "|" + structure();
+    }
+
+    /** What the nodes depend on: everything but the horizontal scale, which only moves them. */
+    private String structure() {
+        StringBuilder sb = new StringBuilder(64).append(h).append('|').append(active).append('|').append(w > 1)
+                .append('|').append(clip.type).append(clip.isClipHasAudio);
         for (Channel ch : ClipCurve.channelsOf(clip)) {
             sb.append('|').append(ch).append(ClipCurve.plain(clip, ch));
             for (Keyframe k : ClipCurve.points(clip, ch)) {
@@ -126,7 +132,14 @@ final class ClipCurveLayer extends Pane {
 
     /** Draws the curves again if anything they show changed since the last time (cheap when nothing did). */
     void refresh() {
-        if (signature().equals(builtFrom)) return;
+        String now = signature();
+        if (now.equals(builtFrom)) return;
+        if (builtStructure != null && builtStructure.equals(structure())) {   // a zoom or a trim: the same curves, stretched
+            builtFrom = now;
+            for (Strand s : strands) s.unity.setEndX(w);
+            refreshGeometry();
+            return;
+        }
         rebuild();
     }
 
@@ -166,6 +179,7 @@ final class ClipCurveLayer extends Pane {
 
     void rebuild() {
         builtFrom = signature();
+        builtStructure = structure();
         if (!getChildren().isEmpty()) getChildren().clear();
         strands.clear();
         if (w <= 1 || h <= 1) return;
@@ -241,6 +255,7 @@ final class ClipCurveLayer extends Pane {
             for (Polyline p : new Polyline[]{s.halo, s.line, s.hit}) p.getPoints().setAll(pts);
             for (int i = 0; i < s.dots.size() && i < s.keys.size(); i++) {
                 Keyframe k = s.keys.get(i);
+                s.dots.get(i).setVisible(com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip));   // outside the clip: not on another one
                 s.dots.get(i).setCenterX(k.getLocalTime() * pps);
                 s.dots.get(i).setCenterY(s.y(ClipCurve.pointValue(clip, s.ch, k)));
             }
@@ -402,7 +417,7 @@ final class ClipCurveLayer extends Pane {
             }
             e.consume();
         });
-        ContextMenu menu = new ContextMenu();
+        ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
         MenuItem delete = new MenuItem(I18n.t("Delete point"));
         delete.setOnAction(e -> deletePoint(s, key));
         menu.getItems().add(delete);

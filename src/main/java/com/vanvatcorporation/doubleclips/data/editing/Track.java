@@ -14,6 +14,9 @@ public class Track implements Serializable, UnknownKeysHolder {
     @Override public JsonObject getUnknownKeys() { return unknownKeys; }
     @Override public void setUnknownKeys(JsonObject keys) { unknownKeys = keys; }
 
+    /** A stable id of this track (see {@link Clip#uid}); made on the first save, not copied by the copy constructor. */
+    @Expose
+    public String uid;
     @Expose
     public int timelineIndex;
     @Expose

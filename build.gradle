@@ -5,7 +5,7 @@ plugins {
 }
 
 
-var projectVersion = '1.4.0'
+var projectVersion = '1.8.0'
 
 
 group 'com.vanvatcorporation'
@@ -136,6 +136,7 @@ runtime {
         'jdk.unsupported',
         'java.sql',
         'java.net.http',
+        'jdk.httpserver',   // the MCP server (mcp/McpServer)
 
         'jdk.crypto.ec',
         'jdk.crypto.cryptoki'
@@ -146,6 +147,8 @@ runtime {
         appVersion = projectVersion
 
         if (org.gradle.internal.os.OperatingSystem.current().macOsX) {
+            // jpackage's own Info.plist template (JDK 25) + the openeditz:// scheme (AppLinks)
+            resourceDir = project.file('packaging/macos')
             imageOptions = [
                 '--icon', project.file('src/main/resources/icons/app.icns').absolutePath,
                 '--mac-package-identifier', 'com.vanvatcorporation.doubleclips',
@@ -167,6 +170,11 @@ runtime {
                 '--type', 'exe'
             ]
             installerType = 'exe'
+        } else {
+            // No FFmpeg inside: the package asks for the distribution's own
+            imageOptions = ['--icon', project.file('src/main/resources/icons/app.png').absolutePath]
+            installerOptions = ['--vendor', 'VanVat Corporation', '--linux-shortcut', '--linux-package-deps', 'ffmpeg']
+            installerType = 'deb'
         }
     }
 }

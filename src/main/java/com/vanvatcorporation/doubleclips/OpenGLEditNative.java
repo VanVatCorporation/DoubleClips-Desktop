@@ -50,7 +50,12 @@ public class OpenGLEditNative {
         void onLog(String message);
         /** frameIndex counts from 0; totalFrames is the whole export. */
         void onProgress(int frameIndex, int totalFrames);
+        /** Now and then, when {@link #showFrames} is on: the frame being rendered, as a small JPEG. */
+        default void onFrame(byte[] jpeg) {}
     }
+
+    private boolean showFrames;
+    public void showFrames(boolean show) { showFrames = show; }
 
     private volatile Process workerProcess;
     private volatile Path cancelFlagPath;
@@ -112,6 +117,7 @@ public class OpenGLEditNative {
         Path timelineJsonPath = tempDir.resolve("timeline.json");
         Path manifestPath = tempDir.resolve("reversed.tsv");
         Path flag = tempDir.resolve("cancel.flag");
+        Path shot = tempDir.resolve("frame.jpg");
 
         try {
             Files.writeString(timelineJsonPath, GSON.toJson(timeline));
@@ -140,6 +146,7 @@ public class OpenGLEditNative {
             // LWJGL still reads fields through sun.misc.Unsafe, which Java 24+ warns about on every start: allowed quietly
             // (the switch exists from Java 23 on; an older java would refuse to start with it).
             if (Runtime.version().feature() >= 23) command.add("--sun-misc-unsafe-memory-access=allow");
+            command.add("-D" + FastSpeedup.PROPERTY + "=" + FastSpeedup.speed());
             command.add("-cp");
             command.add(System.getProperty("java.class.path"));
             command.add("com.vanvatcorporation.doubleclips.OpenGLExportWorker");
@@ -155,6 +162,7 @@ public class OpenGLEditNative {
             command.add(flag.toString());                         // 9
             command.add(String.valueOf(settings.isStretchToFull())); // 10
             command.add(manifestPath.toString());                 // 11
+            command.add(showFrames ? shot.toString() : "-");      // 12
 
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(false);
@@ -200,6 +208,12 @@ public class OpenGLEditNative {
                             } catch (NumberFormatException ignored) {
                             }
                         }
+                    } else if (line.equals("FRAME")) {
+                        try {
+                            listener.onFrame(Files.readAllBytes(shot));
+                        } catch (IOException ignored) {
+                            // the next one
+                        }
                     } else if (line.startsWith("LOG ")) {
                         listener.onLog(line.substring("LOG ".length()));
                     }
@@ -226,8 +240,29 @@ public class OpenGLEditNative {
             deleteQuietly(flag);
             deleteQuietly(manifestPath);
             deleteQuietly(timelineJsonPath);
+            deleteQuietly(shot);
+            deleteQuietly(tempDir.resolve("frame.jpg.part"));
             deleteQuietly(tempDir);
         }
+    }
+
+    /**
+     * Optical flow for the whole video ({@link ExportSmoothing}): the rendered {@code video} goes through the same worker once more, as
+     * the only clip of a timeline, with the clips' own optical flow at {@code fps}. Blocks like {@link #exportTimeline}.
+     */
+    public void smoothVideo(String video, float duration, VideoSettings settings, String projectPath, int width, int height, int fps,
+                            String outputPath, ExportListener listener) throws IOException, InterruptedException {
+        Clip clip = new Clip(new File(video).getName(), 0, duration, 0, ClipType.VIDEO, false, width, height);
+        clip.opticalFlow = new com.vanvatcorporation.doubleclips.data.editing.ClipOpticalFlow();
+        clip.opticalFlow.fps = fps;
+        Track track = new Track();
+        track.clips.add(clip);
+        Timeline timeline = new Timeline();
+        timeline.addTrack(track);
+        timeline.duration = duration;
+        Map<Clip, String> source = new IdentityHashMap<>();
+        source.put(clip, video);
+        exportTimeline(timeline, settings, projectPath, width, height, fps, outputPath, source, listener);
     }
 
     /**
@@ -453,6 +488,12 @@ public class OpenGLEditNative {
             }
         }
         return rebuilt;
+    }
+
+    /** Muxes the GL video-only file with the natively mixed WAV: the video is copied, the mix is encoded to AAC (the only audio work FFmpeg does). */
+    public static String buildMuxEncodeCommand(String videoOnlyPath, String mixedWavPath, String finalPath) {
+        return "-y -i \"" + videoOnlyPath + "\" -i \"" + mixedWavPath + "\" "
+                + "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart \"" + finalPath + "\"";
     }
 
     /** The `-c copy` mux of the GL video-only file and the mixed audio (ported from Android). */

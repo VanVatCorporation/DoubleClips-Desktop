@@ -175,6 +175,13 @@ public class FFmpegEditNative {
     public static void runAnyCommand(String cmd, String taskName, String successMessage, String failMessage, boolean includeFullReport,
                                      Runnable onSuccessRunnable, Runnable onFailRunnable,
                                      java.util.function.Consumer<String> onLogRunnable, java.util.function.Consumer<FfmpegStatistics> onStatisticsRunnable) {
+        runAnyCommand(null, cmd, taskName, successMessage, failMessage, onSuccessRunnable, onFailRunnable, onLogRunnable, onStatisticsRunnable);
+    }
+
+    /** {@code owner} can stop it with {@link FFmpegEdit.FfmpegRenderQueue#cancel}; it ends with onFail then. */
+    static void runAnyCommand(Object owner, String cmd, String taskName, String successMessage, String failMessage,
+                              Runnable onSuccessRunnable, Runnable onFailRunnable,
+                              java.util.function.Consumer<String> onLogRunnable, java.util.function.Consumer<FfmpegStatistics> onStatisticsRunnable) {
         // Since Desktop version doesn't support new line for command, we discard the \n
         cmd.replace('\n', ' ');
 
@@ -182,9 +189,10 @@ public class FFmpegEditNative {
         LoggingManager.LogToPersistentDataPath(cmd);
 
 
-        queue.enqueue(new FFmpegEdit.FfmpegRenderQueue.FfmpegRenderQueueInfo(
-                taskName,
-                () -> {
+        final FFmpegEdit.FfmpegRenderQueue.FfmpegRenderQueueInfo info = new FFmpegEdit.FfmpegRenderQueue.FfmpegRenderQueueInfo(taskName, null);
+        info.owner = owner;
+        info.onFail = onFailRunnable;
+        info.task = () -> {
                     runOnDaemonThread(() -> {
                         try {
                             String ffmpegPath = getFfmpegPath();
@@ -204,6 +212,7 @@ public class FFmpegEditNative {
                             ProcessBuilder pb = new ProcessBuilder(fullCmd);
                             pb.redirectErrorStream(true);
                             Process process = pb.start();
+                            info.started(process);
 
                             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                                 String line;
@@ -226,7 +235,8 @@ public class FFmpegEditNative {
                             }
 
                             int exitCode = process.waitFor();
-                            if (exitCode == 0) {
+                            boolean stopped = info.ended();
+                            if (exitCode == 0 && !stopped) {
                                 LoggingManager.LogToPersistentDataPath(successMessage);
                                 onSuccessRunnable.run();
                             } else {
@@ -234,13 +244,14 @@ public class FFmpegEditNative {
                                 onFailRunnable.run();
                             }
                         } catch (Exception e) {
+                            info.ended();
                             LoggingManager.LogToPersistentDataPath("Error executing FFmpeg: " + e.getMessage());
                             onFailRunnable.run();
                         }
 
 
 
-                        // TODO: Add a slightly user friendly delay (Execute next ffmpeg rendering part in 3, 2, 1), dynamically into logText
+                        // Add a slightly user friendly delay (Execute next ffmpeg rendering part in 3, 2, 1), dynamically into logText
                         runOnDaemonThread(() -> {
                             try {
                                 Thread.sleep(1000);
@@ -250,8 +261,8 @@ public class FFmpegEditNative {
                             queue.taskCompleted(); // Move to next task
                         });
                     });
-                }
-        ));
+                };
+        queue.enqueue(info);
     }
 
 

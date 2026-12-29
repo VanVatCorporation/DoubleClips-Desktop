@@ -4,3 +4,5 @@ bin/
 .idea/
 .gradle/
 /ai-rules.txt
+.DS_Store
+build_error.txt

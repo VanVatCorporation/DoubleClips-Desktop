@@ -82,6 +82,7 @@ public final class TemplateCommentsPane extends VBox {
         attachBtn.getStyleClass().add("button-transparent");
         attachBtn.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Attach files")));
         attachBtn.setOnAction(e -> pickFiles());
+        for (Button b : new Button[]{attachBtn, sendBtn}) b.setMinWidth(USE_PREF_SIZE);      // the text field gives way, not their words
         attachedLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px; -fx-cursor: hand;");
         attachedLabel.setOnMouseClicked(e -> { attachments.clear(); refreshAttachments(); });
         sendBtn.setOnAction(e -> post());
@@ -230,8 +231,21 @@ public final class TemplateCommentsPane extends VBox {
 
     private HBox row(TemplateRepository.Comment c, boolean isReply) {
         Label who = new Label("@" + c.username);
-        who.setStyle("-fx-font-weight: bold;");
+        who.setStyle("-fx-font-weight: bold; -fx-cursor: hand;");
+        who.setOnMouseClicked(e -> openCreator(c.username));
+        com.vanvatcorporation.doubleclips.ui.AvatarCircle face = new com.vanvatcorporation.doubleclips.ui.AvatarCircle(isReply ? 13 : 17, false);
+        face.setPerson(c.username);
+        face.setStyle("-fx-cursor: hand;");
+        face.setMinSize(isReply ? 26 : 34, isReply ? 26 : 34);
+        face.setMaxSize(isReply ? 26 : 34, isReply ? 26 : 34);      // stays level with the name, not in the middle of a long comment
+        face.setOnMouseClicked(e -> openCreator(c.username));
         HBox head = new HBox(8, who);
+        head.setAlignment(Pos.CENTER_LEFT);
+        if (com.vanvatcorporation.doubleclips.auth.CreatorApi.same(c.username, data.getTemplateAuthor())) {
+            Label badge = new Label(I18n.t("Author"));
+            badge.setStyle("-fx-font-size: 10px; -fx-text-fill: -color-accent-fg; -fx-background-color: -color-accent-subtle; -fx-background-radius: 8; -fx-padding: 1 7 1 7;");
+            head.getChildren().add(badge);
+        }
         if (c.createdAt > 0) {
             Label when = new Label(DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(c.createdAt)));
             when.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 11px;");
@@ -269,10 +283,15 @@ public final class TemplateCommentsPane extends VBox {
         like.setOnAction(e -> toggleLike(c));
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox row = new HBox(8, body, spacer, like);
+        HBox row = new HBox(10, face, body, spacer, like);
         row.setAlignment(Pos.TOP_LEFT);
         if (isReply) row.setPadding(new Insets(0, 0, 0, 36));
         return row;
+    }
+
+    /** A commenter was clicked: their page. */
+    private void openCreator(String username) {
+        com.vanvatcorporation.doubleclips.ui.CreatorWindow.open(username, getScene() == null ? null : getScene().getWindow());
     }
 
     private static void openLink(String url) {
@@ -310,7 +329,7 @@ public final class TemplateCommentsPane extends VBox {
     }
 
     private void toggleLike(TemplateRepository.Comment c) {
-        if (!repo.isLoggedIn()) { toast("Log in to comment"); return; }
+        if (!repo.isLoggedIn()) { toast(I18n.t("Log in to comment")); return; }
         final boolean wasLiked = c.isLiked;
         final int wasCount = c.likeCount;
         c.isLiked = !wasLiked;

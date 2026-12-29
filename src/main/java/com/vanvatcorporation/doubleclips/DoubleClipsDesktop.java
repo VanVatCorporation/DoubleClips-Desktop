@@ -50,6 +50,9 @@ public class DoubleClipsDesktop extends Application {
     public void start(Stage stage) {
         instance = this;
         this.primaryStage = stage;
+        com.vanvatcorporation.doubleclips.manager.FreezeWatch.start(javafx.application.Platform::runLater, Thread.currentThread());
+        TextLayoutEngine.startGraphics();   // before anything works in the background
+        com.vanvatcorporation.doubleclips.mcp.McpServer.get().install();   // starts only if the user turned MCP on in Settings
 
 
 
@@ -89,7 +92,7 @@ public class DoubleClipsDesktop extends Application {
         scene.getStylesheets().add(styleSheet);
 
         stage.setScene(scene);
-        stage.setTitle("DoubleClips Desktop");
+        stage.setTitle(I18n.t("DoubleClips Desktop"));
 
         stage.setOnCloseRequest(event -> {
             if (isGlobalProcessing) {
@@ -107,10 +110,14 @@ public class DoubleClipsDesktop extends Application {
         // Critical: Show the stage BEFORE building the complex layout to prevent OS timeouts
         stage.show();
 
+        com.vanvatcorporation.doubleclips.ui.EmojiPicker.install();
+
         // Defer heavy UI construction and asset loading to the next pulse
         javafx.application.Platform.runLater(() -> {
             // Build and show the real layout
             rootLayer.getChildren().setAll(createMainLayout());
+            AppLinks.setOpener(this::openLink);     // "Open in OpenEditz" on the web
+            EditorPreload.start();
             
             // Large assets like icons can be loaded last
             try {
@@ -155,6 +162,7 @@ public class DoubleClipsDesktop extends Application {
      */
     @Override
     public void stop() {
+        com.vanvatcorporation.doubleclips.ui.EditorWindow.saveOpenEditors();
         AppShutdown.shutdownAndExit(0);
     }
 
@@ -165,15 +173,126 @@ public class DoubleClipsDesktop extends Application {
 
     public void openEditor(com.vanvatcorporation.doubleclips.data.ProjectData project) {
         if (project.isCreator()) { openCreator(project); return; }
-        primaryStage.hide();
-        com.vanvatcorporation.doubleclips.ui.EditorWindow editor = new com.vanvatcorporation.doubleclips.ui.EditorWindow(project);
-        editor.show();
+        openEditor(project, null);
+    }
+
+    private boolean opening;
+
+    /**
+     * Opens a project. Its files are read in the background and the main window stays, saying so, until the editor is there.
+     * @param opened gets the editor once it shows, or null
+     */
+    public void openEditor(com.vanvatcorporation.doubleclips.data.ProjectData project, java.util.function.Consumer<com.vanvatcorporation.doubleclips.ui.EditorWindow> opened) {
+        if (opening) return;    // a second click while the first project opens
+        opening = true;
+        Label text = new Label(I18n.f("Opening %s…", project.getProjectTitle()));
+        text.setStyle("-fx-font-size: 16px; -fx-text-fill: white;");
+        StackPane cover = new StackPane(text);
+        cover.setStyle("-fx-background-color: rgba(0,0,0,0.6);");
+        showOverlay(cover);
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            var files = com.vanvatcorporation.doubleclips.data.ProjectRepository.getInstance();
+            return java.util.Map.entry(files.loadTimeline(project), files.loadVideoSettings(project));
+        }, work -> { Thread t = new Thread(work, "project-reader"); t.setDaemon(true); t.start(); })
+        .whenComplete((read, failure) -> javafx.application.Platform.runLater(() -> new javafx.animation.AnimationTimer() {
+            private int frames;
+            @Override public void handle(long now) {
+                if (++frames < 3) return;       // the cover is on screen: making the editor keeps the window busy for a moment
+                stop();
+                try {
+                    if (failure != null) throw new IllegalStateException(failure);
+                    var editor = new com.vanvatcorporation.doubleclips.ui.EditorWindow(project, read.getKey(), read.getValue());
+                    editor.show();
+                    primaryStage.hide();
+                    if (opened != null) opened.accept(editor);
+                } catch (RuntimeException e) {
+                    com.vanvatcorporation.doubleclips.manager.LoggingManager.LogExceptionToNoteOverlay(null, e);
+                    if (primaryStage.isShowing()) couldNotOpen("The project couldn't be opened", String.valueOf(e.getMessage()));
+                } finally {
+                    opening = false;
+                    hideOverlay(cover);
+                }
+            }
+        }.start()));
     }
 
     public void closeEditor(Stage editorStage) {
         editorStage.close();
         primaryStage.show();
         // The ProjectRepository is already synchronized, HomePane uses ObservableList
+    }
+
+    private void openLink(String link) {
+        String asset = AppLinks.assetIdOf(link);
+        if (asset != null) openAsset(asset); else openTemplate(AppLinks.idOf(link));
+    }
+
+    /** A link asked for this asset: its window opens, over the main window or on its own while a project is open in the editor. */
+    private void openAsset(String id) {
+        Thread t = new Thread(() -> {
+            try {
+                com.vanvatcorporation.doubleclips.drive.CommunityAsset asset = com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive.assets.open(id);
+                javafx.application.Platform.runLater(() -> {
+                    Stage main = primaryStage.isShowing() ? primaryStage : null;
+                    bringToFront(main);
+                    com.vanvatcorporation.doubleclips.ui.AssetDetailWindow.show(asset, null, main);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                String why = com.vanvatcorporation.doubleclips.drive.DriveError.describe(e);
+                javafx.application.Platform.runLater(() -> couldNotOpen("Couldn't open the asset", why));
+            }
+        }, "asset-link");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void couldNotOpen(String what, String why) {
+        Alert alert = new Alert(Alert.AlertType.INFORMATION, I18n.t(why));
+        alert.setTitle("OpenEditz");
+        alert.setHeaderText(I18n.t(what));
+        bringToFront(primaryStage.isShowing() ? primaryStage : null);
+        alert.show();
+    }
+
+    /**
+     * A link asked for this template: its preview opens in the main window, or in a window of its own while a project is open in the editor
+     * (the main window is hidden then, and the project stays as it is).
+     */
+    private void openTemplate(String templateId) {
+        com.vanvatcorporation.doubleclips.auth.TemplateRepository.getInstance().fetchOne(templateId, data -> {
+            boolean here = primaryStage.isShowing();
+            Stage stage = here ? primaryStage : new Stage();
+            StackPane host = here ? rootLayer : new StackPane();
+            final Node[] preview = new Node[1];
+            preview[0] = new com.vanvatcorporation.doubleclips.ui.overlays.TemplatePreviewOverlay(data, v -> {
+                host.getChildren().remove(preview[0]);
+                if (!here) stage.close();
+            }, null);
+            if (!here) {
+                Scene scene = new Scene(host, 1200, 800);
+                com.vanvatcorporation.doubleclips.ui.components.AppUi.applyAppStyles(scene);
+                stage.setScene(scene);
+                stage.setTitle(data.getTemplateTitle());
+                stage.setOnCloseRequest(e -> host.getChildren().clear());    // the video stops with it
+                stage.show();
+            }
+            host.getChildren().add(preview[0]);
+            bringToFront(stage);
+        }, message -> couldNotOpen("Couldn't open the template", message));
+    }
+
+    /** The browser is in front when a link is opened. */
+    private static void bringToFront(Stage stage) {
+        if (stage != null) {
+            stage.setIconified(false);
+            stage.toFront();
+            stage.requestFocus();
+        }
+        try {
+            if (java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.APP_REQUEST_FOREGROUND)) {
+                java.awt.Desktop.getDesktop().requestForeground(true);
+            }
+        } catch (RuntimeException ignored) { }
     }
 
     private final java.util.Map<String, Node> paneCache = new java.util.HashMap<>();
@@ -197,21 +316,6 @@ public class DoubleClipsDesktop extends Application {
     private Region createMainLayout() {
         BorderPane root = new BorderPane();
         
-        javafx.scene.control.MenuBar menuBar = new javafx.scene.control.MenuBar();
-        menuBar.setUseSystemMenuBar(true);
-        javafx.scene.control.Menu appMenu = new javafx.scene.control.Menu(I18n.t("File"));
-        javafx.scene.control.MenuItem settingsItem = new javafx.scene.control.MenuItem(I18n.t("Preferences..."));
-        settingsItem.setOnAction(ev -> {
-            final com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[] overlayRef = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay[1];
-            overlayRef[0] = new com.vanvatcorporation.doubleclips.ui.overlays.SettingsOverlay(v -> {
-                hideOverlay(overlayRef[0]);
-            });
-            showOverlay(overlayRef[0]);
-        });
-        appMenu.getItems().add(settingsItem);
-        menuBar.getMenus().add(appMenu);
-        root.setTop(menuBar);
-
         // 1. Sidebar Construction
         VBox sidebar = new VBox(8);
         sidebar.getStyleClass().add("sidebar");
@@ -242,11 +346,23 @@ public class DoubleClipsDesktop extends Application {
         contentArea = new StackPane();
         contentArea.getChildren().setAll(getOrCreatePane("Home"));
 
+        com.vanvatcorporation.doubleclips.ui.AppMenus menus = new com.vanvatcorporation.doubleclips.ui.AppMenus(primaryStage, w -> false, rootLayer);
+        javafx.scene.control.Menu file = com.vanvatcorporation.doubleclips.ui.AppMenus.menu("File", menus.item("New project...", "Shortcut+N", this::showCreateProject));
+        file.getItems().addAll(menus.settingsItems());
+        file.getItems().addAll(com.vanvatcorporation.doubleclips.ui.AppMenus.line(), menus.item("Close window", "Shortcut+W",
+                () -> primaryStage.fireEvent(new javafx.stage.WindowEvent(primaryStage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST))));
+        root.setTop(menus.bar(file, menus.textEditMenu(), com.vanvatcorporation.doubleclips.ui.AppMenus.menu("View",
+                menus.item("Home", "Shortcut+1", homeBtn::fire),
+                menus.item("Template", "Shortcut+2", templateBtn::fire),
+                menus.item("Assets", "Shortcut+3", assetsBtn::fire),
+                menus.item("Storage", "Shortcut+4", storageBtn::fire),
+                menus.item("Profile", "Shortcut+5", profileBtn::fire))));
+
         root.setLeft(sidebar);
         root.setCenter(contentArea);
 
         // 3. Navigation Switch Logic
-        startCreatingBtn.setOnAction(e -> showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay()));
+        startCreatingBtn.setOnAction(e -> showCreateProject());
         
         homeBtn.setOnAction(e -> switchPane("Home"));
         templateBtn.setOnAction(e -> switchPane("Template"));
@@ -255,6 +371,11 @@ public class DoubleClipsDesktop extends Application {
         profileBtn.setOnAction(e -> switchPane("Profile"));
 
         return root;
+    }
+
+    private void showCreateProject() {
+        for (Node n : rootLayer.getChildren()) if (n instanceof com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay) return;
+        showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay());
     }
 
     private void switchPane(String key) {
@@ -307,6 +428,8 @@ public class DoubleClipsDesktop extends Application {
     }
 
     public static void main(String[] args) {
+        if (AppLinks.start(args)) return;     // only a link for the app that is already running
+        FastStart.begin();
         launch(args);
     }
 }

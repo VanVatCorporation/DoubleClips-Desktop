@@ -47,6 +47,8 @@ public final class AssetsBrowser extends VBox {
 
     private final AssetTarget target;
     private final double cardWidth;
+    /** Only this person's assets, or null for everyone's. */
+    private final String owner;
 
     private final FlowPane grid = new FlowPane();
     private final Label statusLabel = new Label();
@@ -60,6 +62,7 @@ public final class AssetsBrowser extends VBox {
     public static final int MODE_ALL = 0, MODE_HEARTED = 1, MODE_BOOKMARKED = 2;
     private int mode = MODE_ALL;
     private final Map<Integer, ToggleButton> modeChips = new HashMap<>();
+    private final Map<AssetKind, ToggleButton> kindChips = new HashMap<>();   // null = "All"
     private ComboBox<String> sortBoxRef;
 
     private AssetKind kind;                       // null = every kind
@@ -82,14 +85,21 @@ public final class AssetsBrowser extends VBox {
         this(target, cardWidth, "");
     }
 
+    /** One person's assets (their page): no chips, no sorting, newest first. */
+    public static AssetsBrowser of(String owner, double cardWidth) { return new AssetsBrowser(null, cardWidth, "", owner); }
+
     /** @param initialQuery the search words the first page is for (the search window's results), "" = everything */
-    public AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery) {
+    public AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery) { this(target, cardWidth, initialQuery, null); }
+
+    private AssetsBrowser(AssetTarget target, double cardWidth, String initialQuery, String owner) {
+        this.owner = owner;
         this.target = target;
         this.cardWidth = cardWidth;
         this.query = initialQuery == null ? "" : initialQuery.trim();
         setSpacing(12);
 
-        getChildren().addAll(buildToolbar(), buildGrid());
+        if (owner == null) getChildren().add(buildToolbar());
+        getChildren().add(buildGrid());
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
         // People hidden in a detail window leave the list; listened to only while on screen.
@@ -110,7 +120,9 @@ public final class AssetsBrowser extends VBox {
     private Node buildToolbar() {
         FlowPane chips = new FlowPane(6, 6);
         ToggleGroup group = new ToggleGroup();
-        chips.getChildren().add(chip(I18n.t("All"), null, MODE_ALL, group, true));
+        ToggleButton all = chip(I18n.t("All"), null, MODE_ALL, group, true);
+        kindChips.put(null, all);
+        chips.getChildren().add(all);
         // My lists sit next to the kinds, so they are one click away in the editor's window too
         ToggleButton liked = chip(I18n.t("Liked"), null, MODE_HEARTED, group, false);
         ToggleButton saved = chip(I18n.t("Saved"), null, MODE_BOOKMARKED, group, false);
@@ -119,7 +131,9 @@ public final class AssetsBrowser extends VBox {
         chips.getChildren().addAll(liked, saved);
         for (AssetKind k : AssetKind.values()) {
             if (k == AssetKind.SCRIPT && !com.vanvatcorporation.doubleclips.Formulas.enabled) continue;   // scripts are hidden while Advanced editing is off
-            chips.getChildren().add(chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false));
+            ToggleButton one = chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false);
+            kindChips.put(k, one);
+            chips.getChildren().add(one);
         }
         // Collections are ordinary assets (their own kind chip, and mixed into All). This button only manages MY collections: make, edit, liked, saved.
         Button packs = new Button(I18n.t("My collections"));
@@ -165,6 +179,14 @@ public final class AssetsBrowser extends VBox {
         mode = chipMode;
         if (sortBoxRef != null) { sortBoxRef.setVisible(mode == MODE_ALL); sortBoxRef.setManaged(mode == MODE_ALL); }
         start();
+    }
+
+    /** Opens on one kind, null = all of them (the editor's tabs each open their own). */
+    public void showKind(AssetKind wanted) {
+        ToggleButton chip = kindChips.get(wanted);
+        if (chip == null) return;
+        chip.setSelected(true);
+        pick(wanted, MODE_ALL);
     }
 
     /** Opens on my hearted / bookmarked assets (the Profile rows). */
@@ -256,7 +278,7 @@ public final class AssetsBrowser extends VBox {
         }
         Thread t = new Thread(() -> {
             try {
-                AssetsClient.Page page = askedMode == MODE_HEARTED ? DoubleClipsDrive.assets.hearted(askedCursor)
+                AssetsClient.Page page = owner != null ? ownersPage(askedCursor) : askedMode == MODE_HEARTED ? DoubleClipsDrive.assets.hearted(askedCursor)
                         : askedMode == MODE_BOOKMARKED ? DoubleClipsDrive.assets.bookmarked(askedCursor)
                         : DoubleClipsDrive.assets.list(askedKind, askedQuery, askedSort, askedCursor);
                 Platform.runLater(() -> onPage(gen, page));
@@ -267,6 +289,18 @@ public final class AssetsBrowser extends VBox {
         }, "assets-list");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** An older server ignores the owner filter: look through a few of its pages for this person's assets, then stop. */
+    private AssetsClient.Page ownersPage(String from) throws IOException {
+        for (int i = 0; i < 5; i++) {
+            AssetsClient.Page page = DoubleClipsDrive.assets.listBy(owner, from);
+            List<CommunityAsset> theirs = new ArrayList<>();
+            for (CommunityAsset a : page.items) if (owner.equalsIgnoreCase(a.ownerName)) theirs.add(a);
+            if (!theirs.isEmpty() || page.next == null) return new AssetsClient.Page(theirs, page.next);
+            from = page.next;
+        }
+        return new AssetsClient.Page(new ArrayList<>(), null);
     }
 
     private void onPage(int gen, AssetsClient.Page page) {
@@ -320,6 +354,7 @@ public final class AssetsBrowser extends VBox {
     private void updateStatus() {
         String text = null;
         if (errorText != null) text = errorText;
+        else if (owner != null && BlockedAuthors.contains(owner)) text = I18n.t("You hid this person's assets. Settings > Hidden content shows them again.");
         else if (loading && grid.getChildren().isEmpty()) text = I18n.t("Loading\u2026");
         else if (loading) text = I18n.t("Loading more\u2026");
         else if (grid.getChildren().isEmpty() && !hasMore) {

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.ProjectRepository;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
@@ -28,8 +30,8 @@ import java.util.stream.Stream;
  *   <li>A FRESH copy of the template's timeline (each parse makes new clip objects: this one gets edited).</li>
  *   <li>The template's resources (locked media, audio, fonts) from its content link, cached per template + timestamp, copied
  *       into the folder's Clips/ and Fonts/ ({@link TemplateResources}).</li>
- *   <li>Slot i gets the i-th pick ({@link TemplateRetarget}): the clip keeps everything about it; the new media covers the old
- *       box, centred on it; a video keeps the trim the user chose, capped at the slot's length; a still lasts the slot.</li>
+ *   <li>Slot i gets the i-th pick ({@link TemplateRetarget}): the clip keeps everything about it, its frame too; the new media
+ *       is cut to fill that frame; a video keeps the trim the user chose, capped at the slot's length; a still lasts the slot.</li>
  *   <li>The export settings (which start as the template's own canvas) are saved as the folder's project.settings.</li>
  * </ol>
  * Blocking: call it off the FX thread. The working folder is deleted with {@link #cleanup}.
@@ -84,7 +86,10 @@ public final class TemplateRenderer {
         public final ProjectData project;
         public final Timeline timeline;
         public final File directory;
-        Prepared(ProjectData project, Timeline timeline, File directory) {
+        /** Files of the sounds the person changed: their loudness is measured again. */
+        final java.util.Set<String> changedSounds;
+        Prepared(ProjectData project, Timeline timeline, File directory, java.util.Set<String> changedSounds) {
+            this.changedSounds = changedSounds;
             this.project = project; this.timeline = timeline; this.directory = directory;
         }
     }
@@ -95,26 +100,26 @@ public final class TemplateRenderer {
      * @param picks    one per replaceable clip, in slot order
      * @param settings the export settings the screen chose (their canvas is what the media is fitted to)
      */
-    public static Prepared prepare(TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    public static Prepared prepare(TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                    Consumer<String> log) throws RenderError {
-        return prepareIn(new File(System.getProperty("java.io.tmpdir")), template, picks, settings, log);
+        return prepareIn(new File(System.getProperty("java.io.tmpdir")), template, picks, content, settings, log);
     }
 
     /**
      * "Edit": the same preparation, but the result is a real project in the projects folder (named after the template), saved
      * with its timeline and settings, ready to open in the editor. The caller must NOT {@link #cleanup} it.
      */
-    public static Prepared prepareAsProject(TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    public static Prepared prepareAsProject(TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                             Consumer<String> log) throws RenderError {
         File projects = com.vanvatcorporation.doubleclips.constants.Constants.getProjectsDirectory();
-        Prepared prepared = prepareIn(projects, template, picks, settings, log);
+        Prepared prepared = prepareIn(projects, template, picks, content, settings, log);
         try {
             String title = prepared.project.getProjectTitle();
             String safe = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
             if (safe.isEmpty()) safe = "Template";
             File target = new File(projects, safe);
             for (int n = 1; target.exists(); n++) target = new File(projects, safe + " (" + n + ")");
-            if (!prepared.directory.renameTo(target)) throw new RenderError("The project folder couldn't be created.");
+            if (!prepared.directory.renameTo(target)) throw new RenderError(I18n.t("The project folder couldn't be created."));
             prepared.project.setProjectPath(target.getAbsolutePath());
             prepared.project.setProjectTitle(target.getName());
             new File(target, com.vanvatcorporation.doubleclips.constants.Constants.DEFAULT_CLIP_TEMP_DIRECTORY).mkdirs();
@@ -126,28 +131,28 @@ public final class TemplateRenderer {
             ProjectRepository.getInstance().saveTimeline(prepared.project, prepared.timeline, settings);
             ProjectRepository.getInstance().refreshProjects();
             log.accept("Project \"" + target.getName() + "\" created.");
-            return new Prepared(prepared.project, prepared.timeline, target);
+            return new Prepared(prepared.project, prepared.timeline, target, prepared.changedSounds);
         } catch (RenderError e) {
             cleanup(prepared.directory);
             throw e;
         } catch (RuntimeException e) {
             cleanup(prepared.directory);
-            throw new RenderError("The project couldn't be created: " + e.getMessage());
+            throw new RenderError(I18n.f("The project couldn't be created: %s", e.getMessage()));
         }
     }
 
-    private static Prepared prepareIn(File workRoot, TemplateData template, List<SlotPick> picks, VideoSettings settings,
+    private static Prepared prepareIn(File workRoot, TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
                                       Consumer<String> log) throws RenderError {
         log.accept("Loading the template's timeline\u2026");
         TemplateTimelineInfo info;
         try {
             info = TemplateTimelineLoader.load(template);   // a fresh parse every time
         } catch (IOException e) {
-            throw new RenderError("The template's timeline couldn't be loaded: " + e.getMessage());
+            throw new RenderError(I18n.f("The template's timeline couldn't be loaded: %s", e.getMessage()));
         }
 
         final File cacheRoot = new File(StorageHelper.getCacheDirectory(), RESOURCE_CACHE_FOLDER);
-        Prepared prepared = prepare(info, template, picks, settings,
+        Prepared prepared = prepare(info, template, picks, content, settings,
                 (names, clips, fonts, l) -> TemplateResources.fetch(names, template, cacheRoot, clips, fonts, l),
                 file -> {
                     MediaHelper.MediaInfo m = MediaHelper.probeMediaInfo(file.getPath());
@@ -159,8 +164,9 @@ public final class TemplateRenderer {
             ProjectRepository.getInstance().saveVideoSettings(prepared.project, settings);
         } catch (RuntimeException e) {
             cleanup(prepared.directory);
-            throw new RenderError("The render settings couldn't be saved: " + e.getMessage());
+            throw new RenderError(I18n.f("The render settings couldn't be saved: %s", e.getMessage()));
         }
+        processMedia(prepared, log);
         log.accept("Ready to render.");
         return prepared;
     }
@@ -169,34 +175,59 @@ public final class TemplateRenderer {
 
     static Prepared prepare(TemplateTimelineInfo info, TemplateData template, List<SlotPick> picks, VideoSettings settings,
                             ResourceFetcher fetcher, Probe probe, File workRoot, Consumer<String> log) throws RenderError {
-        if (info == null || info.timeline == null) throw new RenderError("This template has no timeline.");
+        return prepare(info, template, picks, null, settings, fetcher, probe, workRoot, log);
+    }
+
+    /** @param content the person's texts and sounds; null = all as the template has them */
+    static Prepared prepare(TemplateTimelineInfo info, TemplateData template, List<SlotPick> picks, TemplateContent content, VideoSettings settings,
+                            ResourceFetcher fetcher, Probe probe, File workRoot, Consumer<String> log) throws RenderError {
+        if (info == null || info.timeline == null) throw new RenderError(I18n.t("This template has no timeline."));
         if (info.slots.size() != picks.size()) {
-            throw new RenderError("The template changed: it now has " + info.slots.size()
-                    + " replaceable clips, not " + picks.size() + ". Reopen it.");
+            throw new RenderError(I18n.f("The template changed: it now has %s replaceable clips, not %s. Reopen it.", info.slots.size(), picks.size()));
         }
+        if (content == null) content = TemplateContentClips.read(info.timeline);
+        else if (!TemplateContentClips.matches(info.timeline, content)) throw new RenderError(I18n.t("The template changed: its texts or sounds are different now. Reopen it."));
 
         File directory = new File(workRoot, WORK_FOLDER_PREFIX + UUID.randomUUID());
         File clipsDir = new File(directory, "Clips");
         File fontsDir = new File(directory, FONTS_DIRECTORY);
         if (!clipsDir.mkdirs() || !fontsDir.mkdirs()) {
-            throw new RenderError("The working folder can't be created.");
+            throw new RenderError(I18n.t("The working folder can't be created."));
         }
 
         try {
             Timeline timeline = info.timeline;
 
             // 2. resources
-            fetcher.fetch(TemplateResources.neededNames(template, timeline), clipsDir, fontsDir, log);
+            List<String> needed = TemplateResources.neededNames(template, timeline);
+            needed.removeAll(TemplateContentClips.replacedFiles(timeline, content));   // a sound the person replaced isn't downloaded
+            fetcher.fetch(needed, clipsDir, fontsDir, log);
+
+            // the person's words and sounds
+            List<String> soundFiles = new java.util.ArrayList<>();
+            for (TemplateContent.Sound sound : content.sounds) {
+                String name = null;
+                if (sound.isReplaced()) {
+                    String ext = extensionOf(new File(sound.path).getName());
+                    name = "template-sound-" + sound.number + "." + (ext.isEmpty() ? "m4a" : ext);
+                    try {
+                        linkOrCopy(new File(sound.path), new File(clipsDir, name));
+                    } catch (IOException e) {
+                        throw new RenderError(I18n.f("Sound %s couldn't be copied: %s", sound.number, e.getMessage()));
+                    }
+                }
+                soundFiles.add(name);
+            }
+            java.util.Set<String> measure = TemplateContentClips.apply(timeline, content, soundFiles, settings.getFrameRate());
 
             // 3. the user's media into the replaceable clips
-            final int canvasW = settings.videoWidth, canvasH = settings.videoHeight;
             java.util.Map<String, File> placed = new java.util.HashMap<>();
             java.util.Map<String, MediaFacts> facts = new java.util.HashMap<>();
             for (int i = 0; i < info.slots.size(); i++) {
                 TemplateTimelineInfo.Slot slot = info.slots.get(i);
                 SlotPick pick = picks.get(i);
                 File source = pick == null || pick.path == null ? null : new File(pick.path);
-                if (source == null || !source.isFile()) throw new RenderError("Clip " + (i + 1) + " is empty.");
+                if (source == null || !source.isFile()) throw new RenderError(I18n.f("Clip %s is empty.", i + 1));
 
                 // Clips of a group point at ONE file: it is put in the folder once and probed once.
                 String key = canonicalKey(source);
@@ -209,7 +240,7 @@ public final class TemplateRenderer {
                     try {
                         linkOrCopy(source, destination);
                     } catch (IOException e) {
-                        throw new RenderError("Clip " + (i + 1) + " couldn't be copied: " + e.getMessage());
+                        throw new RenderError(I18n.f("Clip %s couldn't be copied: %s", i + 1, e.getMessage()));
                     }
                     media = probe.probe(destination);
                     if (media.width <= 0 || media.height <= 0) {
@@ -220,14 +251,22 @@ public final class TemplateRenderer {
                 }
                 String name = destination.getName();
                 Clip clip = slot.clip;
+                // How loud the maker left this clip (muted under the music, for one); a slot that held a silent file has no say.
+                float volume = clip.type == ClipType.VIDEO && clip.isClipHasAudio ? clip.videoProperties.valueVolume : 1f;
+                clip.reversedCopy = null;                                       // these belong to the maker's file
+                if (com.vanvatcorporation.doubleclips.helper.BackgroundCutout.isManual(clip)) {
+                    clip.removeBackgroundStrokes = null;
+                    clip.removeBackground = false;
+                }
                 clip.setType(pick.isVideo ? ClipType.VIDEO : ClipType.IMAGE);
                 clip.setClipName(name);
-                TemplateRetarget.retarget(clip, media.width, media.height, canvasW, canvasH, settings.isStretchToFull());
+                TemplateRetarget.retarget(clip, media.width, media.height, settings.isStretchToFull());
 
                 if (pick.isVideo) {
                     TemplateRetarget.fitVideo(clip, media.duration, media.hasAudio, slot.duration, pick.startTrim, pick.endTrim);
+                    if (media.hasAudio) clip.videoProperties.valueVolume = volume;
                     if (pick.shortFix != null && clip.duration < slot.duration - 0.05) {
-                        applyShortFix(timeline, clip, pick.shortFix, slot.duration, destination, clipsDir, i + 1, log);
+                        applyShortFix(timeline, clip, pick.shortFix, slot.duration, destination, clipsDir, i + 1, settings.getFrameRate(), log);
                     }
                 } else {
                     TemplateRetarget.fitImage(clip, slot.duration);
@@ -240,7 +279,7 @@ public final class TemplateRenderer {
             String title = template.getTemplateTitle() == null || template.getTemplateTitle().isEmpty() ? "Template" : template.getTemplateTitle();
             ProjectData project = new ProjectData(directory.getPath(), title, System.currentTimeMillis(), 0,
                     (long) (timeline.duration * 1000));
-            return new Prepared(project, timeline, directory);
+            return new Prepared(project, timeline, directory, measure);
         } catch (RenderError | RuntimeException e) {
             deleteTree(directory);
             throw e;
@@ -264,7 +303,7 @@ public final class TemplateRenderer {
      * one after the other, FREEZE holds the last picture as a still. Whatever cannot be done leaves the clip ending early.
      */
     static void applyShortFix(Timeline timeline, Clip clip, TemplateUseModel.ShortFix fix, double slotDuration,
-                              File videoFile, File clipsDir, int number, Consumer<String> log) {
+                              File videoFile, File clipsDir, int number, int frameRate, Consumer<String> log) {
         final float slot = (float) slotDuration;
         final float source = Math.max(0.05f, clip.originalDuration - clip.startClipTrim - clip.endClipTrim);   // source seconds the clip plays
         final float length = clip.duration;
@@ -273,8 +312,17 @@ public final class TemplateRenderer {
 
         switch (fix) {
             case STRETCH: {
-                float speed = Math.max((float) com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap.MIN_SPEED, source / slot);
-                clip.videoProperties.valueSpeed = speed;
+                // the same speed, or the same speed curve, slowed down until the footage lasts the whole slot
+                final float min = (float) com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap.MIN_SPEED;
+                final float factor = source / (float) Math.max(1e-3, clip.timeMap().sourceOffset(slot));
+                final com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType type = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed;
+                clip.videoProperties.valueSpeed = Math.max(min, clip.videoProperties.valueSpeed * factor);
+                if (clip.keyframes != null && clip.keyframes.keyframes != null) {
+                    for (com.vanvatcorporation.doubleclips.data.editing.Keyframe k : clip.keyframes.keyframes) {
+                        if (k.holds(type)) k.value.setValue(Math.max(min, k.value.getValue(type) * factor), type);
+                    }
+                }
+                float speed = source / slot;
                 clip.setDuration(Math.min(slot, Math.max(TemplateRetarget.MIN_LENGTH, clip.fittedDuration())));
                 log.accept(String.format(Locale.ROOT, "Clip %d stretched to %.1fs (speed %.2fx).", number, clip.duration, speed));
                 break;
@@ -284,18 +332,24 @@ public final class TemplateRenderer {
                 int at = track.clips.indexOf(clip);
                 float filled = length;
                 int copies = 0;
+                boolean speedCurve = clip.keyframes != null && clip.keyframes.isAnimated(com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed);
+                Clip last = clip;
                 while (filled < slot - 0.02f && copies < 200) {
                     Clip copy = new Clip(clip);
                     copy.startTime = clip.startTime + filled;
+                    if (!speedCurve) continuePiece(copy, filled, frameRate);     // a speed curve plays again with each copy, and so does the rest
                     float remaining = slot - filled;
                     if (remaining < length) {
                         // the last copy plays only the first part of the source
                         double playSource = clip.timeMap().sourceOffset(remaining);
                         float span = (float) Math.max(TemplateRetarget.MIN_LENGTH, Math.min(source, playSource));
-                        copy.endClipTrim = Math.max(0f, copy.originalDuration - copy.startClipTrim - span);
+                        if (copy.playsBackwards()) copy.startClipTrim = Math.max(0f, copy.originalDuration - copy.endClipTrim - span);   // its first part is the footage's end
+                        else copy.endClipTrim = Math.max(0f, copy.originalDuration - copy.startClipTrim - span);
                         copy.setDuration(Math.max(TemplateRetarget.MIN_LENGTH, Math.min(remaining, copy.fittedDuration())));
                     }
                     track.clips.add(at + 1 + copies, copy);
+                    handOverEnd(last, copy);
+                    last = copy;
                     filled += copy.duration;
                     copies++;
                 }
@@ -304,8 +358,8 @@ public final class TemplateRenderer {
             }
             case FREEZE: {
                 if (track == null) return;
-                // The last picture the clip shows: a frame before the end of what it plays.
-                double lastSecond = Math.max(0, clip.originalDuration - clip.endClipTrim - 0.05);
+                // The last picture the clip shows: a frame before the end of what it plays (a reversed clip ends on its footage's start).
+                double lastSecond = clip.playsBackwards() ? clip.startClipTrim : Math.max(0, clip.originalDuration - clip.endClipTrim - 0.05);
                 File still = new File(clipsDir, "template-freeze-" + number + ".png");
                 boolean ok;
                 try { ok = frameGrabber.grab(videoFile, lastSecond, still); } catch (RuntimeException e) { ok = false; }
@@ -315,12 +369,96 @@ public final class TemplateRenderer {
                 hold.setClipName(still.getName());
                 hold.startTime = clip.startTime + length;
                 hold.videoProperties.valueSpeed = 1f;
+                hold.isReverse = false;
+                continuePiece(hold, length, frameRate);
                 TemplateRetarget.fitImage(hold, slot - length);
                 int at = track.clips.indexOf(clip);
                 track.clips.add(at + 1, hold);
+                handOverEnd(clip, hold);
                 log.accept(String.format(Locale.ROOT, "Clip %d holds its last picture for %.1fs.", number, slot - length));
                 break;
             }
+        }
+    }
+
+    /**
+     * A piece that continues a clip {@code offset} seconds after its start: the movement goes on where it is by then instead of
+     * starting over, and what belongs to the clip's start (in animation, fade-in) stays with the first piece, what belongs to its
+     * end (out animation, fade-out, transition) goes to the last one.
+     */
+    static void continuePiece(Clip piece, float offset, int frameRate) {
+        piece.shiftLocalKeys(-offset, frameRate);
+        com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.foldStart(piece, frameRate);
+        piece.inAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("none", 0.5f);
+        piece.audioFadeIn = 0f;
+    }
+
+    /** {@code next} now ends what {@code before} used to end. */
+    static void handOverEnd(Clip before, Clip next) {
+        next.outAnimation = before.outAnimation;
+        next.audioFadeOut = before.audioFadeOut;
+        next.endTransition = before.endTransition;
+        next.endTransitionEnabled = before.endTransitionEnabled;
+        before.endTransition = null;
+        before.endTransitionEnabled = false;
+        before.outAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("none", 0.5f);
+        before.audioFadeOut = 0f;
+    }
+
+    // ---- what only the editor made so far ------------------------------------------------------------------
+
+    /**
+     * The clip settings that need work done on the media itself, which in the editor happens when the setting is switched on: the
+     * cut-outs of Remove Background (of the user's media and of the template's own), and the gain of Normalize, measured on the
+     * maker's sound so far. (Reversed copies, noise reduction, voice clean-up and optical flow are made by the export.) What can't
+     * be made is logged and the clip renders without it.
+     */
+    static void processMedia(Prepared prepared, Consumer<String> log) {
+        java.util.Map<String, Float> gains = new java.util.HashMap<>();
+        for (com.vanvatcorporation.doubleclips.data.editing.Track track : prepared.timeline.tracks) {
+            for (Clip clip : track.clips) {
+                if (clip.removeBackground && (clip.type == ClipType.VIDEO || clip.type == ClipType.IMAGE)
+                        && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, prepared.project)) {
+                    log.accept("Removing the background of " + clip.getClipName() + "\u2026");
+                    final int[] shown = {0};
+                    try {
+                        com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, prepared.project, f -> {
+                            int quarter = (int) (f * 4);
+                            if (quarter > shown[0] && quarter < 4) { shown[0] = quarter; log.accept(quarter * 25 + "%"); }
+                        });
+                    } catch (Exception e) {
+                        log.accept("The background of " + clip.getClipName() + " couldn't be removed: " + e.getMessage());
+                    }
+                }
+                boolean usersVideo = clip.type == ClipType.VIDEO && clip.isClipHasAudio && clip.getClipName().startsWith("template-slot-");
+                boolean changedSound = clip.type == ClipType.AUDIO && prepared.changedSounds.contains(clip.getClipName());
+                if (clip.audioNormalize && (usersVideo || changedSound)) {
+                    // the pieces of a repeated clip start on the same footage: one gain for all of them
+                    String key = clip.getClipName() + '|' + (clip.playsBackwards() ? "e" + clip.endClipTrim : "s" + clip.startClipTrim);
+                    clip.audioNormalizeDb = gains.computeIfAbsent(key, k -> measureGainDb(clip, prepared));
+                }
+            }
+        }
+    }
+
+    private static float measureGainDb(Clip clip, Prepared prepared) {
+        File wav = new File(prepared.directory, "normalize.wav");
+        double seconds = clip.timeMap().sourceOffset(clip.duration);
+        try {
+            Process p = new ProcessBuilder(FFmpegEditNative.getFfmpegPath(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                    "-ss", String.valueOf(clip.startClipTrim), "-t", String.valueOf(seconds), "-i", clip.getAbsolutePath(prepared.project),
+                    "-vn", "-c:a", "pcm_s16le", wav.getPath())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            p.waitFor();
+            float db = com.vanvatcorporation.doubleclips.data.editing.AudioNormalize.measureGainDb(wav, 0, seconds);
+            return Float.isNaN(db) ? 0f : db;
+        } catch (IOException e) {
+            return 0f;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return 0f;
+        } finally {
+            wav.delete();
         }
     }
 

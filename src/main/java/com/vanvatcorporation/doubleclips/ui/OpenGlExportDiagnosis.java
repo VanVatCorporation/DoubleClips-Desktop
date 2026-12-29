@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import java.util.Locale;
 
 /**
@@ -65,30 +67,26 @@ final class OpenGlExportDiagnosis {
                 || e.contains("native") || e.contains("worker died") || e.contains("worker stopped");
         boolean bigCanvas = longest > LARGE_SIDE || pixels > LARGE_PIXELS;
 
-        String lowerIt = "Lower the width and height in Video Settings, then export again.";
+        String lowerIt = I18n.t("Lower the width and height in Video Settings, then export again.");
 
         if (memory) {
-            return new Advice("The computer ran out of memory rendering a " + size + " canvas (one frame is about "
-                    + frameSize + ", and the renderer keeps several at once).", lowerIt);
+            return new Advice(I18n.f("The computer ran out of memory rendering a %s canvas (one frame is about %s, and the renderer keeps several at once).", size, frameSize), lowerIt);
         }
         if (glRefused) {
             String limit = longest > COMMON_GPU_SIDE_LIMIT
-                    ? " Most graphics cards stop at " + COMMON_GPU_SIDE_LIMIT + " pixels on one side."
+                    ? I18n.f(" Most graphics cards stop at %s pixels on one side.", COMMON_GPU_SIDE_LIMIT)
                     : "";
-            return new Advice("The graphics card refused to create a " + size + " canvas." + limit, lowerIt);
+            return new Advice(I18n.f("The graphics card refused to create a %s canvas.%s", size, limit), lowerIt);
         }
         if (workerDied && bigCanvas) {
-            return new Advice("The render worker stopped unexpectedly. At " + size + " (" + (pixels / 1_000_000L)
-                    + " megapixels) that is most often the graphics card running out of memory.", lowerIt);
+            return new Advice(I18n.f("The render worker stopped unexpectedly. At %s (%s megapixels) that is most often the graphics card running out of memory.", size, pixels / 1_000_000L), lowerIt);
         }
         if (frameRate > UNUSUAL_FRAME_RATE) {
-            return new Advice("Nothing in the error names a cause, but a frame rate of " + frameRate
-                    + " is far above what encoders and players handle, so it may be the problem.",
-                    "Set the frame rate in Video Settings to a usual value (24 to 60, up to 120 for slow motion), then export again.");
+            return new Advice(I18n.f("Nothing in the error names a cause, but a frame rate of %s is far above what encoders and players handle, so it may be the problem.", frameRate),
+                    I18n.t("Set the frame rate in Video Settings to a usual value (24 to 60, up to 120 for slow motion), then export again."));
         }
         if (bigCanvas) {
-            return new Advice("Nothing in the error names a cause, but a " + size + " canvas is very large and may be more than "
-                    + "this computer can render.", lowerIt);
+            return new Advice(I18n.f("Nothing in the error names a cause, but a %s canvas is very large and may be more than this computer can render.", size), lowerIt);
         }
         return null;
     }

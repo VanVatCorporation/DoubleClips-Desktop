@@ -62,6 +62,9 @@ public final class OpenGLTimelineExporter {
         /** Clears the canvas to opaque black and sets blending up, once per output frame. */
         void beginFrame();
 
+        /** The whole main canvas in one colour (a clip's background fill). */
+        default void fill(float[] rgb) { }
+
         /**
          * Draws one clip. {@code newPixels} is non-null only when the layer's
          * contents changed since it was last drawn (top row first, RGBA,
@@ -196,6 +199,16 @@ public final class OpenGLTimelineExporter {
         }
     }
 
+    /**
+     * Frames the GPU may still be drawing into encoder buffers while the loop starts the next one (zero copy). More than one
+     * keeps the GPU busy while the CPU waits on the oldest fence; LibavVideoEncoder's surface slots must be larger than this
+     * plus the frames queued at the encoder.
+     */
+    private static final int ZERO_COPY_FRAMES_IN_FLIGHT = 2;
+
+    /** A canvas above this (8K) isn't read back just to be looked at. */
+    private static final long MAX_SHOWN_PIXELS = 7680L * 4320L;
+
     /** The canvas converted to NV12 and written into an IOSurface on the GPU, see GlYuv.SurfaceWriter. */
     public interface SurfaceTarget {
         /** Starts writing the finished canvas into {@code ioSurface}; returns a fence for {@link #await}. */
@@ -258,6 +271,11 @@ public final class OpenGLTimelineExporter {
         // blurred and transitioning layers must interleave correctly rather than
         // be grouped into separate passes (see OpenGLEdit.computeFrameForTimestamp).
         for (OpenGLEdit.FrameLayer layer : layers) {
+            if (layer.fill != null) {
+                compositor.fill(layer.fill);
+                backdrop = true;
+                continue;
+            }
             if (layer.beginClipEffect != null) {
                 compositor.beginClipGroup();
                 inGroup = true;
@@ -361,6 +379,12 @@ public final class OpenGLTimelineExporter {
 
         /** frameIndex counts from 0; totalFrames is the whole export. */
         void onProgress(int frameIndex, int totalFrames);
+
+        /** Asked once per frame: should the finished canvas be handed to {@link #onFrame}? */
+        default boolean wantsFrame() { return false; }
+
+        /** The canvas as it goes to the encoder: RGBA, bottom row first, only valid during this call. */
+        default void onFrame(ByteBuffer rgba, int width, int height) {}
     }
 
     /** True when the export should stop at the next frame boundary. */
@@ -430,21 +454,28 @@ public final class OpenGLTimelineExporter {
         // Where the canvas goes, best first (each falls back to the next):
         //  1. read back as NV12 on the GPU into the in-process hardware encoder (no ffmpeg process, no pipe);
         //  2. read back as yuv420p (or RGBA) into an ffmpeg process through a pipe (software encoders: libx264).
-        // Opt-in only (DOUBLECLIPS_ZEROCOPY_ENCODE=1), macOS: drawn straight into VideoToolbox buffers the encoder takes as they
-        // are. Measured on an M1 Pro it was no faster (the hardware encoder itself is the limit, the copies already overlapped on
-        // their own threads) and it stalled now and then (the GPU and the encoder taking turns on the same buffers), so it is
-        // kept for testing, not used by default.
+        // macOS, on by default (DOUBLECLIPS_ZEROCOPY_ENCODE=0 turns it off): drawn straight into VideoToolbox buffers the encoder
+        // takes as they are, like the mobile apps. It used to be opt-in because it stalled now and then: every frame re-pointed the
+        // same two GL textures at the next IOSurface while the GPU was still drawing into the previous one. GlYuv.SurfaceWriter
+        // now keeps one set of textures per surface of the encoder's pool and binds each surface once.
         YuvReadback yuv = null;
         SurfaceTarget target = null;
         LibavVideoEncoder inProcess = null;
-        if (MacVideo.available() && "1".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
+        if (MacVideo.available() && !"0".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
             inProcess = LibavVideoEncoder.open(outputPath, width, height, frameRate, encoderArgs, true);
             if (inProcess != null) {
                 target = compositor.surfaceTarget();
                 boolean usable = target != null;
                 if (usable) {
                     try {
-                        inProcess.discard(inProcess.nextSurface());      // the pool's buffers must be IOSurfaces the GPU can draw into
+                        // The pool's buffers must be IOSurfaces the GPU can draw into: draw one frame into the first (the same
+                        // check every frame will pass through), so a driver that refuses shows up here and the export falls back.
+                        LibavVideoEncoder.Surface trial = inProcess.nextSurface();
+                        try {
+                            target.await(target.render(trial.ioSurface));
+                        } finally {
+                            inProcess.discard(trial);
+                        }
                     } catch (IOException | RuntimeException e) {
                         log(listener, "Zero-copy encoding unavailable: " + e.getMessage());
                         usable = false;
@@ -481,6 +512,7 @@ public final class OpenGLTimelineExporter {
         long openBase = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get();
         int reportFrames = 0;
 
+        ByteBuffer shown = null;        // the frame the export window shows
         int frameIndex = 0;
         int lookFrame = 0;
         java.util.ArrayDeque<List<OpenGLEdit.FrameLayer>> ahead = new java.util.ArrayDeque<>();
@@ -523,6 +555,12 @@ public final class OpenGLTimelineExporter {
                 renderer.releaseInactiveUnits(stillActive);
 
                 drawFrameLayers(compositor, layers, outputTimeSeconds, 1f, renderer::render);
+                if (listener != null && (long) width * height <= MAX_SHOWN_PIXELS && listener.wantsFrame()) {
+                    if (shown == null) shown = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+                    compositor.readFrame(shown);
+                    shown.rewind();
+                    listener.onFrame(shown, width, height);
+                }
                 long t1 = System.nanoTime();
                 long readNanos = 0, encoderWaitNanos = 0;
 
@@ -532,7 +570,7 @@ public final class OpenGLTimelineExporter {
                     long b = System.nanoTime();
                     inFlight.add(new Object[]{surface, target.render(surface.ioSurface)});
                     encoderWaitNanos = b - a;
-                    if (inFlight.size() > 1) {
+                    if (inFlight.size() > ZERO_COPY_FRAMES_IN_FLIGHT) {
                         Object[] oldest = inFlight.poll();
                         long c = System.nanoTime();
                         target.await((Long) oldest[1]);                         // waits only when the GPU is behind
@@ -574,8 +612,9 @@ public final class OpenGLTimelineExporter {
                     long open = OpenGLFrameIO.ClipFrameSource.OPEN_NANOS.get() - openBase;
                     double ms = 1e6 * reportFrames;
                     log(listener, String.format(Locale.US,
-                            "timing per frame: %.2f ms total (%.0f fps) = opening clips %.2f + decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f",
-                            tFrame / ms, 1e9 * reportFrames / tFrame, open / ms, wait / ms, (tDraw - wait - open) / ms, tRead / ms, tWrite / ms));
+                            "timing per frame: %.2f ms total (%.0f fps) = opening clips %.2f + decode wait %.2f + draw %.2f + GPU readback %.2f + waiting for the encoder %.2f; %s",
+                            tFrame / ms, 1e9 * reportFrames / tFrame, open / ms, wait / ms, (tDraw - wait - open) / ms, tRead / ms, tWrite / ms,
+                            GpuProfile.window()));
                     tFrame = tDraw = tRead = tWrite = 0;
                     reportFrames = 0;
                     waitBase = LibavFrameSource.WAIT_NANOS.get();
@@ -652,13 +691,13 @@ public final class OpenGLTimelineExporter {
         private final Set<Clip> reported;
         private final Listener listener;
         /** Animated text: one texture per unit of each text clip, kept while the clip is on screen. */
-        private final Map<Clip, Map<Integer, ImageLayer>> unitLayers = new IdentityHashMap<>();
+        private final Map<Clip, Map<String, ImageLayer>> unitLayers = new IdentityHashMap<>();
 
         /** Frees the unit textures of clips that are no longer active (they never come back). */
         void releaseInactiveUnits(Set<Clip> stillActive) {
-            Iterator<Map.Entry<Clip, Map<Integer, ImageLayer>>> it = unitLayers.entrySet().iterator();
+            Iterator<Map.Entry<Clip, Map<String, ImageLayer>>> it = unitLayers.entrySet().iterator();
             while (it.hasNext()) {
-                Map.Entry<Clip, Map<Integer, ImageLayer>> entry = it.next();
+                Map.Entry<Clip, Map<String, ImageLayer>> entry = it.next();
                 if (stillActive.contains(entry.getKey())) continue;
                 for (ImageLayer l : entry.getValue().values()) compositor.destroyLayer(l.layer);
                 it.remove();
@@ -666,7 +705,7 @@ public final class OpenGLTimelineExporter {
         }
 
         void releaseAllUnits() {
-            for (Map<Integer, ImageLayer> m : unitLayers.values()) for (ImageLayer l : m.values()) compositor.destroyLayer(l.layer);
+            for (Map<String, ImageLayer> m : unitLayers.values()) for (ImageLayer l : m.values()) compositor.destroyLayer(l.layer);
             unitLayers.clear();
         }
 
@@ -693,6 +732,13 @@ public final class OpenGLTimelineExporter {
          * decoding. render() then takes it instead of opening the file itself; if anything went wrong it opens it as before.
          */
         void preOpen(List<OpenGLEdit.FrameLayer> layers) {
+            for (OpenGLEdit.FrameLayer layer : layers) {
+                if (layer.simpleDraw != null) plan(layer.simpleDraw);
+                else if (layer.transition != null) {
+                    plan(layer.transition.clipACommand);
+                    plan(layer.transition.clipBCommand);
+                }
+            }
             if ("0".equals(System.getenv("DOUBLECLIPS_PREOPEN"))) return;
             for (OpenGLEdit.FrameLayer layer : layers) {
                 if (layer.simpleDraw != null) preOpen(layer.simpleDraw);
@@ -703,12 +749,50 @@ public final class OpenGLTimelineExporter {
             }
         }
 
+        /** The source times of a clip's coming frames; its decoder is told them, so it decodes those and skips the rest. */
+        private final class Plan {
+            private final List<Double> waiting = new java.util.ArrayList<>();
+            private OpenGLFrameIO.ClipFrameSource source;
+            private double offset;
+
+            synchronized void add(double localTime) {
+                if (source == null) waiting.add(localTime);
+                else tell(localTime);
+            }
+
+            /** The clip was opened (on whatever thread); must come before its first frame is decoded. */
+            synchronized void attach(OpenGLFrameIO.ClipFrameSource opened, double timeOffset) {
+                source = opened;
+                offset = timeOffset;
+                source.usePlan(frameRate);
+                for (double t : waiting) tell(t);
+                waiting.clear();
+            }
+
+            private void tell(double localTime) {
+                source.planTime(decodeTime(source, localTime + offset));
+            }
+        }
+
+        private final Map<Clip, Plan> plans = new IdentityHashMap<>();      // GL thread only
+
+        private void plan(OpenGLEdit.DrawCommand cmd) {
+            if (cmd.clip.type == ClipType.VIDEO) plans.computeIfAbsent(cmd.clip, c -> new Plan()).add(cmd.localSourceTimeSeconds);
+        }
+
+        /** What a decoder that {@code keepsPrevious} is asked for: optical flow reads the frame AFTER the one the time falls in. */
+        private static double decodeTime(OpenGLFrameIO.ClipFrameSource source, double localTime) {
+            double t = Math.max(0.0, localTime);
+            return source.readsAhead() ? t + 1.0 / source.getSourceFps() : t;
+        }
+
         private void preOpen(OpenGLEdit.DrawCommand cmd) {
             Clip clip = cmd.clip;
             if (clip.type != ClipType.VIDEO || !seen.add(clip) || videoLayers.containsKey(clip)) return;
             // Decided here, on the GL thread (it may set optical flow up).
             boolean keepPrevious = (clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow();
             float localTime = cmd.localSourceTimeSeconds;
+            final Plan plan = plans.get(clip);
             if (openPool == null) {
                 openPool = java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
                     Thread t = new Thread(r, "clip-pre-open");
@@ -725,9 +809,12 @@ public final class OpenGLTimelineExporter {
                     if (copyLength > 0) timeOffset = ReverseMap.copyTime(copyLength, clip.originalDuration, clip.endClipTrim, 0.0);
                 }
                 String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
+                int[] size = FrameFill.decodeSize(clip);
                 OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
-                        ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, localTime + timeOffset), frameRate, false, false);
+                        ffmpegPath, path, mask, size[0], size[1], Math.max(0.0, localTime + timeOffset), frameRate, false, false);
                 if (keepPrevious) source.keepPrevious();
+                source.setReadsAhead(keepPrevious && clip.hasOpticalFlow());
+                if (plan != null) plan.attach(source, timeOffset);
                 source.prime();
                 return new Opened(source, timeOffset);
             }));
@@ -779,17 +866,63 @@ public final class OpenGLTimelineExporter {
             this.listener = listener;
         }
 
+        private static final class AnimatedState {
+            AnimatedImage image;
+            Layer layer;
+            int lastIndex = -1;
+        }
+        private final Map<Clip, AnimatedState> animatedLayers = new java.util.IdentityHashMap<>();
+        private final java.util.Set<Clip> notAnimated = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        /** The decoded animation of an image clip, or null when the file is a plain still (or can't be decoded as an animation). */
+        private AnimatedState animatedFor(Clip clip) {
+            if (notAnimated.contains(clip)) return null;
+            AnimatedState state = animatedLayers.get(clip);
+            if (state != null) return state;
+            String path = clip.getCutoutAwarePath(projectData);
+            if (!AnimatedImage.isAnimated(path)) { notAnimated.add(clip); return null; }
+            try {
+                int[] size = FrameFill.decodeSize(clip);
+                AnimatedImage image = AnimatedImage.load(ffmpegPath, path, size[0], size[1]);
+                state = new AnimatedState();
+                state.image = image;
+                state.layer = compositor.createLayer(image.width, image.height);
+                animatedLayers.put(clip, state);
+                return state;
+            } catch (IOException | RuntimeException e) {
+                notAnimated.add(clip);
+                log(listener, "Could not play an animated image, using its first frame: " + e.getMessage());
+                return null;
+            }
+        }
+
+        private com.vanvatcorporation.doubleclips.scene3d.Scene3dSource scenes;
+        private final Map<Clip, Layer> sceneLayers = new java.util.IdentityHashMap<>();
+        private ByteBuffer scenePixels;
+
         /** Returns true if something was actually drawn. */
         boolean render(OpenGLEdit.DrawCommand cmd, float outputTimeSeconds) {
             Clip clip = cmd.clip;
 
             if (clip.type == ClipType.IMAGE) {
+                // An animated image (GIF / APNG / animated WebP) plays by time, looping; the still path below is the fallback.
+                AnimatedState animated = animatedFor(clip);
+                if (animated != null && animated.image != null) {
+                    double local = outputTimeSeconds - clip.startTime;
+                    try { local = clip.timeMap().sourceOffset(Math.max(0, local)); } catch (RuntimeException ignored) { }
+                    int index = animated.image.indexAt(local);
+                    ByteBuffer upload = index == animated.lastIndex ? null : animated.image.frame(index);
+                    animated.lastIndex = index;
+                    compositor.draw(animated.layer, upload, cmd);
+                    return true;
+                }
                 ImageLayer image = imageLayers.get(clip);
                 if (image == null) {
                     try {
                         String path = clip.getCutoutAwarePath(projectData);
-                        ByteBuffer pixels = OpenGLFrameIO.decodeImageRgba(ffmpegPath, path, clip.width, clip.height);
-                        image = new ImageLayer(compositor.createLayer(Math.max(1, clip.width), Math.max(1, clip.height)), pixels);
+                        int[] size = FrameFill.decodeSize(clip);
+                        ByteBuffer pixels = OpenGLFrameIO.decodeImageRgba(ffmpegPath, path, size[0], size[1]);
+                        image = new ImageLayer(compositor.createLayer(size[0], size[1]), pixels);
                         imageLayers.put(clip, image);
                     } catch (IOException | RuntimeException e) {
                         if (reported.add(clip)) {
@@ -806,14 +939,15 @@ public final class OpenGLTimelineExporter {
 
             if (clip.type == ClipType.TEXT && cmd.textUnitMode != null && cmd.textUnitIndex >= 0) {
                 // One unit of an animated text (see OpenGLEdit.buildTextUnitCommands), rasterised once per unit.
-                Map<Integer, ImageLayer> perUnit = unitLayers.computeIfAbsent(clip, c -> new HashMap<>());
-                ImageLayer unit = perUnit.get(cmd.textUnitIndex);
+                Map<String, ImageLayer> perUnit = unitLayers.computeIfAbsent(clip, c -> new HashMap<>());
+                String unitKey = cmd.textUnitMode + cmd.textUnitIndex; // a clip's In, Out and Loop may split its text differently
+                ImageLayer unit = perUnit.get(unitKey);
                 if (unit == null) {
                     try {
                         TextLayoutEngine.Bitmap bitmap = TextLayoutEngine.renderUnit(
                                 TextStyle.of(clip, canvasWidth, TextStyle.fontsDirOf(projectData)), cmd.textUnitMode, cmd.textUnitIndex, 1f);
                         unit = new ImageLayer(compositor.createLayer(bitmap.width, bitmap.height), bitmap.rgba);
-                        perUnit.put(cmd.textUnitIndex, unit);
+                        perUnit.put(unitKey, unit);
                     } catch (RuntimeException e) {
                         if (reported.add(clip)) {
                             log(listener, "Could not draw an animated text clip, it will be missing from this export: " + e);
@@ -856,6 +990,22 @@ public final class OpenGLTimelineExporter {
                 return true;
             }
 
+            if (clip.type == ClipType.SCENE_3D) {
+                if (scenes == null) scenes = com.vanvatcorporation.doubleclips.scene3d.Scenes.source(projectData.getProjectPath(), m -> log(listener, m));
+                int w = Math.max(2, clip.width), h = Math.max(2, clip.height);
+                Layer layer = sceneLayers.get(clip);
+                boolean fresh = layer == null;
+                if (fresh) sceneLayers.put(clip, layer = compositor.createLayer(w, h));
+                if (fresh || !scenes.still(scenes.scene(clip.sceneConfig))) {
+                    byte[] rgba = scenes.render(clip.sceneConfig, cmd.localSourceTimeSeconds, w, h);
+                    if (scenePixels == null || scenePixels.capacity() < rgba.length) scenePixels = ByteBuffer.allocateDirect(rgba.length);
+                    scenePixels.clear();
+                    scenePixels.put(rgba).flip();
+                    compositor.draw(layer, scenePixels, cmd);
+                } else compositor.draw(layer, null, cmd);
+                return true;
+            }
+
             if (clip.type != ClipType.VIDEO) return false; // see OpenGLEdit.getUnsupportedFeatures()
 
             VideoLayer video = videoLayers.get(clip);
@@ -883,11 +1033,15 @@ public final class OpenGLTimelineExporter {
                 try {
                     // Remove Background: the mask video is joined to the picture while decoding (not for a reversed copy)
                     String mask = override != null ? null : clip.getCutoutMaskPath(projectData);
+                    int[] size = FrameFill.decodeSize(clip);
                     OpenGLFrameIO.ClipFrameSource source = new OpenGLFrameIO.ClipFrameSource(
-                            ffmpegPath, path, mask, clip.width, clip.height, Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate, false, false);
+                            ffmpegPath, path, mask, size[0], size[1], Math.max(0.0, cmd.localSourceTimeSeconds + timeOffset), frameRate, false, false);
                     if ((clip.hasOpticalFlow() || clip.hasMotionBlur()) && compositor.supportsOpticalFlow()) {
                         source.keepPrevious(); // optical flow draws between this frame and the one before, motion blur smears along the motion since it
                     }
+                    source.setReadsAhead(clip.hasOpticalFlow() && source.hasKeptPrevious());
+                    Plan plan = plans.get(clip);
+                    if (plan != null) plan.attach(source, timeOffset);
                     video = new VideoLayer(source, compositor.createLayer(source.getWidth(), source.getHeight()));
                     video.timeOffset = timeOffset;
                     videoLayers.put(clip, video);
@@ -904,7 +1058,7 @@ public final class OpenGLTimelineExporter {
             final boolean flow = clip.hasOpticalFlow() && video.source.hasKeptPrevious() && compositor.supportsOpticalFlow();
             final double sourceFps = video.source.getSourceFps();
             final double localTime = Math.max(0.0, cmd.localSourceTimeSeconds + video.timeOffset);
-            if (!video.source.advanceToTime(flow ? localTime + 1.0 / sourceFps : localTime)) {
+            if (!video.source.advanceToTime(decodeTime(video.source, localTime))) {
                 // Only when the decoder never produced a single frame. Once per clip.
                 if (reported.add(clip)) {
                     String detail = video.source.errorTail();
@@ -962,6 +1116,10 @@ public final class OpenGLTimelineExporter {
                 if (clip == null) continue;
                 warnIfUnusable(clip.inAnimation, ClipAnimation.Direction.IN, warned, listener);
                 warnIfUnusable(clip.outAnimation, ClipAnimation.Direction.OUT, warned, listener);
+                for (AnimationClip text : new AnimationClip[]{clip.textInAnimation, clip.textOutAnimation, clip.textLoopAnimation}) {
+                    if (text == null || text.type == null || SharedPackage.textAnimation(text.type) != null || !warned.add("text:" + text.type)) continue;
+                    log(listener, "Text animation '" + text.type + "' is not installed - clips using it export without it");
+                }
             }
         }
     }

@@ -236,8 +236,9 @@ final class PreviewFramePool {
     /** Draws one clip into whatever the compositor is pointed at. True if something was drawn. */
     boolean draw(OpenGLEdit.DrawCommand cmd, float outputTimeSeconds) {
         Clip clip = cmd.clip;
-        if (clip.type == ClipType.IMAGE) return drawImage(clip, cmd);
+        if (clip.type == ClipType.IMAGE) return drawImage(clip, cmd, outputTimeSeconds);
         if (clip.type == ClipType.TEXT) return drawText(clip, cmd, outputTimeSeconds);
+        if (clip.type == ClipType.SCENE_3D) return drawScene(clip, cmd);
         if (clip.type != ClipType.VIDEO) return false;
         return drawVideo(clip, cmd, outputTimeSeconds);
     }
@@ -318,7 +319,11 @@ final class PreviewFramePool {
         streams.clear();
         for (ImageEntry e : images.values()) compositor.destroyLayer(e.layer);
         images.clear();
+        for (AnimEntry a : animations.values()) { if (a.layer != null) compositor.destroyLayer(a.layer); a.future.cancel(true); }
+        animations.clear();
         for (TextEntry e : texts.values()) compositor.destroyLayer(e.layer);
+        for (SceneEntry e : sceneEntries.values()) if (e.layer != null) compositor.destroyLayer(e.layer);
+        sceneEntries.clear();
         texts.clear();
         for (Future<ByteBuffer> f : decodes.values()) f.cancel(true);
         decodes.clear();
@@ -472,8 +477,8 @@ final class PreviewFramePool {
     }
 
     private int[] decodeSize(Clip clip) {
-        int cw = Math.max(1, clip.width);
-        int ch = Math.max(1, clip.height);
+        int[] full = FrameFill.decodeSize(clip);
+        int cw = full[0], ch = full[1];
         double k = Math.min(1.0, DECODE_MAX_EDGE / (double) Math.max(cw, ch));
         return new int[]{Math.max(1, (int) Math.round(cw * k)), Math.max(1, (int) Math.round(ch * k))};
     }
@@ -694,6 +699,53 @@ final class PreviewFramePool {
         return true;
     }
 
+    /** The last picture of a 3D clip, kept while neither the scene nor (when it moves) the moment changes. */
+    private static final class SceneEntry {
+        OpenGLTimelineExporter.Layer layer;
+        int w, h;
+        String config;
+        float time;
+        boolean still;
+        long used;
+    }
+    private final Map<String, SceneEntry> sceneEntries = new LinkedHashMap<>();
+    private com.vanvatcorporation.doubleclips.scene3d.Scene3dSource scenes;
+    private ByteBuffer scenePixels;
+
+    private boolean drawScene(Clip clip, OpenGLEdit.DrawCommand cmd) {
+        if (scenes == null) scenes = com.vanvatcorporation.doubleclips.scene3d.Scenes.source(project.getProjectPath(), log);
+        String key = clip.uid != null ? clip.uid : clip.trackIndex + "@" + clip.startTime;
+        SceneEntry e = sceneEntries.computeIfAbsent(key, k -> new SceneEntry());
+        int w = Math.max(2, Math.round(clip.width * renderScale)), h = Math.max(2, Math.round(clip.height * renderScale));
+        String config = clip.sceneConfig == null ? "" : clip.sceneConfig;
+        boolean fresh = e.layer == null || e.w != w || e.h != h;
+        if (fresh) {
+            if (e.layer != null) compositor.destroyLayer(e.layer);
+            e.layer = compositor.createLayer(w, h);
+            e.w = w;
+            e.h = h;
+        }
+        ByteBuffer upload = null;
+        if (fresh || !config.equals(e.config) || !e.still && e.time != cmd.localSourceTimeSeconds) {
+            byte[] rgba = scenes.render(config, cmd.localSourceTimeSeconds, w, h);
+            if (scenePixels == null || scenePixels.capacity() < rgba.length) scenePixels = ByteBuffer.allocateDirect(rgba.length);
+            scenePixels.clear();
+            scenePixels.put(rgba).flip();
+            upload = scenePixels;
+            e.config = config;
+            e.time = cmd.localSourceTimeSeconds;
+            e.still = scenes.still(scenes.scene(config));
+        }
+        e.used = frameCounter;
+        compositor.draw(e.layer, upload, cmd);
+        if (sceneEntries.size() > 6) {
+            String oldest = null;
+            for (Map.Entry<String, SceneEntry> x : sceneEntries.entrySet()) if (oldest == null || x.getValue().used < sceneEntries.get(oldest).used) oldest = x.getKey();
+            if (!oldest.equals(key) && sceneEntries.get(oldest).used < frameCounter) compositor.destroyLayer(sceneEntries.remove(oldest).layer);
+        }
+        return true;
+    }
+
     // ── images ───────────────────────────────────────────────────────────
 
     private static String imageKey(String path, int[] size) {
@@ -738,9 +790,72 @@ final class PreviewFramePool {
         }
     }
 
-    private boolean drawImage(Clip clip, OpenGLEdit.DrawCommand cmd) {
+    // ── animated images (GIF / APNG / animated WebP) ────────────────────────
+    private static final class AnimEntry {
+        final Future<AnimatedImage> future;
+        AnimatedImage image;
+        OpenGLTimelineExporter.Layer layer;
+        int lastIndex = -1;
+        boolean failed;
+        AnimEntry(Future<AnimatedImage> f) { this.future = f; }
+    }
+    private final Map<String, AnimEntry> animations = new LinkedHashMap<>(8, 0.75f, true);
+    private final Map<String, Boolean> animatedPaths = new java.util.HashMap<>();
+    private static final int MAX_ANIMATIONS = 6;
+
+    private boolean isAnimatedPath(String path) {
+        return animatedPaths.computeIfAbsent(path, AnimatedImage::isAnimated);
+    }
+
+    /**
+     * Draws an animated image clip at its current frame (looping), or returns null when the animation isn't decoded yet so the
+     * caller can show the still image meanwhile.
+     */
+    private Boolean drawAnimated(Clip clip, OpenGLEdit.DrawCommand cmd, String path, int[] size, double outputTimeSeconds) {
+        String key = path + "|" + size[0] + "x" + size[1];
+        AnimEntry entry = animations.get(key);
+        if (entry == null) {
+            final int w = size[0], h = size[1];
+            entry = new AnimEntry(imageLoader.submit(() -> AnimatedImage.load(ffmpegPath, path, w, h)));
+            animations.put(key, entry);
+            while (animations.size() > MAX_ANIMATIONS) {
+                Iterator<Map.Entry<String, AnimEntry>> it = animations.entrySet().iterator();
+                Map.Entry<String, AnimEntry> eldest = it.next();
+                if (eldest.getValue() == entry) break;
+                if (eldest.getValue().layer != null) compositor.destroyLayer(eldest.getValue().layer);
+                eldest.getValue().future.cancel(true);
+                it.remove();
+            }
+        }
+        if (entry.failed) return null;
+        if (entry.image == null) {
+            if (!entry.future.isDone()) return null;
+            try {
+                entry.image = entry.future.get();
+                entry.layer = compositor.createLayer(entry.image.width, entry.image.height);
+            } catch (ExecutionException | java.util.concurrent.CancellationException | InterruptedException e) {
+                entry.failed = true;
+                if (reported.add(clip)) log.accept("Could not play the animated image, showing it as a still: "
+                        + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
+                return null;
+            }
+        }
+        double local = outputTimeSeconds - clip.startTime;
+        try { local = clip.timeMap().sourceOffset(Math.max(0, local)); } catch (RuntimeException ignored) { }
+        int index = entry.image.indexAt(local);
+        ByteBuffer upload = index == entry.lastIndex ? null : entry.image.frame(index);
+        entry.lastIndex = index;
+        compositor.draw(entry.layer, upload, cmd);
+        return true;
+    }
+
+    private boolean drawImage(Clip clip, OpenGLEdit.DrawCommand cmd, double outputTimeSeconds) {
         int[] size = decodeSize(clip);
         String path = clip.getCutoutAwarePath(project);
+        if (isAnimatedPath(path)) {
+            Boolean animated = drawAnimated(clip, cmd, path, size, outputTimeSeconds);
+            if (animated != null) return animated;
+        }
         String key = imageKey(path, size);
         ImageEntry image = images.get(key);
         if (image == null) {

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.auth;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -66,7 +68,7 @@ public final class TemplateSearchRepository {
             }
 
             @Override public void onFailure(Call<JsonElement> call, Throwable t) {
-                Platform.runLater(() -> fail.accept("No connection"));
+                Platform.runLater(() -> fail.accept(I18n.t("No connection")));
             }
         };
     }

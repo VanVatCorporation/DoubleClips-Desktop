@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.auth;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.application.Platform;
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -20,7 +22,7 @@ public final class AuthorStatsRepository {
     /** @param days 7..90; the server also loads the same number of days before it, for the trend */
     public static void fetch(int days, Consumer<AuthorStats> ok, Consumer<String> fail) {
         final String viewer = TemplateRepository.getInstance().viewer();
-        if (viewer == null) { fail.accept("Please log in first"); return; }
+        if (viewer == null) { fail.accept(I18n.t("Please log in first")); return; }
 
         // Days are the user's local days: tell the server how far this computer is from UTC (minutes east, Vietnam = 420).
         final int tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
@@ -37,7 +39,7 @@ public final class AuthorStatsRepository {
             }
 
             @Override public void onFailure(Call<AuthorStats> call, Throwable t) {
-                Platform.runLater(() -> fail.accept("No connection"));
+                Platform.runLater(() -> fail.accept(I18n.t("No connection")));
             }
         });
     }

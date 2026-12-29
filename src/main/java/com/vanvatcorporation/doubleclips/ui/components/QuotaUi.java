@@ -35,7 +35,7 @@ public final class QuotaUi {
     private QuotaUi() {}
 
     /** Tiers live on the account (one pack for every Van Vat service), so buying more happens in the Account Center. */
-    public static final String PLANS_URL = "https://account.vanvatcorp.com/account-center/#plans";
+    public static final String PLANS_URL = "https://account.vanvatcorp.com/account-center/?from=openeditz#plans";
 
     public static final int NORMAL = 0, WARN = 1, DANGER = 2;
 
@@ -133,10 +133,10 @@ public final class QuotaUi {
 
     /** "Continue anyway" / Cancel. FX thread only. */
     public static boolean confirmContinue(Window owner, String title, String message) {
-        ButtonType go = new ButtonType("Continue anyway", ButtonBar.ButtonData.OK_DONE);
+        ButtonType go = new ButtonType(I18n.t("Continue anyway"), ButtonBar.ButtonData.OK_DONE);
         Alert a = new Alert(Alert.AlertType.WARNING, message, go, ButtonType.CANCEL);
         a.setTitle(I18n.t("Storage"));
-        a.setHeaderText(title);
+        a.setHeaderText(I18n.t(title));
         if (owner != null) a.initOwner(owner);
         return a.showAndWait().filter(b -> b == go).isPresent();
     }
@@ -153,10 +153,10 @@ public final class QuotaUi {
 
     /** Something that cannot work (no storage left, a limit reached): explain it and offer the upgrade. FX thread only. */
     public static void blocked(Window owner, String title, String message) {
-        ButtonType more = new ButtonType("Get more resources", ButtonBar.ButtonData.LEFT);
+        ButtonType more = new ButtonType(I18n.t("Get more resources"), ButtonBar.ButtonData.LEFT);
         Alert a = new Alert(Alert.AlertType.WARNING, message, more, ButtonType.OK);
         a.setTitle(I18n.t("Storage"));
-        a.setHeaderText(title);
+        a.setHeaderText(I18n.t(title));
         if (owner != null) a.initOwner(owner);
         a.showAndWait().filter(b -> b == more).ifPresent(b -> openPlans());
     }
@@ -167,17 +167,15 @@ public final class QuotaUi {
     public static final String DOWNLOAD_TITLE = "Daily download limit warning";
 
     public static String uploadMessage(long size, long free) {
-        return "You might not have enough daily upload quota left to upload this file (" + ProjectBackup.formatBytes(size)
-                + " selected, only " + ProjectBackup.formatBytes(free) + " left today). The upload may stop once the limit is reached.";
+        return I18n.f("You might not have enough daily upload quota left to upload this file (%s selected, only %s left today). The upload may stop once the limit is reached.", ProjectBackup.formatBytes(size), ProjectBackup.formatBytes(free));
     }
 
     public static String downloadMessage(long size, long free) {
-        return "You might not have enough daily download quota left for this file (" + ProjectBackup.formatBytes(size)
-                + " requested, only " + ProjectBackup.formatBytes(free) + " left today). The download may be cut off once the limit is reached.";
+        return I18n.f("You might not have enough daily download quota left for this file (%s requested, only %s left today). The download may be cut off once the limit is reached.", ProjectBackup.formatBytes(size), ProjectBackup.formatBytes(free));
     }
 
     /** Whole credits without decimals, otherwise one decimal. */
     public static String credits(double n) {
-        return n == Math.rint(n) ? String.valueOf((long) n) : String.format(Locale.US, "%.1f", n);
+        return n == Math.rint(n) ? String.valueOf((long) n) : I18n.f("%.1f", n);
     }
 }

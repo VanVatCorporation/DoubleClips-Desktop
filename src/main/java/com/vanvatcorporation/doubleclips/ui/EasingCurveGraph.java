@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.data.editing.AnimatedProperty;
 import com.vanvatcorporation.doubleclips.data.editing.EasingType;
 import javafx.animation.AnimationTimer;
@@ -161,10 +163,10 @@ public final class EasingCurveGraph extends Pane {
 
     /** "EASE_IN_OUT_SINE" -> "In Out Sine"; the two non-curves read "Hold" / "Linear". */
     public static String shortName(EasingType e) {
-        if (e == null) return "Hold";
+        if (e == null) return I18n.t("Hold");
         switch (e) {
-            case NONE: return "Hold";
-            case LINEAR: return "Linear";
+            case NONE: return I18n.t("Hold");
+            case LINEAR: return I18n.t("Linear");
             default:
                 StringBuilder sb = new StringBuilder();
                 for (String word : e.name().replace("EASE_", "").split("_")) {

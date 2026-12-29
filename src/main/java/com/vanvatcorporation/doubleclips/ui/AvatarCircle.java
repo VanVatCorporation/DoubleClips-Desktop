@@ -27,6 +27,7 @@ public class AvatarCircle extends StackPane {
     private final FontIcon guestIcon = new FontIcon(MaterialDesignE.EARTH_OFF);
     /** The id whose picture is on show, so a slow download for a previous account can't overwrite the current one. */
     private String shownId;
+    private javafx.beans.value.ChangeListener<Number> onProgress;
 
     public AvatarCircle(double radius, boolean withRing) {
         this.radius = radius;
@@ -75,16 +76,45 @@ public class AvatarCircle extends StackPane {
         final String id = user.getId();
         shownId = id;
         if (id == null || id.isEmpty()) return;
+        load(id, null);
+    }
+
+    /** The pictures of other people by username (a comments list is redrawn on every like): the last 200. */
+    private static final java.util.Map<String, Image> PEOPLE = new java.util.LinkedHashMap<>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Image> e) { return size() > 200; }
+    };
+
+    /** Shows somebody by their username: the first letter, then their picture when they have one. */
+    public void setPerson(String username) {
+        guestIcon.setVisible(false);
+        initial.setText(username == null || username.isEmpty() ? "?" : username.substring(0, username.offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT));
+        initial.setVisible(true);
+        photo.setFill(Color.TRANSPARENT);
+        shownId = username == null ? "" : username;
+        if (shownId.isEmpty()) return;
+        String key = com.vanvatcorporation.doubleclips.auth.CreatorApi.key(username);
+        Image img = PEOPLE.get(key);
+        if (img == null) {
+            img = new Image(com.vanvatcorporation.doubleclips.auth.CreatorApi.avatarUrl(username), 192, 192, true, true, true);
+            PEOPLE.put(key, img);
+        }
+        load(shownId, img);
+    }
+
+    /** @param known the picture (loaded or on its way), or null for the account picture of this id */
+    private void load(String id, Image known) {
 
         double px = Math.max(64, radius * 4);
-        final Image img = new Image(AVATAR_URL + id, px, px, true, true, true);
+        final Image img = known != null ? known : new Image(AVATAR_URL + id, px, px, true, true, true);
         final Runnable apply = () -> {
             if (id.equals(shownId) && !img.isError() && img.getProgress() >= 1.0) {
                 photo.setFill(new ImagePattern(img));
                 initial.setVisible(false);          // the picture replaces the letter
             }
         };
-        img.progressProperty().addListener((obs, oldP, newP) -> apply.run());
+        // Weak: a picture in the shared list must not keep every circle (and its window) that ever waited for it.
+        onProgress = (obs, oldP, newP) -> apply.run();
+        img.progressProperty().addListener(new javafx.beans.value.WeakChangeListener<>(onProgress));
         apply.run();                                  // already cached: the progress never changes
     }
 }

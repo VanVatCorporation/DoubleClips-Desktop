@@ -25,7 +25,7 @@ import javafx.scene.input.MouseEvent;
  *   ┌────────────────────────────────────────────┐
  *   │  name  timecode            [selection rim] │  ← overlay (mouse-transparent)
  *   │  [thumb][thumb][thumb][thumb]...           │  ← thumbnail HBox (clipped)
- *   │  teal gradient background                  │
+ *   │  teal background                           │
  *   └────────────────────────────────────────────┘
  *
  * Thumbnails expand / retract automatically when the node width changes
@@ -41,7 +41,10 @@ public class ClipNode extends Pane {
     private final PropertyContext context;
     /** The clip's opacity / volume curves drawn on it (editable while the clip is selected). */
     private final ClipCurveLayer curves;
-    private final HBox    thumbnailRow;
+    /** The tiles of a video clip: plain image views placed by {@link #refreshThumbnails}. They are reused, never remade, when the zoom
+        changes: a new node has to be styled, which made every step of a zoom slow. The first {@link #tileCount} are in use. */
+    private final Pane    thumbnailRow;
+    private int tileCount;
     private final ImageView singleImageOverlay;
     /** A video clip's own audio as a thin waveform band along the bottom edge (like the iOS app). */
     private final ImageView waveBand;
@@ -88,6 +91,18 @@ public class ClipNode extends Pane {
     public interface TrimSnapper { float snapEdge(Clip clip, float edgeTime); }
     private TrimSnapper trimSnapper;
 
+    /** Scrolls the timeline while a trim handle is held near its edge. {@code follow} trims again to where the mouse is, after a scroll. */
+    public interface TrimScroller {
+        /** @param follow trims to a place of the window and returns where the edge ended up, in pixels from time 0 */
+        void trimming(double sceneX, double sceneY, java.util.function.DoubleUnaryOperator follow);
+        void trimEnded();
+    }
+    private TrimScroller trimScroller;
+    public void setTrimScroller(TrimScroller scroller) { this.trimScroller = scroller; }
+
+    /** A place of the window along the timeline's content: it keeps counting while the timeline scrolls under the mouse. */
+    private double contentX(double sceneX) { return getParent() == null ? sceneX : getParent().sceneToLocal(sceneX, 0).getX(); }
+
     private final Rectangle leftHandle;
     private final Rectangle rightHandle;
 
@@ -128,6 +143,7 @@ public class ClipNode extends Pane {
     public ClipNode(Clip clip, PropertyContext context) {
         this.clip = clip;
         this.context = context;
+        // The right-click menu of a clip belongs to the editor (EditorWindow.showClipMenu): one menu, not two.
 
         // Scrolling the timeline (it auto-scrolls every frame while playing) only moves the clips: each is drawn once into a
         // bitmap and that is moved, instead of redrawing its shadows and the rounded mask of its thumbnails every frame. Not for
@@ -144,7 +160,7 @@ public class ClipNode extends Pane {
         bg.getStyleClass().add("clip-bg");
 
         // ── Thumbnail strip ───────────────────────────────────────────────────
-        thumbnailRow = new HBox(1);
+        thumbnailRow = new Pane();
         thumbnailRow.setLayoutX(0);
         thumbnailRow.setLayoutY(0);
         thumbnailRow.prefWidthProperty().bind(widthProperty());
@@ -338,12 +354,8 @@ public class ClipNode extends Pane {
      * Call this from a background thread result once frames are decoded.
      */
     public void setThumbnailImage(int tileIndex, Image image) {
-        if (tileIndex < 0 || tileIndex >= thumbnailRow.getChildren().size()) return;
-        var node = thumbnailRow.getChildren().get(tileIndex);
-        if (node instanceof StackPane sp && !sp.getChildren().isEmpty()
-                && sp.getChildren().get(0) instanceof ImageView iv) {
-            iv.setImage(image);
-        }
+        if (tileIndex < 0 || tileIndex >= tileCount) return;
+        ((ImageView) thumbnailRow.getChildren().get(tileIndex)).setImage(image);
     }
 
     /**
@@ -375,6 +387,35 @@ public class ClipNode extends Pane {
         waveBand.setVisible(image != null);
     }
 
+    /** A small circle while the clip's pictures or sound are being read. FX thread; every start is followed by one end. */
+    private javafx.scene.control.ProgressIndicator loadingCircle;
+    private javafx.animation.PauseTransition loadingDelay;
+    private int loadingJobs;
+
+    public void loadingStarted() {
+        if (loadingJobs++ > 0) return;
+        if (loadingDelay == null) {
+            loadingDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));   // quick ones show nothing
+            loadingDelay.setOnFinished(e -> {
+                if (loadingJobs <= 0 || loadingCircle != null) return;
+                loadingCircle = new javafx.scene.control.ProgressIndicator();
+                loadingCircle.setManaged(false);
+                loadingCircle.setMouseTransparent(true);
+                loadingCircle.resizeRelocate(8, Math.max(0, (getHeight() - 16) / 2), 16, 16);
+                getChildren().add(getChildren().indexOf(curves), loadingCircle);
+            });
+        }
+        loadingDelay.playFromStart();
+    }
+
+    public void loadingEnded() {
+        if (--loadingJobs > 0) return;
+        loadingJobs = 0;
+        if (loadingDelay != null) loadingDelay.stop();
+        if (loadingCircle != null) getChildren().remove(loadingCircle);   // off the scene, its animation stops
+        loadingCircle = null;
+    }
+
     public String getWaveSignature() { return waveSignature; }
     public void setWaveSignature(String signature) { this.waveSignature = signature; }
 
@@ -390,8 +431,8 @@ public class ClipNode extends Pane {
 
     /** Number of currently rendered thumbnail tiles. */
     public int getTileCount() {
-        if (thumbnailRow.getChildren().isEmpty()) refreshThumbnails();
-        return thumbnailRow.getChildren().size();
+        if (tileCount == 0) refreshThumbnails();
+        return tileCount;
     }
 
     public Clip getContainerClip() { return clip; }
@@ -404,8 +445,21 @@ public class ClipNode extends Pane {
     public void setOnTrimFinished(TrimHandler handler) { this.onTrimFinished = handler; }
     public void setTrimSnapper(TrimSnapper snapper) { this.trimSnapper = snapper; }
 
+    /** The scale a trim converts pixels to time with. */
+    private double trimPps = 100;
+    private boolean trimWired;
+
+    /**
+     * Gives the trim handles the timeline's scale. The editor calls this on every refresh, also in the middle of a drag (a save, a
+     * thumbnail...), so the handles are only wired the first time: wiring them again forgot where the drag began, and the clip
+     * jumped to -0.1 s with a length of 0.1 s.
+     */
     public void setupTrimInteractions(double pixelsPerSecond) {
-        final double[] dragStartX = new double[1];
+        trimPps = pixelsPerSecond;
+        if (trimWired) return;
+        trimWired = true;
+        final boolean[] trimming = new boolean[1];       // between a press on a handle and its release
+        final double[] dragStartTime = new double[1];    // where the mouse went down, in timeline seconds
         final float[] initialStartTime = new float[1];
         final float[] initialDuration = new float[1];
         final float[] initialStartTrim = new float[1];
@@ -416,7 +470,8 @@ public class ClipNode extends Pane {
 
         // --- Left Handle Drag ---
         leftHandle.setOnMousePressed(e -> {
-            dragStartX[0] = e.getSceneX();
+            trimming[0] = true;
+            dragStartTime[0] = contentX(e.getSceneX()) / trimPps;
             initialStartTime[0] = clip.startTime;
             initialDuration[0] = clip.duration;
             initialStartTrim[0] = clip.startClipTrim;
@@ -426,9 +481,9 @@ public class ClipNode extends Pane {
             e.consume();
         });
 
-        leftHandle.setOnMouseDragged(e -> {
-            double deltaX = e.getSceneX() - dragStartX[0];
-            float deltaTime = (float) (deltaX / pixelsPerSecond);
+        final boolean[] freely = new boolean[1];     // Alt: no snapping
+        final java.util.function.DoubleUnaryOperator trimLeft = sceneX -> {
+            float deltaTime = (float) (contentX(sceneX) / trimPps - dragStartTime[0]);
 
             // Clamp delta so we don't trim before 0 or after originalDuration
             // and don't make clip too small
@@ -437,7 +492,7 @@ public class ClipNode extends Pane {
             // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
             // (hold Alt to place it freely).
             float proposedDelta = deltaTime;
-            if (trimSnapper != null && !e.isAltDown()) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
+            if (trimSnapper != null && !freely[0]) proposedDelta = trimSnapper.snapEdge(clip, initialStartTime[0] + deltaTime) - initialStartTime[0];
             // The clip never starts before 0 on the timeline.
             proposedDelta = Math.max(-initialStartTime[0], proposedDelta);
             // Limit by minimum duration
@@ -467,11 +522,21 @@ public class ClipNode extends Pane {
             }
 
             // Visual update
-            updateVisuals(pixelsPerSecond);
+            updateVisuals(trimPps);
+            return clip.startTime * trimPps;
+        };
+        leftHandle.setOnMouseDragged(e -> {
+            if (!trimming[0]) { e.consume(); return; }
+            freely[0] = e.isAltDown();
+            trimLeft.applyAsDouble(e.getSceneX());
+            if (trimScroller != null) trimScroller.trimming(e.getSceneX(), e.getSceneY(), trimLeft);
             e.consume();
         });
 
         leftHandle.setOnMouseReleased(e -> {
+            if (!trimming[0]) { e.consume(); return; }
+            trimming[0] = false;
+            if (trimScroller != null) trimScroller.trimEnded();
             if (onTrimFinished != null) {
                 onTrimFinished.onTrimFinished(clip,
                         initialStartTime[0], clip.startTime,
@@ -484,7 +549,8 @@ public class ClipNode extends Pane {
 
         // --- Right Handle Drag ---
         rightHandle.setOnMousePressed(e -> {
-            dragStartX[0] = e.getSceneX();
+            trimming[0] = true;
+            dragStartTime[0] = contentX(e.getSceneX()) / trimPps;
             initialStartTime[0] = clip.startTime;
             initialDuration[0] = clip.duration;
             initialStartTrim[0] = clip.startClipTrim;
@@ -494,15 +560,14 @@ public class ClipNode extends Pane {
             e.consume();
         });
 
-        rightHandle.setOnMouseDragged(e -> {
-            double deltaX = e.getSceneX() - dragStartX[0];
-            float deltaTime = (float) (deltaX / pixelsPerSecond);
+        final java.util.function.DoubleUnaryOperator trimRight = sceneX -> {
+            float deltaTime = (float) (contentX(sceneX) / trimPps - dragStartTime[0]);
 
             float minDuration = 0.1f;
             float proposedDelta = deltaTime;
             // The dragged edge snaps to the playhead and to the edges of clips on this and the neighbouring tracks
             // (hold Alt to place it freely).
-            if (trimSnapper != null && !e.isAltDown()) {
+            if (trimSnapper != null && !freely[0]) {
                 float end = initialStartTime[0] + initialDuration[0];
                 proposedDelta = trimSnapper.snapEdge(clip, end + deltaTime) - end;
             }
@@ -532,11 +597,21 @@ public class ClipNode extends Pane {
             }
 
             // Visual update
-            updateVisuals(pixelsPerSecond);
+            updateVisuals(trimPps);
+            return (clip.startTime + clip.duration) * trimPps;
+        };
+        rightHandle.setOnMouseDragged(e -> {
+            if (!trimming[0]) { e.consume(); return; }
+            freely[0] = e.isAltDown();
+            trimRight.applyAsDouble(e.getSceneX());
+            if (trimScroller != null) trimScroller.trimming(e.getSceneX(), e.getSceneY(), trimRight);
             e.consume();
         });
 
         rightHandle.setOnMouseReleased(e -> {
+            if (!trimming[0]) { e.consume(); return; }
+            trimming[0] = false;
+            if (trimScroller != null) trimScroller.trimEnded();
             if (onTrimFinished != null) {
                 onTrimFinished.onTrimFinished(clip,
                         initialStartTime[0], clip.startTime,
@@ -574,12 +649,27 @@ public class ClipNode extends Pane {
     /** What the knots were last built from (see {@link #knotSignature}). */
     private String knotsBuiltFrom;
 
+    /** A keyframe outside the clip (trimmed, or pasted from a longer clip) is kept but not drawn: it would sit on another clip. */
+    private boolean hidden(Keyframe k) {
+        return !com.vanvatcorporation.doubleclips.data.editing.KeyframeCut.inside(k, clip);
+    }
+
+    /** Is a transition knot on the clip's start / end? */
+    private boolean knotAtStart, knotAtEnd;
+
+    /** A diamond's middle: halfway down the clip, or below the transition knot where that would cover it. */
+    private double diamondY(double x, double h) {
+        double reach = TransitionKnot.SIZE / 2 + 7;
+        boolean covered = (knotAtStart && x < reach) || (knotAtEnd && x > clip.duration * keyframePps - reach);
+        return covered ? h / 2 + TransitionKnot.SIZE / 2 + 10 : h / 2;
+    }
+
     private String knotSignature(float pixelsPerSecond) {
         StringBuilder sb = new StringBuilder(32).append(pixelsPerSecond).append('|').append(getHeight() > 0 ? getHeight() : getPrefHeight())
-                .append('|').append(clip.type).append(clip.isClipHasAudio);
+                .append('|').append(clip.type).append(clip.isClipHasAudio).append('|').append(clip.duration).append(knotAtStart).append(knotAtEnd);
         if (clip.keyframes != null && clip.keyframes.keyframes != null) {
             for (Keyframe k : clip.keyframes.keyframes) {
-                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append(k.channels);
+                sb.append(';').append(System.identityHashCode(k)).append('@').append(k.getLocalTime()).append(k.channels).append(hidden(k));
             }
         }
         if (clip.hasMasks()) {
@@ -604,6 +694,9 @@ public class ClipNode extends Pane {
         keyframePps = pixelsPerSecond;
         curves.setSize(getWidth() > 0 ? getWidth() : getPrefWidth(), getHeight() > 0 ? getHeight() : getPrefHeight());
         curves.refresh();
+        boolean any = clip.keyframes != null && clip.keyframes.keyframes != null && !clip.keyframes.keyframes.isEmpty();
+        knotAtStart = any && context.getTransitionPreviousClip(clip) != null;
+        knotAtEnd = any && context.getTransitionNextClip(clip) != null;
         // The timeline refreshes on every click: the knots are only remade when what they show changed (else just recoloured).
         String knots = knotSignature(pixelsPerSecond);
         if (knots.equals(knotsBuiltFrom)) {
@@ -622,6 +715,7 @@ public class ClipNode extends Pane {
 
         for (Keyframe kf : clip.keyframes.keyframes) {
             if (com.vanvatcorporation.doubleclips.data.editing.ClipCurve.drawnAsCurvePoint(clip, kf)) continue;   // it is a point on a curve
+            if (hidden(kf)) continue;
             Rectangle knot = new Rectangle(knotSize, knotSize);
             styleKnot(knot, kf);
             knot.setStrokeWidth(1.5);
@@ -632,14 +726,14 @@ public class ClipNode extends Pane {
             knot.getStyleClass().add("keyframe-knot");
             // Which properties this keyframe belongs to ("All", or e.g. "Pos X, Scale Y").
             javafx.scene.control.Tooltip.install(knot, new javafx.scene.control.Tooltip(
-                    String.format("Keyframe at %.2fs - %s", kf.getLocalTime(), kf.channelSummary())));
+                    I18n.f("Keyframe at %.2fs - %s", kf.getLocalTime(), kf.channelSummary())));
 
             // Tag so we can identify and remove these later
             knot.setUserData(kf);
 
             // Position: X = localTime * pps centred, Y = vertical centre
             double cx = kf.getLocalTime() * pixelsPerSecond;
-            double cy = h / 2.0;
+            double cy = diamondY(cx, h);
 
             // A rotated 10×10 square has a visual diagonal of √2 * 10 ≈ 14
             // LayoutX/Y refer to the top-left of the un-rotated bounding box
@@ -734,6 +828,7 @@ public class ClipNode extends Pane {
             com.vanvatcorporation.doubleclips.data.editing.ClipMask mask = clip.masks.get(mi);
             if (mask.keys == null) continue;
             for (com.vanvatcorporation.doubleclips.data.editing.ClipMask.MaskKeyframe key : mask.keys) {
+                if (key.time < -0.01f || key.time > clip.duration + 0.01f) continue;   // like the clip's own, outside it
                 Rectangle knot = new Rectangle(size, size);
                 knot.setRotate(45);
                 knot.setStrokeWidth(1.5);
@@ -750,7 +845,7 @@ public class ClipNode extends Pane {
                     what.append(p == null ? raw : p.titleFor(mask.shape));
                 }
                 javafx.scene.control.Tooltip.install(knot, new javafx.scene.control.Tooltip(
-                        String.format("Mask %d keyframe at %.2fs - %s", maskIndex + 1, key.time, what)));
+                        I18n.f("Mask %d keyframe at %.2fs - %s", maskIndex + 1, key.time, what)));
                 knot.setLayoutX(key.time * pixelsPerSecond - size / 2.0);
                 knot.setLayoutY(Math.max(0, h - 14) - size / 2.0);
 
@@ -783,7 +878,7 @@ public class ClipNode extends Pane {
                     }
                     e.consume();
                 });
-                javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu();
+                javafx.scene.control.ContextMenu menu = com.vanvatcorporation.doubleclips.ui.PopupGuard.menu();
                 javafx.scene.control.MenuItem delete = new javafx.scene.control.MenuItem(I18n.t("Delete mask keyframe"));
                 delete.setOnAction(e -> editMaskKeys(maskIndex, key, (m, k) -> m.removeKeyframe(k)));
                 menu.getItems().add(delete);
@@ -854,7 +949,9 @@ public class ClipNode extends Pane {
         double knotSize = 10.0;
         for (javafx.scene.Node n : getChildren()) {
             if (n instanceof Rectangle r && r.getUserData() instanceof Keyframe kf) {
-                r.setLayoutX(kf.getLocalTime() * pixelsPerSecond - knotSize / 2.0);
+                double x = kf.getLocalTime() * pixelsPerSecond;
+                r.setLayoutX(x - knotSize / 2.0);
+                r.setLayoutY(diamondY(x, getHeight() > 0 ? getHeight() : getPrefHeight()) - knotSize / 2.0);
             } else if (n instanceof Rectangle r && r.getUserData() instanceof MaskKnot mk) {
                 r.setLayoutX(mk.key.time * pixelsPerSecond - 8.0 / 2.0);
             }
@@ -888,47 +985,42 @@ public class ClipNode extends Pane {
 
         double tw      = h * THUMB_ASPECT;                    // tile pixel width
         int    needed  = (int) Math.ceil(w / tw) + 1;         // +1 for partial right tile
-        int    current = thumbnailRow.getChildren().size();
-        if (needed == current && tw == lastTileWidth && h == lastTileHeight) return; // nothing changed
+        if (needed == tileCount && tw == lastTileWidth && h == lastTileHeight) return; // nothing changed
+        boolean resized = tw != lastTileWidth || h != lastTileHeight;
         lastTileWidth = tw;
         lastTileHeight = h;
 
-        if (needed > current) {
-            for (int i = current; i < needed; i++) {
-                thumbnailRow.getChildren().add(buildThumbTile(tw, h));
+        List<javafx.scene.Node> tiles = thumbnailRow.getChildren();
+        if (clip.type == ClipType.VIDEO && needed > tiles.size()) {   // the other kinds show one picture, not tiles
+            List<javafx.scene.Node> more = new ArrayList<>(needed - tiles.size());
+            for (int i = tiles.size(); i < needed; i++) {
+                ImageView iv = new ImageView();
+                iv.setManaged(false);
+                iv.setPreserveRatio(false);
+                iv.setSmooth(true);
+                iv.setX(i * (tw + 1));
+                iv.setFitWidth(tw);
+                iv.setFitHeight(h);
+                more.add(iv);
             }
-        } else if (needed < current) {
-            thumbnailRow.getChildren().remove(needed, current);
+            tiles.addAll(more);
         }
-
-        // Keep all tiles sized correctly (h drives width through aspect ratio)
-        for (var node : thumbnailRow.getChildren()) {
-            if (node instanceof StackPane sp) {
-                sp.setPrefWidth(tw);  sp.setMinWidth(tw);  sp.setMaxWidth(tw);
-                sp.setPrefHeight(h);  sp.setMinHeight(h);  sp.setMaxHeight(h);
-                if (!sp.getChildren().isEmpty() && sp.getChildren().get(0) instanceof ImageView iv) {
-                    iv.setFitWidth(tw);
-                    iv.setFitHeight(h);
-                }
+        tileCount = Math.min(needed, tiles.size());
+        for (int i = 0; i < tiles.size(); i++) {
+            ImageView iv = (ImageView) tiles.get(i);
+            if (resized) {
+                iv.setX(i * (tw + 1));
+                iv.setFitWidth(tw);
+                iv.setFitHeight(h);
+            }
+            if (iv.isVisible() != i < tileCount) {
+                iv.setVisible(i < tileCount);
+                if (i >= tileCount) iv.setImage(null);   // out of use: its picture is not kept
             }
         }
     }
 
     // ── Private helpers ────────────────────────────────────────────────────────
-
-    private StackPane buildThumbTile(double w, double h) {
-        ImageView iv = new ImageView();
-        iv.setFitWidth(w);
-        iv.setFitHeight(h);
-        iv.setPreserveRatio(false);
-        iv.setSmooth(true);
-
-        StackPane sp = new StackPane(iv);
-        sp.getStyleClass().add("clip-thumb-tile");
-        sp.setPrefWidth(w);  sp.setMinWidth(w);  sp.setMaxWidth(w);
-        sp.setPrefHeight(h); sp.setMinHeight(h); sp.setMaxHeight(h);
-        return sp;
-    }
 
     private static String formatDuration(float secs) {
         int total = (int) secs;

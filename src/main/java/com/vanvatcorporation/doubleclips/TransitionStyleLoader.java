@@ -16,10 +16,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *   "schema": 1,
  *   "id": "glitchblur",              // [a-z0-9_-]{1,64}: the style key a transition stores
  *   "name": "Glitch Blur",
+ *   "names": { "vi": "Nhiễu mờ" },    // optional, the name in other languages (StyleNames)
  *   "description": "...",            // optional, 256 characters at most
  *   "author": "...",                 // optional
  *   "defaultDuration": 1.1,          // optional, seconds, (0, 30]; default 0.5
  *   "mode": "cut",                   // optional: cut (default) | layers (both drawn, B over A) | mask (B revealed through "mask")
+ *   "top": "from",                   // optional, mode layers only: which picture lies on top, "to" (default) or "from"
  *   "cut": 0.76,                     // where A is replaced by B, 0.05 .. 0.95 of the window (default 0.5); cut mode only
  *   "mask": { "shape": "wipe", "reveal": { ... }, "angle": 180 },  // modes mask and crop, shapes in EffectFilterSpecs
  *   "referenceFrames": 100,          // only needed by "frames" knots
@@ -50,6 +52,11 @@ public final class TransitionStyleLoader {
     private static volatile boolean builtInsLoaded = false;
     private static boolean loadAttempted = false; // guarded by the class lock
 
+    /** Where the package editor keeps the item it is previewing: no file can have this id, and the lists leave it out. */
+    static final String DRAFT = "~draft";
+
+    static void putDraft(TransitionStyle style) { REGISTRY.put(DRAFT, style); }
+
     private TransitionStyleLoader() {}
 
     // ---- lookup (thread-safe: the render threads read it) -------------------------------
@@ -67,7 +74,8 @@ public final class TransitionStyleLoader {
     /** All registered styles, sorted by id. */
     public static List<TransitionStyle> list() {
         ensureLoaded();
-        List<TransitionStyle> all = new ArrayList<>(REGISTRY.values());
+        List<TransitionStyle> all = new ArrayList<>();
+        for (Map.Entry<String, TransitionStyle> e : REGISTRY.entrySet()) if (!DRAFT.equals(e.getKey())) all.add(e.getValue());
         Collections.sort(all, new Comparator<TransitionStyle>() {
             @Override public int compare(TransitionStyle a, TransitionStyle b) { return a.getId().compareTo(b.getId()); }
         });
@@ -115,7 +123,7 @@ public final class TransitionStyleLoader {
     // ---- parse + validate --------------------------------------------------------------
 
     private static final String[] TOP_KEYS = {
-            "schema", "id", "name", "description", "author", "defaultDuration", "cut", "mode", "referenceFrames", "from", "to", "mask"
+            "schema", "id", "name", "names", "description", "author", "defaultDuration", "cut", "mode", "referenceFrames", "from", "to", "mask", "top"
     };
 
     private static TransitionStyle parseInternal(String json) throws ClipAnimationLoader.FormatException {
@@ -158,6 +166,13 @@ public final class TransitionStyleLoader {
             mode = TransitionStyle.Mode.fromJson(word);
             if (mode == null) throw new ClipAnimationLoader.FormatException("$.mode: must be \"cut\", \"layers\", \"mask\" or \"crop\"");
         }
+        boolean fromOnTop = false;
+        if (top.containsKey("top")) {
+            String side = ClipAnimationLoader.reqString(top, "top", "$", 16);
+            if (mode != TransitionStyle.Mode.LAYERS) throw new ClipAnimationLoader.FormatException("$.top: only allowed with \"mode\": \"layers\"");
+            if (!side.equals("from") && !side.equals("to")) throw new ClipAnimationLoader.FormatException("$.top: must be \"from\" or \"to\"");
+            fromOnTop = side.equals("from");
+        }
         int referenceFrames = 0;
         if (top.containsKey("referenceFrames")) {
             double rf = ClipAnimationLoader.reqNumber(top, "referenceFrames", "$");
@@ -180,7 +195,9 @@ public final class TransitionStyleLoader {
         boolean sidesOptional = mode == TransitionStyle.Mode.MASK || mode == TransitionStyle.Mode.CROP;
         ClipAnimation from = side(top, "from", ClipAnimation.Direction.OUT, id, name, (float) duration, referenceFrames, sidesOptional);
         ClipAnimation to = side(top, "to", ClipAnimation.Direction.IN, id, name, (float) duration, referenceFrames, sidesOptional);
-        return new TransitionStyle(id, name, description, author, (float) duration, cut, from, to, mode, mask);
+        TransitionStyle made = new TransitionStyle(id, name, description, author, (float) duration, cut, from, to, mode, mask, fromOnTop);
+        made.names = StyleNames.read(top, "names", "$", MAX_NAME_CHARS);
+        return made;
     }
 
     private static ClipAnimation side(Map<String, Object> top, String key, ClipAnimation.Direction direction,

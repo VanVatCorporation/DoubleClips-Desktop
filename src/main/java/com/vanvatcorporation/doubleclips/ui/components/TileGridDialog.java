@@ -1,5 +1,6 @@
 package com.vanvatcorporation.doubleclips.ui.components;
 
+import com.vanvatcorporation.doubleclips.StyleSearch;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
 
 import javafx.geometry.Insets;
@@ -9,6 +10,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -38,6 +40,9 @@ public final class TileGridDialog {
     public static final String ENGINE_FFMPEG = "FFMPEG", ENGINE_OPENGL = "OPENGL";
 
     public static final int TILE_WIDTH = 120, PICTURE_HEIGHT = 84;
+
+    /** A dialog with fewer tiles than this shows no search box. */
+    private static final int SEARCH_FROM = 9;
 
     /** One thing to pick. {@code thumbnail} is called when the tile is first shown, on the FX thread. */
     public static final class Tile {
@@ -99,6 +104,12 @@ public final class TileGridDialog {
      */
     public static Stage show(Window owner, String heading, List<Section> sections, String selectedId, Listener listener,
                              String footerText, Runnable footerAction) {
+        return show(owner, heading, sections, selectedId, listener, footerText, footerAction, 12);
+    }
+
+    /** The same with the tiles' loops played at {@code fps} frames per second. */
+    public static Stage show(Window owner, String heading, List<Section> sections, String selectedId, Listener listener,
+                             String footerText, Runnable footerAction, int fps) {
         Stage stage = new Stage();
         if (owner != null) {
             stage.initOwner(owner);
@@ -106,15 +117,17 @@ public final class TileGridDialog {
         }
         stage.setTitle(heading);
 
-        TilePreviewAnimator animator = new TilePreviewAnimator(12);
+        TilePreviewAnimator animator = new TilePreviewAnimator(fps);
         stage.setOnHidden(e -> animator.stop());
 
-        VBox content = buildContent(sections, selectedId, listener, animator, stage::close, null);
+        java.util.Map<Tile, Node> nodes = new java.util.LinkedHashMap<>();
+        VBox content = buildContent(sections, selectedId, listener, animator, stage::close, nodes::put);
         content.setPadding(new Insets(12));
 
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
         BorderPane root = new BorderPane(scroll);
+        if (nodes.size() >= SEARCH_FROM) root.setTop(buildSearch(nodes, content, scroll, listener, stage::close));
         if (footerText != null && footerAction != null) {
             Button footer = new Button(footerText);
             footer.setOnAction(e -> {
@@ -132,6 +145,58 @@ public final class TileGridDialog {
         stage.setScene(scene);
         stage.show();
         return stage;
+    }
+
+    /** The search box: typing hides the tiles (and the headings) that don't match, Enter picks the first one left, Escape clears it. */
+    private static Node buildSearch(java.util.Map<Tile, Node> nodes, VBox content, ScrollPane scroll, Listener listener, Runnable close) {
+        TextField field = new TextField();
+        field.setPromptText(I18n.t("Search"));
+        Label nothing = new Label(I18n.t("Nothing found"));
+        nothing.getStyleClass().add("text-muted");
+        nothing.setVisible(false);
+        nothing.setManaged(false);
+        content.getChildren().add(nothing);
+        field.textProperty().addListener((obs, old, query) -> {
+            for (java.util.Map.Entry<Tile, Node> entry : nodes.entrySet()) show(entry.getValue(), found(entry.getKey(), query));
+            // a heading (a label followed by its row of tiles) goes with its last tile
+            List<Node> rows = content.getChildren();
+            boolean any = false;
+            for (int i = 0; i + 1 < rows.size(); i++) {
+                if (!(rows.get(i + 1) instanceof FlowPane flow)) continue;
+                boolean has = flow.getChildren().stream().anyMatch(Node::isVisible);
+                show(rows.get(i), has);
+                show(flow, has);
+                any |= has;
+            }
+            show(nothing, !any);
+            scroll.setVvalue(0);
+        });
+        field.setOnAction(e -> {
+            if (field.getText().isBlank() || listener == null) return;
+            for (Tile tile : nodes.keySet()) {
+                if (!found(tile, field.getText()) || nodes.get(tile).getParent() == null) continue;
+                close.run();
+                listener.onPick(tile);
+                return;
+            }
+        });
+        field.setOnKeyPressed(e -> {
+            if (e.getCode() != javafx.scene.input.KeyCode.ESCAPE || field.getText().isEmpty()) return;
+            field.clear();
+            e.consume();
+        });
+        VBox bar = new VBox(field);
+        bar.setPadding(new Insets(12, 12, 4, 12));
+        return bar;
+    }
+
+    public static boolean found(Tile tile, String query) {
+        return StyleSearch.matches(query, tile.title, tile.title == null ? null : I18n.t(tile.title), tile.author, tile.id);
+    }
+
+    private static void show(Node node, boolean visible) {
+        node.setVisible(visible);
+        node.setManaged(visible);
     }
 
     /**
@@ -167,11 +232,17 @@ public final class TileGridDialog {
         Image image = tile.thumbnail != null ? tile.thumbnail.get() : null;
         if (image != null) {
             ImageView view = new ImageView(image);
-            view.setPreserveRatio(true);
-            view.setFitWidth(TILE_WIDTH);
-            view.setFitHeight(PICTURE_HEIGHT);
+            // Cover: the picture fills the whole tile, whatever its shape; what does not fit is cut off evenly.
+            double cover = Math.max(TILE_WIDTH / image.getWidth(), PICTURE_HEIGHT / image.getHeight());
+            view.setPreserveRatio(false);
+            view.setFitWidth(image.getWidth() * cover);
+            view.setFitHeight(image.getHeight() * cover);
+            javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle(TILE_WIDTH, PICTURE_HEIGHT);
+            clip.setArcWidth(12);
+            clip.setArcHeight(12);
+            picture.setClip(clip);
             picture.getChildren().add(view);
-            if (tile.animation != null) animator.add(view, tile.animation);
+            if (tile.animation != null) animator.add(view, tile.animation, tile.thumbnail);
         }
 
         VBox box = new VBox(3);

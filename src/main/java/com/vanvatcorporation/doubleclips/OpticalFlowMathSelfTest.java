@@ -51,6 +51,17 @@ public final class OpticalFlowMathSelfTest {
         check(!OpticalFlowMath.isSceneCut(a, dim, w, h), "a slight fade is not a cut");
         check(OpticalFlowMath.isSceneCut(a, frame(w, h, (x, y) -> 20), w, h), "to a dark frame is a cut");
         check(OpticalFlowMath.isSceneCut(frame(w, h, (x, y) -> 235), other, w, h), "a white page to a checkerboard is a cut");
+
+        // the diagonals of the glitch morph that follows the neighbours: every block is on exactly one, and inside the picture
+        for (int[] n : new int[][]{{120, 68}, {68, 120}, {120, 4}, {4, 120}, {120, 120}}) {
+            int[][] doneIn = new int[n[1]][n[0]];
+            int waves = OpticalFlowMath.glitchWaves(n[0], n[1]);
+            for (int wave = 0; wave < waves; wave++) {
+                int[] rows = OpticalFlowMath.glitchWaveRows(wave, n[0], n[1]);
+                for (int y = rows[0]; y < rows[0] + rows[1]; y++) doneIn[y][wave - 2 * y]++;
+            }
+            for (int[] row : doneIn) for (int times : row) check(times == 1, "a block on " + times + " diagonals");
+        }
         System.out.println("ok");
     }
 }

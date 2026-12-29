@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Checks for "Use template" through OpenGL, no JavaFX / ffmpeg / network of the app needed:
  * {@code java com.vanvatcorporation.doubleclips.TemplateRenderSelfTest} (exit code 1 when a check fails).
- * Covers TemplateRetarget (cover + centre, keyframes, trims, speed), TemplateResources (names, cache, download) and the
+ * Covers TemplateRetarget and FrameFill (the frame stays, the picture is cut; trims, speed), TemplateResources (names, cache, download) and the
  * TemplateRenderer.prepare core (with a fake probe and fetcher).
  */
 public class TemplateRenderSelfTest {
@@ -58,10 +58,6 @@ public class TemplateRenderSelfTest {
         return p;
     }
 
-    private static double[] centreOf(Clip c, VideoProperties p) {
-        return TemplateRetarget.centre(TemplateRetarget.quad(c, p, 1920, 1080, false));
-    }
-
     private static void set(Object target, String field, Object value) throws Exception {
         java.lang.reflect.Field f = target.getClass().getDeclaredField(field);
         f.setAccessible(true);
@@ -84,6 +80,7 @@ public class TemplateRenderSelfTest {
         resourceChecks();
         prepareChecks();
         shortFixChecks();
+        clipSettingChecks();
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -91,89 +88,39 @@ public class TemplateRenderSelfTest {
     // ======================================================================================== retarget
 
     private static void retargetChecks() {
-        // ---- cover: a portrait box (1080x1920) filled with a landscape video (1920x1080)
+        // ---- the frame stays, the picture is cut to it
         Clip a = clip("a.mp4", 0, 4, ClipType.VIDEO, false, 1080, 1920);
         a.videoProperties = look(100, -50, 0, 1, 1, 0, 0);
-        double[] before = centreOf(a, a.videoProperties);
-        TemplateRetarget.retarget(a, 1920, 1080, 1080, 1920, false);
-        check("cover: landscape media in a portrait box is scaled up to cover it", a.width == 3413 && a.height == 1920, a.width + "x" + a.height);
-        double[] after = centreOf(a, a.videoProperties);
-        check("cover: the box's centre stays where it was", near(before[0], after[0], 0.01) && near(before[1], after[1], 0.01),
-                before[0] + "," + before[1] + " -> " + after[0] + "," + after[1]);
+        a.keyframes.keyframes.add(new Keyframe(0f, look(50, 20, 0, 1, 1, 0.5f, 0.5f), EasingType.LINEAR));
+        TemplateRetarget.retarget(a, 1920, 1080, false);
+        check("frame: the template's size, place and keyframes stay", a.width == 1080 && a.height == 1920 && a.videoProperties.valuePosX == 100
+                && a.videoProperties.valuePosY == -50 && a.keyframes.keyframes.get(0).value.valuePosX == 50, a.width + "x" + a.height);
+        float[] w = CropBox.of(FrameFill.pictureAspect(a), 1, FrameFill.of(a), 1, 1, 0, 0, 0).window();
+        check("frame: a landscape picture in a portrait frame is cut left and right, in the middle",
+                near(1 / w[0], (1920.0 / 1080) / (1080.0 / 1920), 1e-4) && w[3] == 1f && w[4] == 0f && w[5] == 0f, java.util.Arrays.toString(w));
+        w = CropBox.of(FrameFill.pictureAspect(a), 1, FrameFill.of(a), 2, 1, 0, 1, -1).window();
+        check("frame: the clip's own zoom and pan work on top and stop at the picture's edges",
+                near(0.5 + w[4] + 0.5 * w[0], 1, 1e-5) && near(0.5 + w[5] - 0.5 * w[3], 0, 1e-5) && near(w[3], 0.5, 1e-6), java.util.Arrays.toString(w));
+        Clip copy = new Clip(a);
+        check("frame: a copy (split, duplicate) keeps the cut", copy.mediaWidth == 1920 && copy.mediaHeight == 1080, "");
+        ProjectLibrary.repoint(a, "new.png", new ProjectLibrary.Probe(ProjectLibrary.Kind.IMAGE, 0, 500, 700, false));
+        check("frame: a later replacement is cut to it too", a.width == 1080 && a.height == 1920 && a.mediaWidth == 500 && a.mediaHeight == 700, a.width + "x" + a.height);
 
-        // ---- a rotated, scaled box with its pivot off-centre
-        Clip b = clip("b.mp4", 0, 4, ClipType.VIDEO, false, 800, 600);
-        b.videoProperties = look(240, 90, 30, 1.5f, 0.8f, 0.3f, 0.7f);
-        double[] b0 = centreOf(b, b.videoProperties);
-        TemplateRetarget.retarget(b, 1000, 1000, 1920, 1080, false);
-        double[] b1 = centreOf(b, b.videoProperties);
-        check("cover: centre kept with rotation, scale and an off-centre pivot",
-                b.width == 800 && b.height == 800 && near(b0[0], b1[0], 0.01) && near(b0[1], b1[1], 0.01), b.width + "x" + b.height + " " + b1[0] + "," + b1[1]);
-
-        // ---- same shape: nothing moves
         Clip same = clip("s.mp4", 0, 4, ClipType.VIDEO, false, 1920, 1080);
-        same.videoProperties = look(10, 20, 0, 1, 1, 0, 0);
-        TemplateRetarget.retarget(same, 3840, 2160, 1920, 1080, false);
-        check("same aspect ratio: the size follows, the position does not move",
-                same.width == 1920 && same.height == 1080 && same.videoProperties.valuePosX == 10 && same.videoProperties.valuePosY == 20, same.width + "x" + same.height);
-
-        // ---- keyframes holding everything
-        Clip k = clip("k.mp4", 1, 4, ClipType.VIDEO, false, 1000, 500);
-        k.videoProperties = look(0, 0, 0, 1, 1, 0.5f, 0.5f);
-        VideoProperties v0 = look(50, 20, 0, 1, 1, 0.5f, 0.5f);
-        VideoProperties v1 = look(300, 120, 45, 2, 1.5f, 0.2f, 0.9f);
-        k.keyframes.keyframes.add(new Keyframe(0f, v0, EasingType.LINEAR));
-        k.keyframes.keyframes.add(new Keyframe(2f, v1, EasingType.LINEAR));
-        double[][] kb = new double[2][];
-        for (int i = 0; i < 2; i++) kb[i] = centreOf(k, k.keyframes.resolve(k, k.keyframes.keyframes.get(i).getGlobalTime(k)));
-        TemplateRetarget.retarget(k, 500, 1000, 1920, 1080, false);
-        boolean keyOk = true;
-        String keyDetail = "";
-        for (int i = 0; i < 2; i++) {
-            double[] now = centreOf(k, k.keyframes.resolve(k, k.keyframes.keyframes.get(i).getGlobalTime(k)));
-            if (!near(kb[i][0], now[0], 0.02) || !near(kb[i][1], now[1], 0.02)) { keyOk = false; keyDetail += " key" + i + ":" + now[0] + "," + now[1] + " want " + kb[i][0] + "," + kb[i][1]; }
-        }
-        check("keyframes: the centre is kept at every keyframe's moment", keyOk && k.width == 1000 && k.height == 2000, k.width + "x" + k.height + keyDetail);
-
-        // ---- per-property keyframes: Pos keyed, scale and rotation static
-        Clip pk = clip("pk.mp4", 0, 4, ClipType.VIDEO, false, 600, 600);
-        pk.videoProperties = look(0, 0, 20, 1.3f, 1.3f, 0.4f, 0.6f);
-        Keyframe p0 = new Keyframe(0f, look(10, 10, 20, 1.3f, 1.3f, 0.4f, 0.6f), EasingType.LINEAR);
-        Keyframe p1 = new Keyframe(2f, look(400, 200, 20, 1.3f, 1.3f, 0.4f, 0.6f), EasingType.LINEAR);
-        for (Keyframe kf : new Keyframe[]{p0, p1}) {
-            kf.channels = new ArrayList<>();
-            kf.setHolds(VideoProperties.ValueType.PosX, true);
-            kf.setHolds(VideoProperties.ValueType.PosY, true);
-            pk.keyframes.keyframes.add(kf);
-        }
-        Keyframe scaleOnly = new Keyframe(3f, look(777, 888, 20, 2f, 2f, 0.4f, 0.6f), EasingType.LINEAR);
-        scaleOnly.channels = new ArrayList<>();
-        scaleOnly.setHolds(VideoProperties.ValueType.ScaleX, true);
-        pk.keyframes.keyframes.add(scaleOnly);
-        double[] at1 = centreOf(pk, pk.keyframes.resolve(pk, 1f));
-        double[] at0 = centreOf(pk, pk.keyframes.resolve(pk, 0f));
-        TemplateRetarget.retarget(pk, 1200, 600, 1920, 1080, false);
-        double[] at1b = centreOf(pk, pk.keyframes.resolve(pk, 1f));
-        double[] at0b = centreOf(pk, pk.keyframes.resolve(pk, 0f));
-        check("per-property keyframes: the centre is kept in between keys too",
-                near(at1[0], at1b[0], 0.05) && near(at1[1], at1b[1], 0.05) && near(at0[0], at0b[0], 0.05) && near(at0[1], at0b[1], 0.05),
-                at1b[0] + "," + at1b[1] + " want " + at1[0] + "," + at1[1]);
-        check("per-property keyframes: a key that does not hold Pos keeps its own Pos values",
-                scaleOnly.value.valuePosX == 777 && scaleOnly.value.valuePosY == 888, scaleOnly.value.valuePosX + "," + scaleOnly.value.valuePosY);
+        TemplateRetarget.retarget(same, 3840, 2160, false);
+        w = FrameFill.of(same);
+        check("same aspect ratio: nothing is cut", same.width == 1920 && w[0] == 1f && w[1] == 1f, java.util.Arrays.toString(w));
 
         // ---- stretch-to-fit and unknown sizes
         Clip st = clip("st.mp4", 0, 4, ClipType.VIDEO, false, 1080, 1920);
-        st.videoProperties = look(33, 44, 0, 1, 1, 0, 0);
-        TemplateRetarget.retarget(st, 1920, 1080, 1080, 1920, true);
-        check("stretch-to-fit: only the size changes", st.width == 1920 && st.height == 1080 && st.videoProperties.valuePosX == 33 && st.videoProperties.valuePosY == 44, "");
+        TemplateRetarget.retarget(st, 1920, 1080, true);
+        check("stretch-to-fit: the size changes, nothing is cut", st.width == 1920 && st.height == 1080 && st.mediaWidth == 0, "");
         Clip unk = clip("u.mp4", 0, 4, ClipType.VIDEO, false, 640, 360);
-        unk.videoProperties = look(5, 6, 0, 1, 1, 0, 0);
-        TemplateRetarget.retarget(unk, 0, 0, 1920, 1080, false);
-        check("media of unknown size: nothing changes", unk.width == 640 && unk.height == 360 && unk.videoProperties.valuePosX == 5, "");
+        TemplateRetarget.retarget(unk, 0, 0, false);
+        check("media of unknown size: nothing changes", unk.width == 640 && unk.height == 360 && unk.mediaWidth == 0, "");
         Clip noBox = clip("n.mp4", 0, 4, ClipType.VIDEO, false, 0, 0);
-        noBox.videoProperties = look(5, 6, 0, 1, 1, 0, 0);
-        TemplateRetarget.retarget(noBox, 1280, 720, 1920, 1080, false);
-        check("a template clip without a stored size: the size is taken, nothing is shifted", noBox.width == 1280 && noBox.height == 720 && noBox.videoProperties.valuePosX == 5, "");
+        TemplateRetarget.retarget(noBox, 1280, 720, false);
+        check("a template clip without a stored size takes the media's", noBox.width == 1280 && noBox.height == 720 && noBox.mediaWidth == 0, "");
 
         // ---- the box itself: identity, and a 90 degree turn about the pivot
         double[] q = TemplateRetarget.quad(100, 50, look(10, 20, 0, 1, 1, 0, 0));
@@ -375,6 +322,78 @@ public class TemplateRenderSelfTest {
         }
     }
 
+    /** The clip's own settings on a video too short for its slot: played backwards, moving, with a speed curve, muted by the maker. */
+    private static void clipSettingChecks() throws Exception {
+        File root = Files.createTempDirectory("work").toFile();
+        File in = Files.createTempDirectory("in").toFile();
+        File userVideo = new File(in, "short.mp4"); Files.write(userVideo.toPath(), new byte[]{1, 2, 3});
+        File userPhoto = new File(in, "me.png"); Files.write(userPhoto.toPath(), new byte[]{4, 5});
+        VideoSettings settings = new VideoSettings(1080, 1920, 30, 18, Integer.MAX_VALUE, "medium", "zerolatency");
+        TemplateRenderer.FrameGrabber saved = TemplateRenderer.frameGrabber;
+        double[] grabbed = {-1};
+        TemplateRenderer.frameGrabber = (video, seconds, out) -> {
+            grabbed[0] = seconds;
+            try { Files.write(out.toPath(), new byte[]{9}); return true; } catch (IOException e) { return false; }
+        };
+        try {
+            for (TemplateUseModel.ShortFix fix : TemplateUseModel.ShortFix.values()) {
+                TemplateTimelineInfo info = sampleInfo();
+                Clip c = info.slots.get(0).clip;
+                c.isReverse = true;
+                c.reversedCopy = "a.mp4.reversed.mp4";
+                c.isClipHasAudio = true;
+                c.videoProperties.valueVolume = 0f;
+                c.inAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("fade", 0.5f);
+                c.outAnimation = new com.vanvatcorporation.doubleclips.data.editing.AnimationClip("fade", 0.5f);
+                // moves 0 -> 400 over the slot's 4 s; for STRETCH the speed is a curve as well
+                com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType x = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.PosX;
+                com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType speed = com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType.Speed;
+                boolean curve = fix == TemplateUseModel.ShortFix.STRETCH;
+                for (int i = 0; i < 2; i++) {
+                    com.vanvatcorporation.doubleclips.data.editing.VideoProperties v = new com.vanvatcorporation.doubleclips.data.editing.VideoProperties(c.videoProperties);
+                    v.setValue(i * 400f, x);
+                    v.setValue(1f + i, speed);
+                    com.vanvatcorporation.doubleclips.data.editing.Keyframe k = new com.vanvatcorporation.doubleclips.data.editing.Keyframe(
+                            i * 4f, v, com.vanvatcorporation.doubleclips.data.editing.EasingType.LINEAR);
+                    k.channels = new ArrayList<>(curve ? Arrays.asList(x.channelName(), speed.channelName()) : Arrays.asList(x.channelName()));
+                    c.keyframes.keyframes.add(k);
+                }
+                TemplateRenderer.Prepared p = TemplateRenderer.prepare(info, template("t1", 1L, ""), Arrays.asList(
+                        new TemplateRenderer.SlotPick(userVideo.getPath(), true, 2, 3.5, fix),
+                        new TemplateRenderer.SlotPick(userPhoto.getPath(), false, 0, 0)), settings, (n, cl, f, l) -> { }, fakeProbe(), root, s -> { });
+                List<Clip> pieces = new ArrayList<>();
+                for (Clip q : p.timeline.tracks.get(0).clips) if (q.getClipName().startsWith("template-")) pieces.add(q);
+                Clip end = pieces.get(pieces.size() - 1);
+                check("settings/" + fix + ": reverse stays on, the maker's reversed file is forgotten, muted stays muted",
+                        c.isReverse && c.reversedCopy == null && c.isClipHasAudio && c.videoProperties.valueVolume == 0f, "");
+                check("settings/" + fix + ": the pieces fill the slot", near(end.startTime + end.duration, 4, 2e-2), String.valueOf(end.startTime + end.duration));
+                boolean moves = true;
+                String path = "";
+                for (Clip q : pieces) for (float t = 0.05f; t < q.duration; t += 0.2f) {
+                    float at = q.startTime + t, got = q.keyframes.resolve(q, at).getValue(x);
+                    path += Math.round(got) + " ";
+                    if (Math.abs(got - at * 100) > 3) moves = false;
+                }
+                check("settings/" + fix + ": the movement goes on across the pieces", moves, path);
+                check("settings/" + fix + ": in animation at the start only, out animation at the end only", c.inAnimation.type.equals("fade") && end.outAnimation.type.equals("fade")
+                        && (end == c || c.outAnimation.type.equals("none") && end.inAnimation.type.equals("none")), "");
+                if (fix == TemplateUseModel.ShortFix.LOOP) {
+                    check("settings/LOOP: the last, shorter copy of a reversed clip starts at the same footage as the others",
+                            near(end.endClipTrim, c.endClipTrim, 1e-3) && near(end.startClipTrim, 2.5, 1e-2), end.startClipTrim + " .. " + end.endClipTrim);
+                } else if (fix == TemplateUseModel.ShortFix.FREEZE) {
+                    check("settings/FREEZE: a reversed clip holds the start of its footage, as a plain picture", near(grabbed[0], 2, 1e-3) && !end.isReverse, String.valueOf(grabbed[0]));
+                } else {
+                    check("settings/STRETCH: a speed curve keeps its shape (twice as fast at the end) and plays exactly the footage",
+                            near(c.timeMap().sourceOffset(4), 1.5, 2e-2) && near(c.keyframes.resolve(c, 4).getValue(speed) / c.keyframes.resolve(c, 0).getValue(speed), 2, 1e-2),
+                            c.timeMap().sourceOffset(4) + " of the footage");
+                }
+                TemplateRenderer.cleanup(p.directory);
+            }
+        } finally {
+            TemplateRenderer.frameGrabber = saved;
+        }
+    }
+
     private static void prepareChecks() throws Exception {
         File root = Files.createTempDirectory("work").toFile();
         File in = Files.createTempDirectory("in").toFile();
@@ -397,8 +416,8 @@ public class TemplateRenderSelfTest {
         check("prepare: the user's files are copied in as template-slot-N.ext (extension lower-cased)",
                 new File(p.directory, "Clips/template-slot-1.mp4").isFile() && new File(p.directory, "Clips/template-slot-2.png").isFile(), "");
         Clip c1 = info.slots.get(0).clip, c2 = info.slots.get(1).clip;
-        check("prepare: slot 1 is now the video: name, type, cover size, length",
-                c1.getClipName().equals("template-slot-1.mp4") && c1.type == ClipType.VIDEO && c1.width == 3413 && c1.height == 1920
+        check("prepare: slot 1 is now the video: name, type, the template's frame, length",
+                c1.getClipName().equals("template-slot-1.mp4") && c1.type == ClipType.VIDEO && c1.mediaWidth == 1920 && c1.mediaHeight == 1080
                         && near(c1.duration, 4, 1e-4) && c1.originalDuration == 10 && c1.videoProperties.valueVolume == 1f, c1.getClipName() + " " + c1.width + "x" + c1.height + " " + c1.duration);
         check("prepare: slot 2 is the photo, lasting its slot", c2.getClipName().equals("template-slot-2.png") && c2.type == ClipType.IMAGE
                 && c2.width == 500 && c2.height == 500 && c2.duration == 2f, c2.width + "x" + c2.height + " " + c2.duration);

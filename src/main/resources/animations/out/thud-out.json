@@ -1,0 +1,1 @@
+{"schema":1,"id":"thud-out","name":"Thud","names":{"vi":"Rơi chạm"},"description":"Drops into place in a downward blur and bounces once. Played backwards.","direction":"out","defaultDuration":0.45,"mirrorOf":"thud-in"}

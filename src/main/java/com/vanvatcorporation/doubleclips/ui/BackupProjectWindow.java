@@ -67,8 +67,7 @@ public final class BackupProjectWindow {
                 if (isEmpty || p == null) { setGraphic(null); setText(null); return; }
                 Label title = new Label(p.getProjectTitle());
                 title.getStyleClass().add("storage-row-name");
-                Label meta = new Label("About " + ProjectBackup.formatBytes(p.getProjectSize()) + " \u00b7 "
-                        + DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(p.getProjectTimestamp())));
+                Label meta = new Label(I18n.f("About %s \u00b7 %s", ProjectBackup.formatBytes(p.getProjectSize()), DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(p.getProjectTimestamp()))));
                 meta.getStyleClass().add("storage-meta");
                 VBox texts = new VBox(3, title, meta);
                 HBox row = new HBox(12, AppUi.tile(MaterialDesignM.MOVIE, true, false), texts);
@@ -90,8 +89,8 @@ public final class BackupProjectWindow {
         sub.getStyleClass().add("storage-subtitle");
         sub.setWrapText(true);
 
-        Button cancel = AppUi.button("Cancel", null, false);
-        Button go = AppUi.button("Back up", MaterialDesignF.FOLDER_UPLOAD, true);
+        Button cancel = AppUi.button(I18n.t("Cancel"), null, false);
+        Button go = AppUi.button(I18n.t("Back up"), MaterialDesignF.FOLDER_UPLOAD, true);
         go.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -128,19 +127,19 @@ public final class BackupProjectWindow {
     public static void backup(Window owner, ProjectData project, Runnable onDone) {
         if (!signedIn(owner)) return;
 
-        TransferProgressWindow w = new TransferProgressWindow(owner, "Back up \u201c" + project.getProjectTitle() + "\u201d");
+        TransferProgressWindow w = new TransferProgressWindow(owner, I18n.f("Back up \u201c%s\u201d", project.getProjectTitle()));
         w.show();
-        w.post("Packing \u201c" + project.getProjectTitle() + "\u201d\u2026", 0);
+        w.post(I18n.f("Packing \u201c%s\u201d\u2026", project.getProjectTitle()), 0);
 
         Thread t = new Thread(() -> {
             try {
                 DriveNode node = ProjectBackup.run(project, new ProjectBackup.Listener() {
                     @Override public void onZipping(double f) {
-                        w.post(String.format("Packing \u201c%s\u201d\u2026 %.0f%%", project.getProjectTitle(), f * 100), f);
+                        w.post(I18n.f("Packing \u201c%s\u201d\u2026 %.0f%%", project.getProjectTitle(), f * 100), f);
                         TaskbarHelper.updateProgress(f);
                     }
                     @Override public void onUploading(double f) {
-                        w.post(String.format("Uploading \u201c%s\u201d\u2026 %.0f%%", project.getProjectTitle(), f * 100), f);
+                        w.post(I18n.f("Uploading \u201c%s\u201d\u2026 %.0f%%", project.getProjectTitle(), f * 100), f);
                         TaskbarHelper.updateProgress(f);
                     }
                     @Override public boolean confirmDailyUpload(long size, long freeToday) {
@@ -152,7 +151,7 @@ public final class BackupProjectWindow {
                 Platform.runLater(() -> {
                     w.close();
                     TaskbarHelper.stopProgress();
-                    alert(owner, Alert.AlertType.INFORMATION, I18n.t("Backed up to OpenEditz/Projects"), "Saved as:\n" + node.name);
+                    alert(owner, Alert.AlertType.INFORMATION, I18n.t("Backed up to OpenEditz/Projects"), I18n.f("Saved as:\n%s", node.name));
                     if (onDone != null) onDone.run();
                 });
             } catch (CancellationException e) {
@@ -164,9 +163,9 @@ public final class BackupProjectWindow {
                     TaskbarHelper.stopProgress();
                     if (e instanceof DriveError && ((DriveError) e).isTosRequired()) {
                         // New terms were published: the popup (DoubleClipsDrive's tos_required hook) is on its way; say why this stopped.
-                        alert(owner, Alert.AlertType.INFORMATION, I18n.t("Terms of Service"), "Please accept the updated Terms of Service and Privacy Policy, then back up again.");
+                        alert(owner, Alert.AlertType.INFORMATION, I18n.t("Terms of Service"), I18n.t("Please accept the updated Terms of Service and Privacy Policy, then back up again."));
                     } else if (e instanceof DriveError && ((DriveError) e).isQuotaLimit()) {
-                        com.vanvatcorporation.doubleclips.ui.components.QuotaUi.blocked(owner, "Couldn't back up the project", DriveError.describe(e));
+                        com.vanvatcorporation.doubleclips.ui.components.QuotaUi.blocked(owner, I18n.t("Couldn't back up the project"), DriveError.describe(e));
                     } else {
                         alert(owner, Alert.AlertType.ERROR, I18n.t("Couldn't back up the project"), DriveError.describe(e));
                     }
@@ -180,7 +179,7 @@ public final class BackupProjectWindow {
 
     private static boolean signedIn(Window owner) {
         if (DoubleClipsDrive.hasSession()) return true;
-        alert(owner, Alert.AlertType.INFORMATION, I18n.t("Sign in to back up"), "Sign in from the Profile tab to back up your projects to OpenEditz.");
+        alert(owner, Alert.AlertType.INFORMATION, I18n.t("Sign in to back up"), I18n.t("Sign in from the Profile tab to back up your projects to OpenEditz."));
         return false;
     }
 

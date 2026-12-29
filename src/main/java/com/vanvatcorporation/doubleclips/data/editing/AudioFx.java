@@ -69,8 +69,14 @@ public final class AudioFx {
         }
     }
 
-    /** The pitch in semitones at a global time: the curve when it has two keys or more, else the single value (the one key's, or the plain). */
+    /** The pitch in semitones at a global time, with what the voice filter adds. */
     public static float pitchAt(Clip clip, float globalTime) {
+        float filter = com.vanvatcorporation.doubleclips.VoiceFilter.pitch(clip.voiceFilter, clip.voiceFilterAmount);
+        return Math.max(-12f, Math.min(12f, ownPitchAt(clip, globalTime) + filter));
+    }
+
+    /** The pitch in semitones at a global time: the curve when it has two keys or more, else the single value (the one key's, or the plain). */
+    private static float ownPitchAt(Clip clip, float globalTime) {
         migrate(clip);
         if (pitchKeyed(clip)) return Math.max(-12f, Math.min(12f, valueAt(clip, ValueType.AudioPitch, globalTime)));
         if (isKeyed(clip, ValueType.AudioPitch)) {
@@ -90,7 +96,7 @@ public final class AudioFx {
         VideoProperties v = clip.videoProperties;
         return v.valueAudioGain == 0f && v.valueAudioPan == 0f && v.valueAudioLeft == 1f && v.valueAudioRight == 1f
                 && normalizeLinear(clip) == 1f && !channelsKeyed(clip) && clip.audioFadeIn <= 0f && clip.audioFadeOut <= 0f
-                && !AudioDenoise.active(clip);
+                && !AudioDenoise.active(clip) && !com.vanvatcorporation.doubleclips.VoiceFilter.active(clip.voiceFilter, clip.voiceFilterAmount);
     }
 
     /** Whether the channels differ from the plain stereo (gain, pan or L / R volume, plain or keyed), i.e. a channel stage is needed. */
@@ -157,13 +163,22 @@ public final class AudioFx {
     }
 
     /**
+     * The voice filter as an FFmpeg stage ending with a comma, "" without one. It goes FIRST in the clip's chain, before the volume and
+     * ducking (its saturation depends on how loud the sound is), and takes the noise reduction with it, which comes before it.
+     */
+    public static String voiceStage(Clip clip) {
+        if (!com.vanvatcorporation.doubleclips.VoiceFilter.active(clip.voiceFilter, clip.voiceFilterAmount)) return "";
+        return "asetpts=PTS-STARTPTS," + AudioDenoise.ffmpegStage(clip) + com.vanvatcorporation.doubleclips.VoiceFilter.ffmpeg(clip.voiceFilter, clip.voiceFilterAmount, clip.duration);
+    }
+
+    /**
      * The FFmpeg stage that applies the effects to a clip's audio, ending with a comma, or "" when there is nothing to do.
      * It goes after the trim / speed (the stream starts at 0 and is as long as the clip) and before the delay.
      */
     public static String ffmpegStage(Clip clip) {
         if (isDefault(clip)) return "";
         StringBuilder sb = new StringBuilder("asetpts=PTS-STARTPTS,");
-        sb.append(AudioDenoise.ffmpegStage(clip));
+        if (!com.vanvatcorporation.doubleclips.VoiceFilter.active(clip.voiceFilter, clip.voiceFilterAmount)) sb.append(AudioDenoise.ffmpegStage(clip));   // else in voiceStage
         if (channelsKeyed(clip)) {
             sb.append("aformat=channel_layouts=stereo,aeval=exprs='val(0)*(").append(curve(clip, true)).append(")|val(1)*(")
                     .append(curve(clip, false)).append(")':channel_layout=stereo,");
@@ -205,18 +220,19 @@ public final class AudioFx {
             float g = clip.startTime + ts.get(i);
             vals[i] = leftChannel ? left(clip, g) : right(clip, g);
         }
+        // A flat sum of pieces (gte * lt * line), not nested if(): FFmpeg's expression parser rejects a deep nest ("Missing ')' or
+        // too many args") once a keyed curve has a hundred-odd pieces.
         StringBuilder sb = new StringBuilder();
         String time = reverse ? "(" + VolumeCurve.number(dur) + "-t)" : "t";
-        int pieces = 0;
         for (int i = 0; i + 1 < ts.size(); i++) {
             double t0 = ts.get(i), t1 = ts.get(i + 1);
-            sb.append("if(lt(").append(time).append(',').append(VolumeCurve.number(t1)).append("),")
-                    .append(VolumeCurve.number(vals[i])).append('+').append(VolumeCurve.number((vals[i + 1] - vals[i]) / (t1 - t0)))
-                    .append("*(").append(time).append('-').append(VolumeCurve.number(t0)).append("),");
-            pieces++;
+            if (sb.length() > 0) sb.append('+');
+            sb.append("gte(").append(time).append(',').append(VolumeCurve.number(t0)).append(")*lt(").append(time).append(',').append(VolumeCurve.number(t1))
+                    .append(")*(").append(VolumeCurve.number(vals[i])).append('+').append(VolumeCurve.number((vals[i + 1] - vals[i]) / (t1 - t0)))
+                    .append("*(").append(time).append('-').append(VolumeCurve.number(t0)).append("))");
         }
-        sb.append(VolumeCurve.number(vals[vals.length - 1]));
-        for (int i = 0; i < pieces; i++) sb.append(')');
+        if (sb.length() > 0) sb.append('+');
+        sb.append("gte(").append(time).append(',').append(VolumeCurve.number(ts.get(ts.size() - 1))).append(")*").append(VolumeCurve.number(vals[vals.length - 1]));
         return sb.toString();
     }
 }

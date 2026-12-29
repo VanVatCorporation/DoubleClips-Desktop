@@ -34,6 +34,13 @@ public class LoginOverlay extends StackPane {
     private final Label errorLabel;
     private final StackPane loadingOverlay;
 
+    // The second step, for accounts with two-factor on: takes the place of the password form
+    private final VBox passwordStep;
+    private final VBox codeStep;
+    private final TextField codeField;
+    private final Label codeInfoLabel;
+    private final Label codeErrorLabel;
+
     public LoginOverlay(Consumer<Void> onClose) {
         this.onClose = onClose;
         
@@ -91,12 +98,7 @@ public class LoginOverlay extends StackPane {
         rememberMeCheckbox = new CheckBox(I18n.t("Remember Me"));
         rememberMeCheckbox.setSelected(true);
         
-        errorLabel = new Label();
-        errorLabel.getStyleClass().add("text-danger");
-        errorLabel.setStyle("-fx-font-size: 13px; -fx-text-fill: -color-danger-fg;");
-        errorLabel.setWrapText(true);
-        errorLabel.setVisible(false);
-        errorLabel.setManaged(false);
+        errorLabel = messageLabel("-color-danger-fg");
         
         form.getChildren().addAll(emailLabel, emailField, passwordLabel, passwordField, rememberMeCheckbox, errorLabel);
         
@@ -110,15 +112,45 @@ public class LoginOverlay extends StackPane {
         loginButton.setPrefHeight(50);
         loginButton.setOnAction(e -> handleLogin());
         
-        Button registerBtn = new Button(I18n.t("Don't have an account? Register"));
-        registerBtn.setStyle("-fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -color-accent-fg; -fx-cursor: hand;");
+        Button registerBtn = linkButton(I18n.t("Don't have an account? Register"));
         registerBtn.setOnAction(e -> {
             DoubleClipsDesktop.getInstance().getHostServices().showDocument("https://account.vanvatcorp.com/register");
         });
         
         buttons.getChildren().addAll(loginButton, registerBtn);
         
-        loginCard.getChildren().addAll(branding, form, buttons);
+        passwordStep = new VBox(25, form, buttons);
+        
+        // --- 3b. Two-step verification ---
+        Label codeTitle = new Label(I18n.t("Two-step verification"));
+        codeTitle.setStyle("-fx-font-size: 18px; -fx-font-weight: bold;");
+        Label codeHelp = new Label(I18n.t("Enter the 6-digit code from your authenticator app, the code we emailed you, or a recovery code."));
+        codeHelp.getStyleClass().add("text-muted");
+        codeHelp.setWrapText(true);
+        codeField = new TextField();
+        codeField.setPromptText(I18n.t("Verification code"));
+        codeField.setPrefHeight(45);
+        codeField.setOnAction(e -> handleVerify());
+        codeInfoLabel = messageLabel("-color-accent-fg");
+        codeErrorLabel = messageLabel("-color-danger-fg");
+        
+        Button verifyBtn = new Button(I18n.t("Verify"));
+        verifyBtn.getStyleClass().addAll("app-button-primary", "app-button-large");
+        verifyBtn.setMaxWidth(Double.MAX_VALUE);
+        verifyBtn.setPrefHeight(50);
+        verifyBtn.setOnAction(e -> handleVerify());
+        Button emailCodeBtn = linkButton(I18n.t("Email me a code"));
+        emailCodeBtn.setOnAction(e -> handleEmailCode());
+        Button backBtn = linkButton(I18n.t("Back to sign in"));
+        backBtn.setOnAction(e -> showPasswordStep(null));
+        VBox codeButtons = new VBox(12, verifyBtn, emailCodeBtn, backBtn);
+        codeButtons.setAlignment(Pos.CENTER);
+        
+        codeStep = new VBox(15, codeTitle, codeHelp, codeField, codeInfoLabel, codeErrorLabel, codeButtons);
+        codeStep.setAlignment(Pos.CENTER_LEFT);
+        setShown(codeStep, false);
+        
+        loginCard.getChildren().addAll(branding, passwordStep, codeStep);
         
         // --- 4. Loading Overlay ---
         loadingOverlay = new StackPane();
@@ -167,20 +199,21 @@ public class LoginOverlay extends StackPane {
             return;
         }
         
+        showMessage(errorLabel, null);
         setLoading(true);
-        AuthRepository.getInstance().login(email, password, new AuthRepository.AuthCallback<User>() {
+        AuthRepository.getInstance().login(email, password, new AuthRepository.LoginCallback() {
             @Override
             public void onSuccess(User data) {
-                // Signing in is where the account starts, so it is where the Terms of Service are asked: the popup shows (on top of
-                // this card) when the account has not accepted the current ones; declining signs the user out again.
-                OpenEditzTerms.ensureAccepted().thenAccept(ok -> Platform.runLater(() -> {
+                signedIn();
+            }
+
+            @Override
+            public void onTwoFactorRequired(String preferredMethod) {
+                Platform.runLater(() -> {
                     setLoading(false);
-                    if (ok) {
-                        onClose.accept(null);
-                    } else {
-                        showError(I18n.t("You need to accept the Terms of Service and the Privacy Policy to use your account. You have been signed out."));
-                    }
-                }));
+                    showCodeStep();
+                    if ("email".equals(preferredMethod)) handleEmailCode();
+                });
             }
 
             @Override
@@ -193,17 +226,126 @@ public class LoginOverlay extends StackPane {
         });
     }
 
+    private void signedIn() {
+        // Signing in is where the account starts, so it is where the Terms of Service are asked: the popup shows (on top of
+        // this card) when the account has not accepted the current ones; declining signs the user out again.
+        OpenEditzTerms.ensureAccepted().thenAccept(ok -> Platform.runLater(() -> {
+            setLoading(false);
+            if (ok) {
+                onClose.accept(null);
+            } else {
+                showPasswordStep(I18n.t("You need to accept the Terms of Service and the Privacy Policy to use your account. You have been signed out."));
+            }
+        }));
+    }
+
+    private void handleVerify() {
+        String code = codeField.getText().replaceAll("\\s", "");   // authenticator apps show "123 456"
+        if (code.isEmpty()) {
+            showMessage(codeErrorLabel, I18n.t("Enter the code first."));
+            return;
+        }
+        startCodeRequest();
+        AuthRepository.getInstance().verifyTwoFactor(code, new AuthRepository.AuthCallback<User>() {
+            @Override
+            public void onSuccess(User data) {
+                signedIn();
+            }
+
+            @Override
+            public void onError(String message) {
+                codeFailed(message);
+            }
+        });
+    }
+
+    private void handleEmailCode() {
+        startCodeRequest();
+        AuthRepository.getInstance().requestEmailOtp(new AuthRepository.AuthCallback<String>() {
+            @Override
+            public void onSuccess(String message) {
+                Platform.runLater(() -> {
+                    setLoading(false);
+                    showMessage(codeInfoLabel, message);
+                    codeField.requestFocus();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                codeFailed(message);
+            }
+        });
+    }
+
+    private void startCodeRequest() {
+        showMessage(codeInfoLabel, null);
+        showMessage(codeErrorLabel, null);
+        setLoading(true);
+    }
+
+    private void codeFailed(String message) {
+        Platform.runLater(() -> {
+            setLoading(false);
+            if (AuthRepository.getInstance().isTwoFactorPending()) {
+                showMessage(codeErrorLabel, message);
+                codeField.requestFocus();
+            } else {
+                showPasswordStep(I18n.t("The time to enter the code is over. Please sign in again."));   // no code can work any more
+            }
+        });
+    }
+
+    private void showCodeStep() {
+        codeField.clear();
+        showMessage(codeInfoLabel, null);
+        showMessage(codeErrorLabel, null);
+        setShown(passwordStep, false);
+        setShown(codeStep, true);
+        codeField.requestFocus();
+    }
+
+    private void showPasswordStep(String error) {
+        setShown(codeStep, false);
+        setShown(passwordStep, true);
+        showMessage(errorLabel, error);
+    }
+
+    private static Label messageLabel(String color) {
+        Label label = new Label();
+        label.setStyle("-fx-font-size: 13px; -fx-text-fill: " + color + ";");
+        label.setWrapText(true);
+        label.setMinHeight(Region.USE_PREF_SIZE);
+        setShown(label, false);
+        return label;
+    }
+
+    private static Button linkButton(String text) {
+        Button button = new Button(text);
+        button.setStyle("-fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -color-accent-fg; -fx-cursor: hand;");
+        return button;
+    }
+
+    private static void showMessage(Label label, String message) {
+        label.setText(message);
+        setShown(label, message != null && !message.isEmpty());
+    }
+
+    private static void setShown(Region node, boolean shown) {
+        node.setVisible(shown);
+        node.setManaged(shown);
+    }
+
     private void setLoading(boolean loading) {
         loadingOverlay.setVisible(loading);
         loginButton.setDisable(loading);
         emailField.setDisable(loading);
         passwordField.setDisable(loading);
         rememberMeCheckbox.setDisable(loading);
+        codeStep.setDisable(loading);
     }
     
     private void showError(String message) {
-        errorLabel.setText(message);
-        errorLabel.setVisible(true);
-        errorLabel.setManaged(true);
+        showMessage(errorLabel, message);
     }
 }

@@ -414,6 +414,12 @@
     -fx-background-color: -color-bg-default;
 }
 
+/* a toggle: without this the theme's white text for a selected toggle lands on the light button */
+.tool-button:selected {
+    -fx-background-color: #007AFF;
+    -fx-text-fill: white;
+}
+
 .timeline-zoom-slider .track {
     -fx-background-color: -color-border-subtle;
 }
@@ -533,7 +539,7 @@
 }
 
 .clip-bg {
-    -fx-fill: linear-gradient(to bottom, #1e7a6e 0%, #155f56 60%, #0e4640 100%);
+    -fx-fill: #17665c;
     -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.4), 4, 0, 0, 2);
 }
 
@@ -695,14 +701,14 @@
 }
 
 .export-progress-bar > .bar {
-    -fx-background-color: linear-gradient(to right, #007AFF 0%, #34C759 100%);
+    -fx-background-color: #007AFF;
     -fx-background-radius: 4;
     -fx-border-radius: 4;
     -fx-background-insets: 0;
 }
 
 .export-progress-bar:indeterminate > .bar {
-    -fx-background-color: linear-gradient(to right, #007AFF 0%, #5856D6 100%);
+    -fx-background-color: #007AFF;
 }
 
 /* Secondary action buttons (Generate Command, etc.) */
@@ -728,26 +734,6 @@
     -fx-icon-color: -color-fg-muted;
 }
 
-/* "Export as Template" button (amber accent) */
-.export-template-button {
-    -fx-background-color: #FF9F0A;
-    -fx-text-fill: white;
-    -fx-font-weight: bold;
-    -fx-background-radius: 8;
-    -fx-border-radius: 8;
-    -fx-padding: 6 16;
-    -fx-cursor: hand;
-}
-
-.export-template-button:hover {
-    -fx-background-color: #e08800;
-}
-
-.export-template-button .ikonli-font-icon {
-    -fx-icon-color: white;
-}
-
-.export-template-button:disabled,
 .export-button:disabled {
     -fx-opacity: 0.45;
 }
@@ -914,6 +900,13 @@
 
 .app-button:disabled {
     -fx-opacity: 0.45;
+}
+
+/* a toggle used as a tab / filter chip */
+.app-button:selected {
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-text-fill: -color-accent-fg;
 }
 
 .app-button .ikonli-font-icon {

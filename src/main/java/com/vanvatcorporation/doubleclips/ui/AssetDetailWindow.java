@@ -127,7 +127,7 @@ public final class AssetDetailWindow {
 
         stage.setTitle(I18n.t(asset.kind.singular) + " - " + asset.title);
         if (owner != null) stage.initOwner(owner);
-        Scene scene = folder ? new Scene(sceneRoot, 1160, 700) : new Scene(sceneRoot, 540, 660);
+        Scene scene = folder ? new Scene(sceneRoot, 1160, 700) : new Scene(sceneRoot, PREVIEW_W + 56, 660)   /* the picture, its margins and the scroll bar */;
         AppUi.applyAppStyles(scene);
         stage.setScene(scene);
     }
@@ -455,6 +455,12 @@ public final class AssetDetailWindow {
         }
     }
 
+    /** Nothing to look at (most sounds and fonts): a low strip instead of a big empty box. */
+    private void noCover() {
+        coverRatio = PREVIEW_W / 120;
+        fitPreview(coverRatio, null, null);
+    }
+
     private Region buildPreview() {
         StackPane box = new StackPane();
         previewBox = box;
@@ -465,8 +471,10 @@ public final class AssetDetailWindow {
         box.setMaxWidth(PREVIEW_W);
         FontIcon placeholder = new FontIcon(AssetUi.icon(asset.kind));
         placeholder.setIconSize(48);
-        box.getChildren().add(placeholder);
-        if (asset.previewUrl != null) {
+        if (asset.kind != AssetKind.VIDEO && asset.kind != AssetKind.AUDIO) box.getChildren().add(placeholder);   // those have the play button there
+        if (asset.previewUrl == null) {
+            noCover();
+        } else {
             Image image = new Image(asset.previewUrl, 500, 0, true, true, true);
             ImageView view = new ImageView(image);
             view.setFitWidth(500);
@@ -475,6 +483,7 @@ public final class AssetDetailWindow {
             view.setVisible(false);
             Runnable decide = () -> {
                 boolean ready = image.getProgress() >= 1.0 && !image.isError();
+                if (image.isError() && player == null) noCover();
                 view.setVisible(ready);
                 if (ready && image.getHeight() > 0 && player == null) {
                     coverRatio = image.getWidth() / image.getHeight();
@@ -515,8 +524,12 @@ public final class AssetDetailWindow {
 
         VBox box = new VBox(8, title, meta);
         if (asset.ownerName != null && !asset.ownerName.isEmpty()) {
-            Label owner = new Label("@" + asset.ownerName);
-            owner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+            AvatarCircle face = new AvatarCircle(14, false);
+            face.setPerson(asset.ownerName);
+            Label owner = new Label("@" + asset.ownerName, face);
+            owner.setGraphicTextGap(8);
+            owner.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-cursor: hand;");
+            owner.setOnMouseClicked(e -> CreatorWindow.open(asset.ownerName, stage));
             box.getChildren().add(owner);
         }
         if (!asset.tags.isEmpty()) {
@@ -570,16 +583,18 @@ public final class AssetDetailWindow {
     private final Button heartButton = new Button();
     private final Button bookmarkButton = new Button();
     private final Button commentsButton = new Button();
+    private final Button shareButton = new Button();
     private boolean hearted, bookmarked;
-    private int heartCount, bookmarkCount;
+    private int heartCount, bookmarkCount, shareCount;
 
     private Region buildSocial() {
         heartCount = asset.heartCount;
         bookmarkCount = asset.bookmarkCount;
-        for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton}) b.getStyleClass().add("button-transparent");
+        shareCount = asset.shareCount;
+        for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton, shareButton}) b.getStyleClass().add("button-transparent");
         heartButton.setOnAction(e -> toggleSocial(true));
         bookmarkButton.setOnAction(e -> toggleSocial(false));
-        commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, stage));
+        commentsButton.setOnAction(e -> com.vanvatcorporation.doubleclips.ui.overlays.AssetCommentsWindow.show(asset.id, asset.title, asset.ownerName, stage));
         drawSocial();
         if (DoubleClipsDrive.hasSession()) {
             Thread t = new Thread(() -> {
@@ -591,7 +606,18 @@ public final class AssetDetailWindow {
             t.setDaemon(true);
             t.start();
         }
-        HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton);
+        HBox row = new HBox(6, heartButton, bookmarkButton, commentsButton, shareButton);
+        shareButton.setTooltip(new javafx.scene.control.Tooltip(I18n.t("Share")));
+        shareButton.setAccessibleText(I18n.t("Share"));
+        shareButton.setOnAction(e -> ShareMenu.show(shareButton, asset.title, ShareMenu.assetPage(asset.id),
+                () -> com.vanvatcorporation.doubleclips.auth.TemplateRepository.getInstance().postAssetShare(asset.id, n -> { shareCount = n; drawSocial(); }),
+                said -> showNotice(said, false)));
+        if (com.vanvatcorporation.doubleclips.drive.CommunityPack.holds(asset.kind)) {
+            Button collect = new Button(I18n.t("Save to collection"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAYLIST_PLUS));
+            collect.getStyleClass().add("button-transparent");
+            collect.setOnAction(e -> { if (requireSignIn()) SaveToCollectionWindow.show(asset, stage); });
+            row.getChildren().add(collect);
+        }
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }
@@ -604,6 +630,8 @@ public final class AssetDetailWindow {
         bookmarkButton.setGraphic(new FontIcon(bookmarked ? MaterialDesignB.BOOKMARK : MaterialDesignB.BOOKMARK_OUTLINE));
         commentsButton.setText(AssetUi.count(asset.commentCount));
         commentsButton.setGraphic(new FontIcon(MaterialDesignC.COMMENT_OUTLINE));
+        shareButton.setText(AssetUi.count(shareCount));
+        shareButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignS.SHARE_OUTLINE));
     }
 
     private void toggleSocial(boolean heart) {
@@ -743,6 +771,13 @@ public final class AssetDetailWindow {
                     break;
                 case SCRIPT:
                     applyScriptFile(file);
+                    break;
+                case PRESET:
+                    try {
+                        showNotice(I18n.f("Preset \u201c%s\u201d installed. Find it in the editor's Presets tab.", ClipPresetsPanel.install(file)), false);
+                    } catch (com.vanvatcorporation.doubleclips.ClipPreset.PresetException e) {
+                        showNotice(I18n.t(e.getMessage()), true);
+                    }
                     break;
                 case FOLDER:
                     break;   // handled by getFolder()

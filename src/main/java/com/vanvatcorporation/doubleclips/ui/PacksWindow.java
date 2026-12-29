@@ -57,8 +57,8 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Packs: curated lists of community assets. Browse (search), Liked, Saved and Mine (with "New pack"); a row opens the pack: its assets,
- * heart / bookmark / comments, Report, and "Add to project" which puts every asset into Clips/&lt;pack&gt;/&lt;asset name_author&gt;/.
+ * Packs: curated lists of community assets. Browse (search), Liked, Saved and Mine (with "New collection"); a row opens the pack: its assets,
+ * heart / bookmark / comments, Share, Report, and "Add to project" which puts every asset into Clips/&lt;pack&gt;/&lt;asset name_author&gt;/.
  * Opened from the Packs button of the Assets browser (main window tab and editor window).
  */
 public final class PacksWindow extends Stage {
@@ -68,7 +68,7 @@ public final class PacksWindow extends Stage {
     private final VBox list = new VBox(2);
     private final Label status = new Label();
     private final Button moreButton = new Button(I18n.t("Load more"));
-    private final Button newButton = new Button(I18n.t("New pack"));
+    private final Button newButton = new Button(I18n.t("New collection"));
     private final TextField search = new TextField();
     private final Map<String, CommunityPack> seen = new LinkedHashMap<>();
     private int mode = BROWSE, generation;
@@ -88,7 +88,7 @@ public final class PacksWindow extends Stage {
     private PacksWindow(AssetTarget target, Window owner) {
         this.target = target;
         if (owner != null) initOwner(owner);
-        setTitle(I18n.t("Packs"));
+        setTitle(I18n.t("Collections"));
 
         ToggleGroup group = new ToggleGroup();
         FlowPane chips = new FlowPane(6, 6);
@@ -104,8 +104,11 @@ public final class PacksWindow extends Stage {
         }
         group.selectedToggleProperty().addListener((o, was, now) -> { if (now == null && was != null) group.selectToggle(was); });
 
-        search.setPromptText(I18n.t("Search packs"));
-        search.setOnAction(e -> start());
+        search.setPromptText(I18n.t("Search collections, or paste a link"));
+        search.setOnAction(e -> {
+            String id = CommunityPack.idFromLink(search.getText());
+            if (id == null) start(); else openLink(id);
+        });
         newButton.getStyleClass().add("app-button");
         newButton.setOnAction(e -> {
             if (!DoubleClipsDrive.hasSession()) { status.setText(I18n.t("Sign in from the Profile tab to do this.")); return; }
@@ -118,12 +121,30 @@ public final class PacksWindow extends Stage {
         ScrollPane scroll = new ScrollPane(new VBox(8, list, moreButton));
         scroll.setFitToWidth(true);
         VBox.setVgrow(scroll, Priority.ALWAYS);
-        VBox root = new VBox(10, new Label(I18n.t("Packs")), chips, search, newButton, status, scroll);
+        VBox root = new VBox(10, new Label(I18n.t("Collections")), chips, search, newButton, status, scroll);
         root.setPadding(new Insets(16));
         Scene scene = new Scene(root, 560, 680);
         AppUi.applyAppStyles(scene);
         setScene(scene);
         start();
+    }
+
+    /** A pasted link opens its collection instead of searching for the text. */
+    private void openLink(String id) {
+        status.setText(I18n.t("Loading collections…"));
+        final boolean signedIn = DoubleClipsDrive.hasSession();
+        Thread t = new Thread(() -> {
+            try {
+                CommunityPack p = DoubleClipsDrive.assets.openPack(id, signedIn);
+                Platform.runLater(() -> { status.setText(""); search.clear(); new PackDetail(this, p, p.mine, target, this::start).show(); });
+            } catch (IOException | RuntimeException e) {
+                String message = e instanceof DriveError && ((DriveError) e).getStatus() == 404
+                        ? I18n.t("This collection is private or no longer there.") : DriveError.describe(e);
+                Platform.runLater(() -> status.setText(message));
+            }
+        }, "packs-link");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void start() {
@@ -145,7 +166,7 @@ public final class PacksWindow extends Stage {
         if (loading) return;
         if (mode != BROWSE && !DoubleClipsDrive.hasSession()) { status.setText(I18n.t("Sign in from the Profile tab to do this.")); return; }
         loading = true;
-        status.setText(I18n.t("Loading packs…"));
+        status.setText(I18n.t("Loading collections…"));
         final int gen = generation, askedMode = mode;
         final String askedCursor = cursor, askedQuery = search.getText();
         Thread t = new Thread(() -> {
@@ -174,7 +195,7 @@ public final class PacksWindow extends Stage {
                     cursor = nextCursor;
                     moreButton.setVisible(cursor != null);
                     moreButton.setManaged(cursor != null);
-                    status.setText(seen.isEmpty() ? I18n.t("No packs here yet.") : "");
+                    status.setText(seen.isEmpty() ? I18n.t("No collections here yet.") : "");
                 });
             } catch (IOException | RuntimeException e) {
                 String message = DriveError.describe(e);
@@ -187,24 +208,63 @@ public final class PacksWindow extends Stage {
 
     // ---- shared pieces -----------------------------------------------------------------------------------------
 
-    private static ImageView picture(String url, double size) {
+    /** The picture, or a tile with {@code icon} when there is none. */
+    private static Node picture(String url, double size, org.kordamp.ikonli.Ikon icon) {
+        if (url == null) {
+            javafx.scene.layout.StackPane tile = AppUi.tile(icon, false, false);
+            tile.setStyle("-fx-min-width: " + size + "; -fx-pref-width: " + size + "; -fx-max-width: " + size
+                    + "; -fx-min-height: " + size + "; -fx-pref-height: " + size + "; -fx-max-height: " + size + ";");
+            return tile;
+        }
         ImageView view = new ImageView();
         view.setFitWidth(size);
         view.setFitHeight(size);
         view.setPreserveRatio(true);
-        if (url != null) view.setImage(new Image(url, size * 2, 0, true, true, true));
+        view.setImage(new Image(url, size * 2, 0, true, true, true));
         return view;
+    }
+
+    private static String countText(int n) { return n == 1 ? I18n.t("1 asset") : I18n.f("%d assets", n); }
+
+    static String visibilityName(String visibility) {
+        return I18n.t(CommunityPack.PRIVATE.equals(visibility) ? "Private" : CommunityPack.UNLISTED.equals(visibility) ? "Unlisted" : "Public");
+    }
+
+    static FontIcon visibilityIcon(String visibility) {
+        return new FontIcon(CommunityPack.PRIVATE.equals(visibility) ? org.kordamp.ikonli.materialdesign2.MaterialDesignL.LOCK_OUTLINE
+                : CommunityPack.UNLISTED.equals(visibility) ? org.kordamp.ikonli.materialdesign2.MaterialDesignL.LINK_VARIANT
+                : org.kordamp.ikonli.materialdesign2.MaterialDesignE.EARTH);
+    }
+
+    /** Who can see a collection; the choice is explained under its name. */
+    static ComboBox<String> visibilityBox(String selected) {
+        ComboBox<String> box = new ComboBox<>(FXCollections.observableArrayList(CommunityPack.PRIVATE, CommunityPack.UNLISTED, CommunityPack.PUBLIC));
+        box.setConverter(new StringConverter<String>() {
+            @Override public String toString(String v) {
+                if (v == null) return "";
+                return visibilityName(v) + "  ·  " + I18n.t(CommunityPack.PRIVATE.equals(v) ? "only you"
+                        : CommunityPack.UNLISTED.equals(v) ? "anyone with the link" : "everyone can find it");
+            }
+            @Override public String fromString(String s) { return null; }
+        });
+        box.setValue(selected);
+        box.setMaxWidth(Double.MAX_VALUE);
+        return box;
     }
 
     static Node packRow(CommunityPack p) {
         Label title = new Label(p.title);
         title.setStyle("-fx-font-size: 15px; -fx-font-weight: bold;");
         String by = p.ownerName == null || p.ownerName.isEmpty() ? "" : I18n.f("by %s", p.ownerName) + "  ·  ";
-        Label meta = new Label(by + "♥ " + AssetUi.count(p.heartCount) + "  ·  " + I18n.f("%d assets", p.itemCount));
+        Label meta = new Label(by + "♥ " + AssetUi.count(p.heartCount) + "  ·  " + countText(p.itemCount));
         meta.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
         VBox text = new VBox(3, title, meta);
+        if (!CommunityPack.PUBLIC.equals(p.visibility)) {
+            meta.setGraphic(visibilityIcon(p.visibility));
+            meta.setText(visibilityName(p.visibility) + "  ·  " + meta.getText());
+        }
         if ("review".equals(p.state)) text.getChildren().add(new Label(I18n.t("Hidden after reports: under review.")));
-        HBox row = new HBox(12, picture(p.covers.isEmpty() ? null : p.covers.get(0), 56), text);
+        HBox row = new HBox(12, picture(p.covers.isEmpty() ? null : p.covers.get(0), 56, org.kordamp.ikonli.materialdesign2.MaterialDesignP.PLAYLIST_PLAY), text);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setPadding(new Insets(6));
         row.setStyle("-fx-cursor: hand;");
@@ -223,14 +283,14 @@ public final class PacksWindow extends Stage {
 
     private static final class PackDetail extends Stage {
         private final AssetTarget target;
-        private final boolean mine;
+        private boolean mine;
         private final Runnable onChanged;
         private final VBox body = new VBox(8);
         private final Label notice = new Label();
         private final Button heartButton = new Button(), bookmarkButton = new Button(), commentsButton = new Button();
         private final Button addButton = new Button(I18n.t("Add to project"));
         private CommunityPack pack;
-        private boolean hearted, bookmarked, busy;
+        private boolean hearted, bookmarked, busy, loaded;
         private int heartCount, bookmarkCount;
 
         PackDetail(Window owner, CommunityPack card, boolean mine, AssetTarget target, Runnable onChanged) {
@@ -248,10 +308,11 @@ public final class PacksWindow extends Stage {
             AppUi.applyAppStyles(scene);
             setScene(scene);
             draw();
+            final boolean signedIn = DoubleClipsDrive.hasSession();
             Thread t = new Thread(() -> {
                 try {
-                    CommunityPack full = DoubleClipsDrive.assets.pack(card.id);
-                    Platform.runLater(() -> { pack = full; draw(); loadStates(); });
+                    CommunityPack full = DoubleClipsDrive.assets.openPack(card.id, signedIn);
+                    Platform.runLater(() -> { pack = full; this.mine |= full.mine; loaded = true; draw(); loadStates(); });
                 } catch (IOException | RuntimeException e) {
                     String m = DriveError.describe(e);
                     Platform.runLater(() -> showNotice(m));
@@ -288,8 +349,10 @@ public final class PacksWindow extends Stage {
             title.setWrapText(true);
             title.setStyle("-fx-font-size: 20px; -fx-font-weight: bold;");
             String by = pack.ownerName == null || pack.ownerName.isEmpty() ? "" : I18n.f("by %s", pack.ownerName) + "  ·  ";
-            Label meta = new Label(by + "↓ " + AssetUi.count(pack.downloads) + "  ·  " + I18n.f("%d assets", pack.itemCount));
+            Label meta = new Label(by + "↓ " + AssetUi.count(pack.downloads) + "  ·  " + countText(pack.itemCount));
             meta.setStyle("-fx-text-fill: -color-fg-muted;");
+            if (!by.isEmpty()) { meta.setStyle("-fx-text-fill: -color-fg-muted; -fx-cursor: hand;"); meta.setOnMouseClicked(e -> CreatorWindow.open(pack.ownerName, this)); }
+            if (mine) { meta.setGraphic(visibilityIcon(pack.visibility)); meta.setText(visibilityName(pack.visibility) + "  ·  " + meta.getText()); }
             body.getChildren().addAll(title, meta);
             if (pack.description != null && !pack.description.trim().isEmpty()) {
                 Label d = new Label(pack.description);
@@ -307,11 +370,12 @@ public final class PacksWindow extends Stage {
             heartButton.setOnAction(e -> toggle(true));
             bookmarkButton.setOnAction(e -> toggle(false));
             commentsButton.setOnAction(e -> {
-                if (!pack.commentsEnabled) { showNotice(I18n.t("Comments are turned off for this pack.")); return; }
-                AssetCommentsWindow.showPack(pack.id, pack.title, this);
+                if (!pack.commentsEnabled) { showNotice(I18n.t("Comments are turned off for this collection.")); return; }
+                AssetCommentsWindow.showPack(pack.id, pack.title, pack.ownerName, this);
             });
             drawSocial();
-            body.getChildren().add(new HBox(6, heartButton, bookmarkButton, commentsButton));
+            // nobody else can see a private collection: nothing to like, save or discuss
+            if (!CommunityPack.PRIVATE.equals(pack.visibility)) body.getChildren().add(new HBox(6, heartButton, bookmarkButton, commentsButton));
 
             addButton.getStyleClass().add("app-button");
             addButton.setDisable(pack.items.isEmpty() || busy);
@@ -320,27 +384,37 @@ public final class PacksWindow extends Stage {
             showNotice(null);
 
             HBox actions = new HBox(8);
+            if (mine || pack.shareUrl != null) {
+                Button share = new Button(I18n.t("Copy link"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignL.LINK_VARIANT));
+                share.setDisable(!loaded);
+                share.setOnAction(e -> share());
+                actions.getChildren().add(share);
+            }
             if (mine) {
                 Button edit = new Button(I18n.t("Edit"));
+                edit.setDisable(!loaded);       // the editor needs every asset id, or saving would drop the missing ones
                 edit.setOnAction(e -> new PackEditor(this, pack, () -> { close(); if (onChanged != null) onChanged.run(); }).show());
                 Button delete = new Button(I18n.t("Delete"));
                 delete.setOnAction(e -> confirmDelete());
                 actions.getChildren().addAll(edit, delete);
             } else {
-                Button report = new Button(I18n.t("Report pack"));
+                Button report = new Button(I18n.t("Report collection"));
                 report.setOnAction(e -> report());
                 actions.getChildren().add(report);
             }
+            for (Node b : actions.getChildren()) b.getStyleClass().add("app-button");
             body.getChildren().add(actions);
 
-            if (pack.items.isEmpty() && pack.itemCount == 0) {
-                body.getChildren().add(new Label(I18n.t("review".equals(pack.state) ? "Hidden after reports: under review." : "Nothing in this pack is shown right now.")));
+            if (loaded && pack.items.isEmpty()) {
+                body.getChildren().add(new Label(I18n.t("review".equals(pack.state) ? "Hidden after reports: under review."
+                        : mine && pack.assetIds.isEmpty() ? "This collection is empty. Open an asset and choose “Save to collection”."
+                        : "Nothing in this collection is shown right now.")));
             }
             for (CommunityAsset a : pack.items) {
                 Label t = new Label(a.title);
                 Label m = new Label(I18n.t(a.kind.singular) + (a.ownerName == null ? "" : "  ·  " + I18n.f("by %s", a.ownerName)));
                 m.setStyle("-fx-font-size: 11px; -fx-text-fill: -color-fg-muted;");
-                HBox row = new HBox(10, picture(a.previewUrl, 44), new VBox(2, t, m));
+                HBox row = new HBox(10, picture(a.previewUrl, 44, AssetUi.icon(a.kind)), new VBox(2, t, m));
                 row.setAlignment(Pos.CENTER_LEFT);
                 row.setStyle("-fx-cursor: hand;");
                 row.setOnMouseClicked(e -> AssetDetailWindow.show(a, target, this));
@@ -388,11 +462,46 @@ public final class PacksWindow extends Stage {
             t.start();
         }
 
+        private void share() {
+            if (pack.shareUrl != null) { copyLink(pack.shareUrl); return; }
+            Dialog<ButtonType> d = new Dialog<>();
+            d.initOwner(this);
+            d.setTitle(I18n.t("Copy link"));
+            d.getDialogPane().setContent(new Label(I18n.t("Only you can open this collection. Let anyone with the link open it?")));
+            d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+            Optional<ButtonType> answer = d.showAndWait();
+            if (!answer.isPresent() || answer.get() != ButtonType.OK) return;
+            Thread t = new Thread(() -> {
+                try {
+                    DoubleClipsDrive.assets.setPackVisibility(pack.id, CommunityPack.UNLISTED);
+                    CommunityPack now = DoubleClipsDrive.assets.openPack(pack.id, true);
+                    Platform.runLater(() -> {
+                        pack = now;
+                        draw();
+                        if (now.shareUrl != null) copyLink(now.shareUrl);
+                        if (onChanged != null) onChanged.run();
+                    });
+                } catch (IOException | RuntimeException e) {
+                    String m = DriveError.describe(e);
+                    Platform.runLater(() -> showNotice(m));
+                }
+            }, "pack-share");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        private void copyLink(String url) {
+            javafx.scene.input.ClipboardContent c = new javafx.scene.input.ClipboardContent();
+            c.putString(url);
+            javafx.scene.input.Clipboard.getSystemClipboard().setContent(c);
+            showNotice(I18n.t("Link copied."));
+        }
+
         private void confirmDelete() {
             Dialog<ButtonType> d = new Dialog<>();
             d.initOwner(this);
             d.setTitle(I18n.t("Delete"));
-            d.getDialogPane().setContent(new Label(I18n.t("Delete this pack? Its hearts, saves and comments go with it.")));
+            d.getDialogPane().setContent(new Label(I18n.t("Delete this collection? Its hearts, saves and comments go with it.")));
             d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
             Optional<ButtonType> answer = d.showAndWait();
             if (!answer.isPresent() || answer.get() != ButtonType.OK) return;
@@ -431,7 +540,7 @@ public final class PacksWindow extends Stage {
             note.setPromptText(I18n.t("Tell us more (optional)"));
             Dialog<ButtonType> d = new Dialog<>();
             d.initOwner(this);
-            d.setTitle(I18n.t("Report pack"));
+            d.setTitle(I18n.t("Report collection"));
             d.getDialogPane().setContent(new VBox(10, new Label(I18n.t("What is wrong with this asset?")), reasons, note));
             d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
             Optional<ButtonType> answer = d.showAndWait();
@@ -466,7 +575,7 @@ public final class PacksWindow extends Stage {
             Dialog<ButtonType> d = new Dialog<>();
             d.initOwner(this);
             d.setTitle(I18n.t("Add to project"));
-            d.getDialogPane().setContent(new VBox(10, new Label(I18n.t("Which project should get this pack?")), box));
+            d.getDialogPane().setContent(new VBox(10, new Label(I18n.t("Which project should get this collection?")), box));
             d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
             Optional<ButtonType> answer = d.showAndWait();
             return answer.isPresent() && answer.get() == ButtonType.OK ? box.getValue() : null;
@@ -565,13 +674,11 @@ public final class PacksWindow extends Stage {
             return title + "  ·  " + I18n.t(kind.singular) + (owner == null || owner.isEmpty() ? "" : "  ·  " + owner);
         }
 
-        private static boolean fits(AssetKind k) {
-            return k == AssetKind.VIDEO || k == AssetKind.IMAGE || k == AssetKind.AUDIO || k == AssetKind.FOLDER;
-        }
+        private static boolean fits(AssetKind k) { return CommunityPack.holds(k); }
 
         void show() {
             TextField name = new TextField(existing == null ? "" : existing.title);
-            name.setPromptText(I18n.t("Pack name"));
+            name.setPromptText(I18n.t("Collection name"));
             TextField tags = new TextField(existing == null ? "" : String.join(", ", existing.tags));
             tags.setPromptText(I18n.t("Tags (comma separated)"));
             TextArea description = new TextArea(existing == null || existing.description == null ? "" : existing.description);
@@ -580,6 +687,7 @@ public final class PacksWindow extends Stage {
             description.setWrapText(true);
             CheckBox comments = new CheckBox(I18n.t("Let people comment on this"));
             comments.setSelected(existing == null || existing.commentsEnabled);
+            ComboBox<String> visibility = visibilityBox(existing == null ? CommunityPack.PRIVATE : existing.visibility);
             Button choose = new Button();
             Runnable drawChoose = () -> choose.setText(I18n.f("Choose assets (%d)", chosen.size()));
             drawChoose.run();
@@ -599,8 +707,8 @@ public final class PacksWindow extends Stage {
 
             Dialog<ButtonType> dialog = new Dialog<>();
             dialog.initOwner(owner);
-            dialog.setTitle(I18n.t(existing == null ? "New pack" : "Edit pack"));
-            VBox form = new VBox(8, name, tags, description, comments, choose, hint, error);
+            dialog.setTitle(I18n.t(existing == null ? "New collection" : "Edit collection"));
+            VBox form = new VBox(8, name, visibility, tags, description, comments, choose, hint, error);
             form.setPrefWidth(440);
             dialog.getDialogPane().setContent(form);
             dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
@@ -609,18 +717,26 @@ public final class PacksWindow extends Stage {
             ok.addEventFilter(javafx.event.ActionEvent.ACTION, ev -> {
                 // keep the dialog open while something is missing or the server refuses
                 String title = name.getText().trim();
-                if (title.length() < 2) { error.setText(I18n.t("Give the pack a name.")); ev.consume(); return; }
-                if (chosen.isEmpty()) { error.setText(I18n.t("Pick at least one asset.")); ev.consume(); return; }
-                if (chosen.size() > MAX_ITEMS) { error.setText(I18n.t("A pack holds up to 30 assets.")); ev.consume(); return; }
-                try {
-                    List<String> tagList = AssetsClient.splitTags(tags.getText());
-                    List<String> ids = new ArrayList<>(chosen);
-                    if (existing == null) DoubleClipsDrive.assets.createPack(title, description.getText().trim(), tagList, ids, comments.isSelected());
-                    else DoubleClipsDrive.assets.updatePack(existing.id, title, description.getText().trim(), tagList, ids, comments.isSelected());
-                } catch (IOException | RuntimeException ex) {
-                    error.setText(DriveError.describe(ex));
-                    ev.consume();
-                }
+                if (title.length() < 2) { error.setText(I18n.t("Give the collection a name.")); ev.consume(); return; }
+                if (chosen.size() > MAX_ITEMS) { error.setText(I18n.t("A collection holds up to 30 assets.")); ev.consume(); return; }
+                ev.consume();                   // closed below, once the server has it
+                final List<String> tagList = AssetsClient.splitTags(tags.getText()), ids = new ArrayList<>(chosen);
+                final String text = description.getText().trim(), who = visibility.getValue();
+                final boolean allow = comments.isSelected();
+                ok.setDisable(true);
+                error.setText("");
+                Thread t = new Thread(() -> {
+                    try {
+                        if (existing == null) DoubleClipsDrive.assets.createPack(title, text, tagList, ids, allow, who);
+                        else DoubleClipsDrive.assets.updatePack(existing.id, title, text, tagList, ids, allow, who);
+                        Platform.runLater(() -> { dialog.setResult(ButtonType.OK); dialog.close(); });
+                    } catch (IOException | RuntimeException ex) {
+                        String m = DriveError.describe(ex);
+                        Platform.runLater(() -> { error.setText(m); ok.setDisable(false); });
+                    }
+                }, "pack-save");
+                t.setDaemon(true);
+                t.start();
             });
             Optional<ButtonType> answer = dialog.showAndWait();
             if (answer.isPresent() && answer.get() == ButtonType.OK && onSaved != null) onSaved.run();
@@ -644,7 +760,7 @@ public final class PacksWindow extends Stage {
             view.setPrefSize(480, 360);
             Dialog<ButtonType> d = new Dialog<>();
             d.initOwner(owner);
-            d.setTitle(I18n.t("Pick the assets for this pack"));
+            d.setTitle(I18n.t("Pick the assets for this collection"));
             d.getDialogPane().setContent(view);
             d.getDialogPane().getButtonTypes().addAll(ButtonType.OK);
             d.showAndWait();

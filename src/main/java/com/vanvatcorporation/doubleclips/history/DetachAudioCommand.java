@@ -60,7 +60,10 @@ public class DetachAudioCommand implements Command {
             audio.endTransition = null;
             audio.endTransitionEnabled = false;
             audio.opticalFlow = null;
+            audio.velocityEffect = null;
+            audio.colorGrade = null;
             audio.motionBlur = null;
+            audio.motionTracking = null;
             AudioFx.migrate(audio);
         }
         Track target = null;

@@ -1,0 +1,49 @@
+package com.vanvatcorporation.doubleclips;
+
+import com.vanvatcorporation.doubleclips.data.editing.Clip;
+import com.vanvatcorporation.doubleclips.data.editing.ClipType;
+
+/**
+ * A picture inside a frame of another shape: a template's clip keeps its own frame (width x height) when somebody puts their
+ * media in it, and the picture is cut to fill that frame instead of growing over the rest of the canvas. The clip remembers the
+ * media's size ({@link Clip#mediaWidth}, {@link Clip#mediaHeight}); 0 = the frame has the picture's own shape, as always.
+ * The clip's crop (zoom and pan) works on top of it: the pan also picks which part of the cut picture shows.
+ * Same rules and JSON keys on Android and iOS.
+ */
+public final class FrameFill {
+    private FrameFill() {}
+
+    /** {x, y}: how many times larger than the frame the picture is on each side once it fills it (1 = that side fits exactly). */
+    public static float[] of(Clip clip) {
+        if (clip == null || (clip.type != ClipType.VIDEO && clip.type != ClipType.IMAGE)) return new float[]{1f, 1f};
+        return of(clip.mediaWidth, clip.mediaHeight, clip.width, clip.height);
+    }
+
+    static float[] of(int mediaW, int mediaH, int frameW, int frameH) {
+        if (mediaW <= 0 || mediaH <= 0 || frameW <= 0 || frameH <= 0) return new float[]{1f, 1f};
+        double wider = ((double) mediaW / mediaH) / ((double) frameW / frameH);
+        if (Math.abs(wider - 1) < 0.002) return new float[]{1f, 1f};   // the same shape, but for rounding
+        return wider > 1 ? new float[]{(float) wider, 1f} : new float[]{1f, (float) (1 / wider)};
+    }
+
+    /**
+     * {width, height} to decode the clip's picture at: the frame's size as always, and for a cut picture the size at which it fills
+     * the frame (what is cut away costs no sharpness), never more than the media has.
+     */
+    public static int[] decodeSize(Clip clip) {
+        float[] fill = of(clip);
+        if (fill[0] == 1f && fill[1] == 1f) return new int[]{Math.max(1, clip.width), Math.max(1, clip.height)};
+        double w = (double) clip.width * fill[0], h = (double) clip.height * fill[1], k = Math.min(1, clip.mediaWidth / w);
+        return new int[]{Math.max(2, (int) Math.round(w * k)), Math.max(2, (int) Math.round(h * k))};
+    }
+
+    /** Width / height of the clip's own picture, whatever the shape of its frame. */
+    public static double pictureAspect(Clip clip) {
+        if (clip == null) return 1;
+        if (clip.mediaWidth > 0 && clip.mediaHeight > 0) return (double) clip.mediaWidth / clip.mediaHeight;
+        return clip.width > 0 && clip.height > 0 ? (double) clip.width / clip.height : 16 / 9.0;
+    }
+
+    /** How far the middle of the window can move to either side (a share of the picture). */
+    public static float room(float magnified) { return magnified > 1.0001f ? 0.5f * (1f - 1f / magnified) : 0f; }
+}

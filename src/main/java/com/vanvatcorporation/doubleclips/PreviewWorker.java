@@ -49,7 +49,7 @@ import static org.lwjgl.system.MemoryUtil.NULL;
  *   {"cmd":"livechroma","track":i,"clip":j,"keys":[ChromaKey]}          (chroma-key slider in flight: replaces ONE clip's whole
  *                                                                         key list, with the keyframed sliders resolved at the
  *                                                                         playhead, in the worker's copy only)
- *   {"cmd":"tile","req":n,"kind":"transition"|"effect","style":id,"frames":n,"side":px,"intensity":x}
+ *   {"cmd":"tile","req":n,"kind":"transition"|"transition-back"|"effect","style":id,"frames":n,"side":px,"intensity":x}
  *                                                                        (picker tiles, see TileRenderer; answered with
  *                                                                         `frames` packets whose seq is tileSeq(req, i))
  *   {"cmd":"render","seq":n,"t":seconds,"playing":bool}                (only the newest is ever rendered)
@@ -145,6 +145,7 @@ public final class PreviewWorker {
                 log("GL " + glGetString(GL_VERSION) + " on " + glGetString(GL_RENDERER)
                         + " - preview " + previewW + "x" + previewH + " for canvas " + canvasW + "x" + canvasH
                         + (proxy ? ", proxy clips" : ", original clips"));
+                GpuProfile.probe("preview");
                 for (String problem : ClipAnimationAssets.loadAll()) log("Animation file problem - " + problem);
 
                 GlCompositor compositor = new GlCompositor(previewW, previewH);
@@ -376,10 +377,10 @@ public final class PreviewWorker {
             log(String.format(java.util.Locale.US,
                     "Preview playing: %.0f frames/s made; per frame %.2f ms = waiting for a request %.2f + layers %.2f"
                             + " + opening clips %.2f + decode wait %.2f + draw %.2f + read back %.2f + send %.2f + look-ahead %.2f;"
-                            + " clips opened ahead %d, on the spot %d",
+                            + " clips opened ahead %d, on the spot %d; %s",
                     frames / (playing / 1e9), playing / n / ms, wait / n / ms, compute / n / ms, open / n / ms,
                     decode / n / ms, draw / n / ms, read / n / ms, send / n / ms, ahead / n / ms,
-                    pool.openedInBackground, pool.openedOnTheSpot));
+                    pool.openedInBackground, pool.openedOnTheSpot, GpuProfile.window()));
             reset(pool);
         }
 
@@ -403,22 +404,27 @@ public final class PreviewWorker {
     private static void serveTile(OutputStream frames, JsonObject cmd) {
         int req = cmd.get("req").getAsInt();
         try {
-            int side = Math.max(16, Math.min(256, cmd.get("side").getAsInt()));
+            int w = Math.max(16, Math.min(256, cmd.get("w").getAsInt())), h = Math.max(16, Math.min(256, cmd.get("h").getAsInt()));
             int count = Math.max(1, Math.min(200, cmd.get("frames").getAsInt()));
             String kind = str(cmd, "kind");
             String style = str(cmd, "style");
             float intensity = cmd.has("intensity") ? cmd.get("intensity").getAsFloat() : 1f;
-            TileRenderer renderer = tileRenderers.computeIfAbsent(side, TileRenderer::new);
+            TileRenderer renderer = tileRenderers.computeIfAbsent((w << 16) | h, key -> new TileRenderer(w, h));
             byte[][] pictures = null;
             if (style != null) {
                 if ("transition".equals(kind)) pictures = renderer.transition(style, count);
+                else if ("transition-back".equals(kind)) pictures = renderer.transition(style, count, true);
                 else if ("effect".equals(kind)) pictures = renderer.effect(style, intensity, count);
+                else if ("animation".equals(kind)) pictures = renderer.animation(style, count);
+                else if (kind != null && kind.startsWith("text-")) {
+                    pictures = renderer.text(style, ClipAnimation.Direction.valueOf(kind.substring(5).toUpperCase(java.util.Locale.ROOT)), count);
+                }
             }
             if (pictures == null) {
                 writePacket(frames, tileSeq(req, 255), 0, 0, null);
                 return;
             }
-            for (int i = 0; i < pictures.length; i++) writePacket(frames, tileSeq(req, i), side, side, pictures[i]);
+            for (int i = 0; i < pictures.length; i++) writePacket(frames, tileSeq(req, i), w, h, pictures[i]);
         } catch (Exception | LinkageError e) {
             log("Could not make a tile: " + e);
             try {
@@ -492,11 +498,25 @@ public final class PreviewWorker {
                             LOCK.notifyAll();
                         }
                         break;
+                    case "draft":          // the package editor's preview: the item its stand-in clips use (PackagePreviewPane)
+                        try {
+                            PackageDraftPreview.load(str(cmd, "package"), str(cmd, "section"), str(cmd, "item"));
+                        } catch (ClipAnimationLoader.FormatException | RuntimeException e) {
+                            log("Ignoring an unusable package item: " + e);
+                        }
+                        break;
                     case "livemasks":
                         try {
                             applyLiveMasks(cmd);
                         } catch (RuntimeException e) {
                             log("Ignoring an unusable live mask edit: " + e);
+                        }
+                        break;
+                    case "livegrade":
+                        try {
+                            applyLiveGrade(cmd);
+                        } catch (RuntimeException e) {
+                            log("Ignoring an unusable live colour edit: " + e);
                         }
                         break;
                     case "livechroma":
@@ -569,6 +589,17 @@ public final class PreviewWorker {
             list.add(m);
         }
         track.clips.get(clipIndex).masks = list.isEmpty() ? null : list;
+    }
+
+    /** Like {@link #applyLiveMasks}, for the Adjust tab: the clip's whole colour grading is replaced in the worker's copy. */
+    private static void applyLiveGrade(JsonObject cmd) {
+        Timeline tl = timeline;
+        if (tl == null) return;
+        int trackIndex = cmd.get("track").getAsInt(), clipIndex = cmd.get("clip").getAsInt();
+        if (trackIndex < 0 || trackIndex >= tl.tracks.size()) return;
+        Track track = tl.tracks.get(trackIndex);
+        if (clipIndex < 0 || clipIndex >= track.clips.size()) return;
+        track.clips.get(clipIndex).colorGrade = GSON.fromJson(cmd.get("grade"), ColorGrade.class);
     }
 
     /** Like {@link #applyLiveMasks}, for a chroma-key slider: the clip's whole key list is replaced in the worker's copy. */

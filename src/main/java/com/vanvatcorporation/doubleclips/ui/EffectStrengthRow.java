@@ -38,15 +38,18 @@ final class EffectStrengthRow {
     }
 
     VBox build(Clip clip, EffectCatalog.Style style) {
+        final ClipPeers peers = new ClipPeers(context, c -> c.effect != null && strengthStyle(c) != null);
+        final java.util.function.Function<Float, String> shown = t -> peers.text(clip, c -> text(EffectCatalog.clampIntensity(strengthStyle(c), strengthAt(c, t))));
         float shownTime = shownTime();
         float value = EffectCatalog.clampIntensity(style, strengthAt(clip, shownTime));
 
         Label strengthLabel = new Label(style.intensityLabel);
         strengthLabel.getStyleClass().add("text-muted");
         strengthLabel.setStyle("-fx-font-size: 11px;");
-        Label number = new Label(text(value));
+        Label number = new Label(shown.apply(shownTime));
         number.setStyle("-fx-font-size: 11px;");
-        Slider slider = new Slider(style.intensityMin, style.intensityMax, value);
+        Slider slider = new Slider(style.intensityMin, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(style.intensityMax, EffectCatalog.STRENGTH_MAX, value), value);
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
 
@@ -55,10 +58,10 @@ final class EffectStrengthRow {
         slider.valueProperty().addListener((o, was, now) -> {
             number.setText(text(now.floatValue()));
             if (fromCode[0]) return;
-            if (!slider.isValueChanging()) commitStrength(clip, style, now.floatValue());
+            if (!slider.isValueChanging()) peers.each(clip, c -> commitStrength(c, strengthStyle(c), now.floatValue()));
         });
         slider.valueChangingProperty().addListener((o, was, changing) -> {
-            if (!changing) commitStrength(clip, style, (float) slider.getValue());
+            if (!changing) peers.each(clip, c -> commitStrength(c, strengthStyle(c), (float) slider.getValue()));
         });
 
         Button keyButton = new Button();
@@ -66,10 +69,10 @@ final class EffectStrengthRow {
         keyButton.setPadding(new Insets(4));
         keyButton.setMaxHeight(Double.MAX_VALUE);
         KeyDiamond diamond = new KeyDiamond();
-        diamond.setState(stateAt(clip, shownTime));
+        diamond.setState(peers.state(clip, shownTime, c -> stateAt(c, shownTime)));
         keyButton.setGraphic(diamond);
-        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-        keyButton.setOnAction(e -> toggleKey(clip));
+        keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+        keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> stateAt(c, context.getCurrentTime()), this::toggleKey));
 
         // Follows the playhead (scrubbing, playing): the strength there and the diamond's state.
         context.addPropertyUpdater(() -> {
@@ -77,18 +80,25 @@ final class EffectStrengthRow {
             float time = shownTime();
             float v = EffectCatalog.clampIntensity(style, strengthAt(clip, time));
             if (!slider.isValueChanging()) {
+                String now = shown.apply(time);
                 fromCode[0] = true;
-                slider.setValue(v);
+                slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
                 fromCode[0] = false;
+                number.setText(now);
             }
-            number.setText(text(v));
-            diamond.setState(stateAt(clip, time));
-            keyButton.setDisable(!playheadInside(clip, time));
+            diamond.setState(peers.state(clip, time, c -> stateAt(c, time)));
+            keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
         HBox row = new HBox(8, slider, number, keyButton);
         row.setAlignment(Pos.CENTER_LEFT);
         return new VBox(4, strengthLabel, row);
+    }
+
+    /** The clip's own effect when it has a strength, else null. */
+    private static EffectCatalog.Style strengthStyle(Clip clip) {
+        EffectCatalog.Style s = clip.effect == null ? null : EffectCatalog.find(clip.effect.style);
+        return s != null && s.hasIntensity() ? s : null;
     }
 
     // ---- reading -------------------------------------------------------------------------------
@@ -155,7 +165,7 @@ final class EffectStrengthRow {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     /**
@@ -163,7 +173,7 @@ final class EffectStrengthRow {
      * there when none is), because a value that no keyframe holds would be overruled by the curve at once.
      */
     private void commitStrength(Clip clip, EffectCatalog.Style style, float value) {
-        if (clip.effect == null) return;
+        if (clip.effect == null || style == null) return;
         final float clamped = EffectCatalog.clampIntensity(style, value);
         final float time = context.getCurrentTime();
         if (Math.abs(clamped - EffectCatalog.clampIntensity(style, strengthAt(clip, time))) < 1e-4f) return; // the slider reports a change twice on release

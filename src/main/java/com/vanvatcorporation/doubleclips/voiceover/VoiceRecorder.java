@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.voiceover;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
@@ -92,7 +94,7 @@ public final class VoiceRecorder {
         if (running) throw new IllegalStateException("already recording");
         Mixer mixer = device == null || device.info == null ? null : AudioSystem.getMixer(device.info);
         AudioFormat f = pickFormat(mixer);
-        if (f == null) throw new LineUnavailableException("No microphone input is available.");
+        if (f == null) throw new LineUnavailableException(I18n.t("No microphone input is available."));
         DataLine.Info info = new DataLine.Info(TargetDataLine.class, f);
         TargetDataLine l = mixer == null ? (TargetDataLine) AudioSystem.getLine(info) : (TargetDataLine) mixer.getLine(info);
         int block = f.getFrameSize() * (int) (f.getSampleRate() / 50);

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -36,10 +38,12 @@ import java.util.function.Supplier;
  */
 public final class DriveClient implements LegalSource {
     public static final String DEFAULT_DRIVE = "https://drive.vanvatcorp.com";
+    public static final String DEFAULT_ACCOUNT = "https://account.vanvatcorp.com";
 
     private final String base;
     /** The site root (no path), for the legal API which lives next to /api/v2/drive. */
     private final String root;
+    private final String account;
     private final Supplier<String> tokenProvider;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(30))
@@ -55,7 +59,10 @@ public final class DriveClient implements LegalSource {
 
     public DriveClient(Supplier<String> tokenProvider) { this(DEFAULT_DRIVE, tokenProvider); }
 
-    public DriveClient(String driveBaseUrl, Supplier<String> tokenProvider) {
+    public DriveClient(String driveBaseUrl, Supplier<String> tokenProvider) { this(driveBaseUrl, DEFAULT_ACCOUNT, tokenProvider); }
+
+    public DriveClient(String driveBaseUrl, String accountBaseUrl, Supplier<String> tokenProvider) {
+        this.account = accountBaseUrl;
         String b = driveBaseUrl.endsWith("/") ? driveBaseUrl.substring(0, driveBaseUrl.length() - 1) : driveBaseUrl;
         this.root = b;
         this.base = b + "/api/v2/drive";
@@ -77,7 +84,7 @@ public final class DriveClient implements LegalSource {
 
     private HttpRequest.Builder builderAt(String prefix, String path, Map<String, String> query, Duration timeout, boolean authed) throws DriveError {
         String token = tokenProvider.get();
-        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", "You are not signed in.");
+        if (authed && (token == null || token.isEmpty())) throw new DriveError(401, "no_session", I18n.t("You are not signed in."));
         StringBuilder url = new StringBuilder(prefix).append(path);
         char sep = '?';
         if (query != null) {
@@ -103,13 +110,13 @@ public final class DriveClient implements LegalSource {
 
     private static String defaultMessage(int code) {
         switch (code) {
-            case 401: return "Your session expired. Please sign in again.";
-            case 403: return "You are not allowed to do that.";
-            case 404: return "Not found.";
-            case 409: return "That name is already taken.";
-            case 413: return "Not enough storage space left.";
-            case 429: return "The daily transfer limit is reached. Try again later.";
-            default: return "Van Vat Drive answered HTTP " + code + ".";
+            case 401: return I18n.t("Your session expired. Please sign in again.");
+            case 403: return I18n.t("You are not allowed to do that.");
+            case 404: return I18n.t("Not found.");
+            case 409: return I18n.t("That name is already taken.");
+            case 413: return I18n.t("Not enough storage space left.");
+            case 429: return I18n.t("The daily transfer limit is reached. Try again later.");
+            default: return I18n.f("Van Vat Drive answered HTTP %s.", code);
         }
     }
 
@@ -169,7 +176,10 @@ public final class DriveClient implements LegalSource {
      * /public/... routes: no token is needed (or sent), so browsing works signed out.
      */
     JsonObject json(String method, String path, Map<String, String> query, String jsonBody, boolean authed) throws IOException {
-        HttpRequest.Builder b = builderAt(base, path, query, Duration.ofSeconds(60), authed);
+        return json(builderAt(base, path, query, Duration.ofSeconds(60), authed), method, jsonBody);
+    }
+
+    private JsonObject json(HttpRequest.Builder b, String method, String jsonBody) throws IOException {
         if (jsonBody != null) {
             b.header("Content-Type", "application/json");
             b.method(method, HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
@@ -201,12 +211,26 @@ public final class DriveClient implements LegalSource {
 
     private static JsonObject need(JsonObject o, String key) throws DriveError {
         if (o.has(key) && o.get(key).isJsonObject()) return o.getAsJsonObject(key);
-        throw new DriveError(0, "bad_answer", "The server's answer is not what was expected.");
+        throw new DriveError(0, "bad_answer", I18n.t("The server's answer is not what was expected."));
     }
 
     // ---- account -----------------------------------------------------------------------------------------
 
     public DriveMe me() throws IOException { return new DriveMe(call("GET", "/me", null, null)); }
+
+    /** Prepaid usage credits, which pay for what goes over a daily limit. The app shows and spends them; it does not sell them. */
+    public record Credits(double balance, boolean autoSpend) {}
+
+    public Credits credits() throws IOException {
+        JsonObject o = json(creditsRequest(), "GET", null);
+        return new Credits(DriveJson.dbl(o, "balance", 0), DriveJson.bool(o, "autoSpend"));
+    }
+
+    public void setAutoSpend(boolean on) throws IOException { json(creditsRequest(), "PUT", "{\"autoSpend\":" + on + "}"); }
+
+    private HttpRequest.Builder creditsRequest() throws DriveError {
+        return builderAt(account + "/api/v2/account", "/credits", null, Duration.ofSeconds(30), true);
+    }
 
     /** The protected OpenEditz folder at the top of the user's space (created on first call). */
     // ---- legal (Terms of Service / Privacy Policy) --------------------------------------------------------
@@ -219,7 +243,7 @@ public final class DriveClient implements LegalSource {
         HttpResponse<byte[]> r = exec(b.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         check(r.statusCode(), r.headers(), r.body());
         JsonObject o = tryObject(r.body());
-        if (o == null || !o.has("document")) throw new DriveError(r.statusCode(), null, "The document could not be read.");
+        if (o == null || !o.has("document")) throw new DriveError(r.statusCode(), null, I18n.t("The document could not be read."));
         return new com.google.gson.Gson().fromJson(o.get("document"), LegalModels.Document.class);
     }
 
@@ -329,7 +353,7 @@ public final class DriveClient implements LegalSource {
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) {
-                    if (cancel != null && cancel.get()) throw new CancellationException("Download stopped.");
+                    if (cancel != null && cancel.get()) throw new CancellationException(I18n.t("Download stopped."));
                     out.write(buf, 0, n);
                     total += n;
                     if (progress != null) progress.accept(total);
@@ -353,14 +377,26 @@ public final class DriveClient implements LegalSource {
     }
 
     UploadSession createUpload(String parentId, String name, long size, String mimeType) throws IOException {
+        return createUpload(parentId, name, size, mimeType, false, null);
+    }
+
+    /**
+     * {@code overwrite}: a FILE of that name is replaced in place (same node id) instead of a name_conflict.
+     * {@code ifMatchSha256}: a conditional write, only for servers that know it (see the backend patch "ifMatchSha256"): the upload is
+     * refused with 412 {@code precondition_failed} when the file's current hash differs; "none" means "only if the file does not exist".
+     * A server that does not know the field ignores it.
+     */
+    UploadSession createUpload(String parentId, String name, long size, String mimeType, boolean overwrite, String ifMatchSha256) throws IOException {
         StringBuilder b = new StringBuilder("{");
         if (parentId != null) b.append("\"parentId\":").append(DriveJson.quote(parentId)).append(',');
         b.append("\"name\":").append(DriveJson.quote(name)).append(",\"size\":").append(size);
         if (mimeType != null) b.append(",\"mimeType\":").append(DriveJson.quote(mimeType));
+        if (overwrite) b.append(",\"overwrite\":true");
+        if (ifMatchSha256 != null) b.append(",\"ifMatchSha256\":").append(DriveJson.quote(ifMatchSha256));
         b.append('}');
         JsonObject o = call("POST", "/uploads", null, b.toString());
         String id = DriveJson.str(o, "uploadId");
-        if (id == null) throw new DriveError(0, "bad_answer", "The server did not start the upload.");
+        if (id == null) throw new DriveError(0, "bad_answer", I18n.t("The server did not start the upload."));
         return new UploadSession(id, (int) Math.max(64 * 1024, DriveJson.lng(o, "chunkSize", 4L * 1024 * 1024)), DriveJson.lng(o, "received", 0));
     }
 
@@ -370,6 +406,63 @@ public final class DriveClient implements LegalSource {
 
     DriveNode completeUpload(String uploadId) throws IOException {
         return DriveNode.fromJson(need(call("POST", "/uploads/" + uploadId + "/complete", null, null), "node"));
+    }
+
+    /** One item by id (null when it is gone). */
+    public DriveNode node(String id) throws IOException {
+        try {
+            return DriveNode.fromJson(need(call("GET", "/nodes/" + id, null, null), "node"));
+        } catch (DriveError e) {
+            if (e.getStatus() == 404) return null;
+            throw e;
+        }
+    }
+
+    // ---- sharing with people ---------------------------------------------------------------------------------
+
+    /** Something another account shared with me. */
+    public record Shared(DriveNode node, String permissionId, String sharedBy) {}
+
+    /** Somebody who has access to one of my items. */
+    public record Person(String permissionId, String username, String email, String role) {}
+
+    /** What other people shared with me directly. */
+    public List<Shared> shared() throws IOException {
+        List<Shared> out = new ArrayList<>();
+        JsonObject o = call("GET", "/shared", null, null);
+        if (o.has("items") && o.get("items").isJsonArray()) for (JsonElement e : o.getAsJsonArray("items")) {
+            JsonObject i = e.getAsJsonObject();
+            out.add(new Shared(DriveNode.fromJson(need(i, "node")), DriveJson.str(i, "permissionId"), DriveJson.str(i, "sharedBy")));
+        }
+        return out;
+    }
+
+    /** Who has access to an item (its owner and managers may ask). */
+    public List<Person> people(String nodeId) throws IOException {
+        List<Person> out = new ArrayList<>();
+        JsonObject o = call("GET", "/nodes/" + enc(nodeId) + "/access", null, null);
+        if (o.has("people") && o.get("people").isJsonArray()) for (JsonElement e : o.getAsJsonArray("people")) {
+            JsonObject p = e.getAsJsonObject();
+            out.add(new Person(DriveJson.str(p, "permissionId"), DriveJson.str(p, "username"), DriveJson.str(p, "email"), DriveJson.str(p, "role")));
+        }
+        return out;
+    }
+
+    /** Gives an account (by email or username) a role: viewer or editor. Doing it again changes the role. */
+    public void share(String nodeId, String emailOrUsername, String role) throws IOException {
+        call("POST", "/nodes/" + enc(nodeId) + "/permissions", null,
+                "{\"identifier\":" + DriveJson.quote(emailOrUsername) + ",\"role\":" + DriveJson.quote(role) + "}");
+    }
+
+    public void unshare(String permissionId) throws IOException { call("DELETE", "/permissions/" + enc(permissionId), null, null); }
+
+    /** Opens the live editing connection of a shared project folder (docs: vanvat-drive-internal-api.md, "Live editing"). */
+    public java.util.concurrent.CompletableFuture<java.net.http.WebSocket> live(String folderId, java.net.http.WebSocket.Listener listener) {
+        String token = tokenProvider.get();
+        return http.newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + (token == null ? "" : token))
+                .buildAsync(URI.create(base.replaceFirst("^http", "ws") + "/nodes/" + enc(folderId) + "/live"), listener);
     }
 
     /** Best effort: a failed cancel only leaves a session that expires by itself. */

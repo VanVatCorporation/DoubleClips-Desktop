@@ -70,6 +70,8 @@ public final class TextLayoutEngine {
             this.outlineArgb = outlineArgb;
         }
 
+        boolean hasEmoji() { return !emojiRanges(style.text).isEmpty(); }
+
         /** Units for a mode, computed once per layout. Splitting needs only the layout, no bitmap and no GL. */
         List<Unit> units(String mode) {
             String key = mode == null ? "" : mode;
@@ -85,7 +87,11 @@ public final class TextLayoutEngine {
 
         /** The colour of the outermost thing drawn: what the empty margin's texels should carry (see toStraightRgba). */
         int edgeArgb() {
-            if (style.hasBackground()) return style.backgroundArgb;
+            return style.hasBackground() ? style.backgroundArgb : letterEdgeArgb();
+        }
+
+        /** The same for the letters alone (a unit has no background box). */
+        int letterEdgeArgb() {
             return outlineWidth > 0f ? outlineArgb : fillArgb;
         }
     }
@@ -154,6 +160,44 @@ public final class TextLayoutEngine {
         return new float[]{layout.width, layout.height};
     }
 
+    private static boolean graphicsStarted;
+
+    /**
+     * Starts Java2D on the thread that calls it, which must be the JavaFX thread, before anything draws in the background (a waveform,
+     * a thumbnail). On macOS Java2D's start waits for the main thread; started by a background thread while the main thread wanted it
+     * too (to measure a text), each waited for the other and the app froze for good. Takes some 30 ms, once.
+     */
+    public static synchronized void startGraphics() {
+        if (graphicsStarted) return;
+        graphicsStarted = true;
+        try {
+            java.awt.Toolkit.getDefaultToolkit();
+            java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment();
+        } catch (RuntimeException | Error e) {
+            com.vanvatcorporation.doubleclips.manager.LoggingManager.LogToPersistentDataPath("Java2D did not start: " + e);
+        }
+    }
+
+    /**
+     * Loads the fonts in the background: the first text of a session takes about half a second, which otherwise falls on the first
+     * click or drop that touches a text clip. Loading them does not need the main thread once {@link #startGraphics} ran.
+     */
+    public static void warmUp() {
+        startGraphics();
+        Thread t = new Thread(() -> {
+            try {
+                Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 48);
+                new TextLayout("Ag", font, FRC).getAdvance();
+                Font emoji = emojiFont(font);
+                if (emoji != null) new TextLayout("\uD83D\uDE00", emoji, FRC).getAdvance();
+            } catch (RuntimeException ignored) {
+                // the text that is really shown reports its own trouble
+            }
+        }, "text-warm-up");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public static Layout layout(TextStyle style) {
         String key = style.key();
         synchronized (LAYOUTS) {
@@ -183,10 +227,12 @@ public final class TextLayoutEngine {
 
     /**
      * Rasterises ONE unit of the text (see {@link #units}): the same drawing as {@link #render} restricted to
-     * the unit's rectangle, so the units laid back at their positions add up to exactly the whole block.
+     * the unit's rectangle, so the units laid back at their positions add up to exactly the whole block. A background
+     * box is a unit of its own ({@link OpenGLEdit#UNIT_BOX}), the size of the whole text and drawn under the others.
      */
     public static Bitmap renderUnit(TextStyle style, String mode, int index, float scale) {
         Layout layout = layout(style);
+        if (OpenGLEdit.UNIT_BOX.equals(mode)) return renderBox(layout, scale);
         List<Unit> units = layout.units(mode);
         if (index < 0 || index >= units.size()) throw new IndexOutOfBoundsException("no text unit " + index);
         Unit u = units.get(index);
@@ -195,7 +241,31 @@ public final class TextLayoutEngine {
         int h = Math.max(1, (int) Math.ceil(u.h * s));
 
         BufferedImage image = rasterize(layout, w, h, w / (double) u.w, h / (double) u.h, u);
+        return new Bitmap(w, h, toStraightRgba(image, layout.letterEdgeArgb()));
+    }
+
+    /** The background box alone, in a bitmap of the whole text's size. */
+    private static Bitmap renderBox(Layout layout, float scale) {
+        float s = scale > 0f ? scale : 1f;
+        int w = Math.max(1, (int) Math.ceil(layout.width * s));
+        int h = Math.max(1, (int) Math.ceil(layout.height * s));
+        BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
+        drawBox(image, layout, w / (double) layout.width, h / (double) layout.height);
         return new Bitmap(w, h, toStraightRgba(image, layout.edgeArgb()));
+    }
+
+    private static void drawBox(BufferedImage image, Layout layout, double sx, double sy) {
+        TextStyle style = layout.style;
+        Graphics2D g = graphics(image, sx, sy, null);
+        try {
+            float inset = layout.pad - style.backgroundPadding;
+            float bw = layout.width - 2 * inset, bh = layout.height - 2 * inset;
+            float radius = Math.min(style.backgroundRadius, Math.min(bw, bh) / 2f) * 2f;
+            g.setColor(new Color(style.backgroundArgb, true));
+            g.fill(new java.awt.geom.RoundRectangle2D.Float(inset, inset, bw, bh, radius, radius));
+        } finally {
+            g.dispose();
+        }
     }
 
     /** The draw-side view of {@link #units}: the same rectangles as the plain value type OpenGLEdit works with. */
@@ -233,19 +303,7 @@ public final class TextLayoutEngine {
         TextStyle style = layout.style;
         BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
 
-        if (style.hasBackground() && tile == null) {
-            Graphics2D g = graphics(image, sx, sy, null);
-            try {
-                float boxPad = style.backgroundPadding;
-                float inset = layout.pad - boxPad;
-                float bw = layout.width - 2 * inset, bh = layout.height - 2 * inset;
-                float radius = Math.min(style.backgroundRadius, Math.min(bw, bh) / 2f) * 2f;
-                g.setColor(new Color(style.backgroundArgb, true));
-                g.fill(new java.awt.geom.RoundRectangle2D.Float(inset, inset, bw, bh, radius, radius));
-            } finally {
-                g.dispose();
-            }
-        }
+        if (style.hasBackground() && tile == null) drawBox(image, layout, sx, sy);
 
         if (style.hasShadow()) {
             BufferedImage silhouette = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
@@ -255,6 +313,7 @@ public final class TextLayoutEngine {
             } finally {
                 g.dispose();
             }
+            if (layout.hasEmoji()) tint(silhouette, style.shadowArgb);
             // NSShadow's blur radius is about two standard deviations; the reach we reserved is the radius.
             blur(silhouette, (float) (style.shadowBlur * 0.5 * Math.max(sx, sy)));
             Graphics2D out = image.createGraphics();
@@ -290,6 +349,53 @@ public final class TextLayoutEngine {
         g.setColor(new Color(override != null ? override : layout.fillArgb, true));
         for (Line line : layout.lines) {
             if (line.layout != null) line.layout.draw(g, line.x, line.baselineY);
+        }
+        if (layout.hasEmoji()) drawLargeEmoji(g, layout);
+    }
+
+    /** Above this many pixels Java draws letters as outlines, which the pictures of a color emoji font don't have: nothing appears. */
+    private static final float LARGEST_EMOJI = 100f;
+
+    /** Emoji too big for Java: drawn at the largest size it can do, and enlarged. */
+    private static void drawLargeEmoji(Graphics2D g, Layout layout) {
+        AffineTransform to = g.getTransform();
+        double pixels = layout.style.fontSize * Math.hypot(to.getShearX(), to.getScaleY());
+        Font emoji = emojiFont(fontFor(layout.style));
+        if (pixels <= LARGEST_EMOJI || emoji == null || emojiFamily.startsWith("Segoe")) return;   // Segoe's emoji have outlines
+        double scale = LARGEST_EMOJI / layout.style.fontSize;
+        Graphics2D out = (Graphics2D) g.create();
+        out.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        for (Line line : layout.lines) {
+            if (line.layout == null) continue;
+            int length = line.layout.getCharacterCount();
+            for (int[] range : emojiRanges(line.paragraph.substring(line.start, line.start + length))) {
+                java.util.regex.Matcher one = CLUSTER.matcher(line.paragraph.substring(line.start + range[0], line.start + range[1]));
+                while (one.find()) {
+                    int from = range[0] + one.start(), until = range[0] + one.end();
+                    java.awt.geom.Rectangle2D place = line.layout.getLogicalHighlightShape(from, until).getBounds2D();
+                    TextLayout glyph = new TextLayout(one.group(), emoji, FRC);
+                    double margin = layout.style.fontSize * 0.1, up = glyph.getAscent() + margin;
+                    BufferedImage picture = new BufferedImage((int) Math.ceil((glyph.getAdvance() + 2 * margin) * scale) + 1,
+                            (int) Math.ceil((up + glyph.getDescent() + margin) * scale) + 1, BufferedImage.TYPE_INT_ARGB_PRE);
+                    Graphics2D small = graphics(picture, scale, scale, null);
+                    glyph.draw(small, (float) margin, (float) up);
+                    small.dispose();
+                    AffineTransform at = AffineTransform.getTranslateInstance(line.x + place.getX() - margin, line.baselineY - up);
+                    at.scale(1 / scale, 1 / scale);
+                    out.drawImage(picture, at, null);
+                }
+            }
+        }
+        out.dispose();
+    }
+
+    /** An emoji has its own colours, also when its shadow is drawn: keeps the shape, paints it {@code argb}. */
+    private static void tint(BufferedImage image, int argb) {
+        int[] px = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int alpha = argb >>> 24, r = argb >> 16 & 0xFF, g = argb >> 8 & 0xFF, b = argb & 0xFF;
+        for (int i = 0; i < px.length; i++) {
+            int a = Math.min(px[i] >>> 24, alpha);      // the letters are drawn in the shadow's alpha already, an emoji is not
+            px[i] = a << 24 | r * a / 255 << 16 | g * a / 255 << 8 | b * a / 255;
         }
     }
 
@@ -367,6 +473,10 @@ public final class TextLayoutEngine {
             }
             AttributedString attributed = new AttributedString(paragraph);
             attributed.addAttribute(TextAttribute.FONT, font);
+            Font emoji = emojiFont(font);
+            for (int[] range : emoji == null ? Collections.<int[]>emptyList() : emojiRanges(paragraph)) {
+                attributed.addAttribute(TextAttribute.FONT, emoji, range[0], range[1]);
+            }
             LineBreakMeasurer measurer = new LineBreakMeasurer(attributed.getIterator(), FRC);
             while (measurer.getPosition() < paragraph.length()) {
                 startOf.add(measurer.getPosition());
@@ -477,6 +587,54 @@ public final class TextLayoutEngine {
             }
         }
         return out;
+    }
+
+    // ── emoji ────────────────────────────────────────────────────────────
+
+    /** One character as the reader sees it: a family, a flag or a keycap is several code points. */
+    private static final java.util.regex.Pattern CLUSTER = java.util.regex.Pattern.compile("\\X");
+    /** The system's emoji font; an empty name = there is none. */
+    private static volatile String emojiFamily;
+
+    /**
+     * Where the emoji of a text are, {from, to}. Left to itself Java picks a font for each code point: it takes the black text form of
+     * a sign that has both (a heart, the recycling sign), and pulls a family or a keycap apart.
+     */
+    static List<int[]> emojiRanges(String text) {
+        List<int[]> out = new ArrayList<>();
+        java.util.regex.Matcher m = CLUSTER.matcher(text);
+        while (m.find()) {
+            if (!isEmoji(m.group())) continue;
+            if (!out.isEmpty() && out.get(out.size() - 1)[1] == m.start()) out.get(out.size() - 1)[1] = m.end();
+            else out.add(new int[]{m.start(), m.end()});
+        }
+        return out;
+    }
+
+    private static boolean isEmoji(String cluster) {
+        int first = cluster.codePointAt(0);
+        if (first < 0xA9 && cluster.indexOf('\u20E3') < 0) return false;         // letters and digits, but not a keycap
+        if (cluster.indexOf('\uFE0E') >= 0) return false;                         // asked for as text
+        return cluster.indexOf('\uFE0F') >= 0 || cluster.indexOf('\u20E3') >= 0 || Character.isEmojiPresentation(first)
+                || Character.isEmoji(first) && cluster.codePoints().anyMatch(Character::isEmojiModifier);
+    }
+
+    /** The emoji font in the size and spacing of {@code like}, or null. */
+    private static Font emojiFont(Font like) {
+        String family = emojiFamily;
+        if (family == null) {
+            java.util.Set<String> all = new java.util.HashSet<>(java.util.Arrays.asList(
+                    java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+            family = "";
+            for (String name : new String[]{"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"}) {
+                if (all.contains(name)) { family = name; break; }
+            }
+            emojiFamily = family;
+        }
+        if (family.isEmpty()) return null;
+        Font font = new Font(family, Font.PLAIN, 12).deriveFont(like.getSize2D());
+        Object tracking = like.getAttributes().get(TextAttribute.TRACKING);
+        return tracking == null ? font : font.deriveFont(Collections.singletonMap(TextAttribute.TRACKING, tracking));
     }
 
     // ── fonts ────────────────────────────────────────────────────────────

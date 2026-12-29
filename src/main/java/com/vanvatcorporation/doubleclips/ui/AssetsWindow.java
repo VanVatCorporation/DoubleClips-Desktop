@@ -54,6 +54,9 @@ public final class AssetsWindow extends Stage {
         setScene(scene);
     }
 
+    /** Shows one kind of asset, null = all of them. */
+    public void showKind(com.vanvatcorporation.doubleclips.drive.AssetKind kind) { browser.showKind(kind); }
+
     private void updateHotTerms() {
         List<String> terms = new ArrayList<>();
         for (TrendingSearch t : AssetSearchHints.getInstance().trending()) terms.add(t.text);

@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.ui;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.auth.TemplateFeedSource;
 import com.vanvatcorporation.doubleclips.auth.TemplatePager;
@@ -47,6 +49,9 @@ public class TemplateGridView extends ScrollPane {
     private final Keep keep;
     private final String emptyText;
     private Runnable onPreviewClosed = () -> { };
+    /** The creator whose page this list is on, with the pane its previews open in; null = the main window. */
+    private String creator;
+    private StackPane previewHost;
 
     private final List<TemplateData> items = new ArrayList<>();
     private final Map<String, Node> cards = new HashMap<>();
@@ -111,7 +116,7 @@ public class TemplateGridView extends ScrollPane {
                 updateStatus();
             }
             @Override public void onError(String message) {
-                errorText = message + " - scroll or press refresh to try again";
+                errorText = I18n.f("%s - scroll or press refresh to try again", message);
                 updateStatus();
             }
         });
@@ -156,6 +161,9 @@ public class TemplateGridView extends ScrollPane {
         return out;
     }
 
+    /** On a creator's page: previews open in that window, and their creator button leads back to the page. */
+    public void setCreatorPage(String username, StackPane host) { creator = username; previewHost = host; }
+
     public void setOnPreviewClosed(Runnable r) { this.onPreviewClosed = r == null ? () -> { } : r; }
 
     /**
@@ -199,8 +207,8 @@ public class TemplateGridView extends ScrollPane {
     private void updateStatus() {
         String text = null;
         if (errorText != null) text = errorText;
-        else if (loading && items.isEmpty()) text = "Loading\u2026";
-        else if (loading) text = "Loading more\u2026";
+        else if (loading && items.isEmpty()) text = I18n.t("Loading\u2026");
+        else if (loading) text = I18n.t("Loading more\u2026");
         else if (items.isEmpty() && !pager.hasMore() && emptyText != null) text = emptyText;
         statusLabel.setText(text == null ? "" : text);
         statusLabel.setManaged(text != null);
@@ -242,7 +250,19 @@ public class TemplateGridView extends ScrollPane {
         HBox statsRow = new HBox(10, heart, heartCount, stats);
         statsRow.setAlignment(Pos.CENTER_LEFT);
 
-        VBox info = new VBox(4, titleLabel, authorLabel, statsRow);
+        // the author leads to their page; on that page itself it is a part of the card like the rest
+        AvatarCircle face = new AvatarCircle(10, false);
+        face.setPerson(data.getTemplateAuthor());
+        HBox authorRow = new HBox(6, face, authorLabel);
+        authorRow.setAlignment(Pos.CENTER_LEFT);
+        authorRow.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+        authorRow.setOnMouseClicked(e -> {
+            if (creator != null) return;
+            e.consume();
+            CreatorWindow.open(data.getTemplateAuthor(), getScene() == null ? null : getScene().getWindow());
+        });
+
+        VBox info = new VBox(4, titleLabel, authorRow, statsRow);
         card.getChildren().addAll(thumbnailStack, info);
 
         Runnable refresh = () -> {
@@ -251,7 +271,7 @@ public class TemplateGridView extends ScrollPane {
             if (data.isLiked) heart.setIconColor(javafx.scene.paint.Color.web("#ff3b30"));
             else heart.setIconColor(javafx.scene.paint.Color.GRAY);
             heartCount.setText(String.valueOf(data.getHeartCount()));
-            stats.setText(data.getViewCount() + " views \u00b7 " + data.getUseCount() + " uses");
+            stats.setText(I18n.f("%s views \u00b7 %s uses", data.getViewCount(), data.getUseCount()));
         };
         refresh.run();
         refreshers.put(data.getTemplateId().toLowerCase(), refresh);
@@ -263,10 +283,10 @@ public class TemplateGridView extends ScrollPane {
     private void open(TemplateData data) {
         final TemplatePreviewOverlay[] ref = new TemplatePreviewOverlay[1];
         ref[0] = new TemplatePreviewOverlay(data, v -> {
-            DoubleClipsDesktop.getInstance().hideOverlay(ref[0]);
+            if (previewHost != null) previewHost.getChildren().remove(ref[0]); else DoubleClipsDesktop.getInstance().hideOverlay(ref[0]);
             prune();
             onPreviewClosed.run();
-        });
-        DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
+        }, creator);
+        if (previewHost != null) previewHost.getChildren().add(ref[0]); else DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
     }
 }

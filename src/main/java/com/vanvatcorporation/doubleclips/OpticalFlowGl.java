@@ -54,7 +54,7 @@ final class OpticalFlowGl {
     private static final float COST_LO = 0.4f, COST_HI = 1.0f, JUMP_LO = 3.0f, JUMP_HI = 8.0f;
     private static final float RATIO_LO = 0.8f, RATIO_HI = 1.2f, TAP_GAP = 2.0f;
 
-    private static final String VERTEX_SHADER =
+    static final String VERTEX_SHADER =
             "#version 330 core\n" +
             "out vec2 vUV;\n" +
             "void main() {\n" +
@@ -99,6 +99,8 @@ final class OpticalFlowGl {
         int finalTex;
         /** The pair whose frames are in texA / texB (mipmapped), and whether they are. */
         long uploadedPair = Long.MIN_VALUE;
+        /** The pair the pyramid was built for (frame blending uploads without building it). */
+        long pyramidPair = Long.MIN_VALUE;
         /** The pair seen last and whether it is a scene cut. */
         long cutPair = Long.MIN_VALUE;
         boolean cut;
@@ -109,6 +111,8 @@ final class OpticalFlowGl {
         long contentBlur = 0;
         /** The sharp picture of a made frame, and the two textures the blur passes swap between: made when a blur first needs them. */
         int baseTex, baseFbo, pingTex, pingFbo, pongTex, pongFbo;
+        /** Made when the clip first asks for a glitch morph. */
+        GlitchMorphGl.State glitch;
 
         private State(int width, int height, int finest, int levels, int layerTexture, int texA, int texB, int outFbo,
                       int[] pyrA, int[] pyrB, int[] pyrTmp, int[] pyrFboA, int[] pyrFboB, int[] pyrFboTmp,
@@ -134,13 +138,14 @@ final class OpticalFlowGl {
     }
 
     private final int flowSide;
+    private final GlitchMorphGl glitchMorph = new GlitchMorphGl();
     private boolean built = false, failed = false;
     private int searchProgram, composeProgram, streakProgram, downProgram, lkProgram, medianProgram, vao;
     private int uSA, uSB, uSPrev, uSLod, uSHasPrev, uSAlpha, uSRadius, uSStep, uSWin, uSStride, uSBias, uSMedian;
     private int uDSrc, uDHorizontal;
     private int uLA, uLB, uLFlow, uLAlpha, uLWin, uLLambda, uLMaxStep;
     private int uNFlow;
-    private int uCA, uCB, uCFlow, uCAlpha, uCCostLo, uCCostHi, uCIncLo, uCIncHi, uCRatioLo, uCRatioHi, uCTapGap;
+    private int uCA, uCB, uCFlow, uCAlpha, uCCostLo, uCCostHi, uCIncLo, uCIncHi, uCRatioLo, uCRatioHi, uCTapGap, uCPlain;
     private int uMSrc, uMSharp, uMFlow, uMLength, uMDirection, uMBlend, uMCostLo, uMCostHi, uMMaxTaps;
 
     /** @param flowSide the long side, in pixels, of the finest level of the motion pyramid (see {@link OpticalFlowMath}) */
@@ -192,6 +197,7 @@ final class OpticalFlowGl {
             uCRatioLo = glGetUniformLocation(composeProgram, "uRatioLo");
             uCRatioHi = glGetUniformLocation(composeProgram, "uRatioHi");
             uCTapGap = glGetUniformLocation(composeProgram, "uTapGap");
+            uCPlain = glGetUniformLocation(composeProgram, "uPlain");
             uMSrc = glGetUniformLocation(streakProgram, "uSrc");
             uMSharp = glGetUniformLocation(streakProgram, "uSharp");
             uMFlow = glGetUniformLocation(streakProgram, "uFlow");
@@ -248,6 +254,7 @@ final class OpticalFlowGl {
         glDeleteTextures(s.texA);
         glDeleteTextures(s.texB);
         glDeleteFramebuffers(s.outFbo);
+        glitchMorph.destroyState(s.glitch);
         if (s.baseTex != 0) { glDeleteTextures(s.baseTex); glDeleteFramebuffers(s.baseFbo); }
         if (s.pingTex != 0) { glDeleteTextures(s.pingTex); glDeleteFramebuffers(s.pingFbo); }
         if (s.pongTex != 0) { glDeleteTextures(s.pongTex); glDeleteFramebuffers(s.pongFbo); }
@@ -272,22 +279,23 @@ final class OpticalFlowGl {
      * {@code next} (frame B, 1); {@code pairId} says which two frames these are (the same id = the same pair, so nothing
      * is uploaded again). With {@code interpolate} false the picture is {@code next} itself and only the motion between the
      * two frames is used (for a clip that has motion blur but no optical flow). {@code blur} (or null) then smears the picture
-     * along that motion. Changes the framebuffer, viewport, blend state and bound textures: the caller puts them back.
+     * along that motion. {@code glitch} 0 or more: the in-between picture is a glitch morph with that search
+     * ({@link GlitchMorphGl}), -1 = not. Changes the framebuffer, viewport, blend state and bound textures: the caller puts them back.
      */
-    void render(State s, long pairId, ByteBuffer prev, ByteBuffer next, double alpha, boolean interpolate, Blur blur) {
+    void render(State s, long pairId, ByteBuffer prev, ByteBuffer next, double alpha, boolean interpolate, boolean blendOnly, int glitch, Blur blur) {
         OpticalFlowMath.Mode mode = interpolate ? OpticalFlowMath.modeFor(alpha) : OpticalFlowMath.Mode.SECOND;
         if (s.cutPair != pairId) {
             s.cutPair = pairId;
             s.cut = OpticalFlowMath.isSceneCut(prev, next, s.width, s.height);
         }
         // A scene cut has no in-between picture and no motion to smear: the nearer frame is held (ffmpeg's scene change
-        // detection does the same).
+        // detection does the same). A glitch morph melts one shot into the other: that is what it is for (scd=none).
         if (s.cut) {
             blur = null;
-            if (mode == OpticalFlowMath.Mode.MIX) mode = alpha < 0.5 ? OpticalFlowMath.Mode.FIRST : OpticalFlowMath.Mode.SECOND;
+            if (glitch < 0 && mode == OpticalFlowMath.Mode.MIX) mode = alpha < 0.5 ? OpticalFlowMath.Mode.FIRST : OpticalFlowMath.Mode.SECOND;
         }
         long kind = mode == OpticalFlowMath.Mode.FIRST ? 0 : mode == OpticalFlowMath.Mode.SECOND ? 1 : 2 + (long) (alpha * 10000.0);
-        long blurSignature = blur == null ? 0 : blur.signature();
+        long blurSignature = (blur == null ? 0 : blur.signature()) * 64 + (blendOnly ? 1 : glitch >= 0 ? 2 + glitch : 0);
         if (s.contentPair == pairId && s.contentKind == kind && s.contentBlur == blurSignature) return; // paused redraw: it is there
 
         if (blur == null && mode != OpticalFlowMath.Mode.MIX) {
@@ -301,23 +309,29 @@ final class OpticalFlowGl {
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_UNSIGNED_BYTE, view);
             }
         } else {
+            boolean needsFlow = !blendOnly && glitch < 0 || blur != null;   // blending needs no motion, a glitch morph finds its own
+            boolean needsPyramid = needsFlow || glitch >= 0;
             if (s.uploadedPair != pairId) {
                 upload(s.texA, s, prev);
                 upload(s.texB, s, next);
-                buildPyramid(s);
                 s.uploadedPair = pairId;
+                s.pyramidPair = Long.MIN_VALUE;
+            }
+            if (needsPyramid && s.pyramidPair != pairId) {
+                buildPyramid(s);
+                s.pyramidPair = pairId;
             }
             glDisable(GL_BLEND);
             glBindVertexArray(vao);
             // the motion is looked for at the moment of the picture: A for the first frame, B for the second, between for a mix
-            runPyramid(s, mode == OpticalFlowMath.Mode.FIRST ? 0f : mode == OpticalFlowMath.Mode.SECOND ? 1f : (float) alpha);
+            if (needsFlow) runPyramid(s, mode == OpticalFlowMath.Mode.FIRST ? 0f : mode == OpticalFlowMath.Mode.SECOND ? 1f : (float) alpha);
             if (blur == null) {
-                compose(s, (float) alpha, s.outFbo);
+                between(s, pairId, blendOnly, glitch, (float) alpha, s.outFbo);
             } else {
                 int base;
                 if (mode == OpticalFlowMath.Mode.MIX) {
                     ensureBase(s);
-                    compose(s, (float) alpha, s.baseFbo);
+                    between(s, pairId, blendOnly, glitch, (float) alpha, s.baseFbo);
                     base = s.baseTex;
                 } else {
                     base = mode == OpticalFlowMath.Mode.FIRST ? s.texA : s.texB;
@@ -449,7 +463,18 @@ final class OpticalFlowGl {
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
 
-    private void compose(State s, float alpha, int targetFbo) {
+    /** The picture between the two frames, by the clip's method. */
+    private void between(State s, long pairId, boolean blendOnly, int glitch, float alpha, int targetFbo) {
+        if (glitch < 0) {
+            compose(s, blendOnly, alpha, targetFbo);
+            return;
+        }
+        if (s.glitch == null) s.glitch = glitchMorph.createState(s.width, s.height);
+        int lod = Math.min(OpticalFlowMath.glitchLevel(s.width, s.height), s.pyrA.length - 1);
+        glitchMorph.compose(s.glitch, pairId, glitch, s.texA, s.texB, s.pyrA[lod], s.pyrB[lod], alpha, s.width, s.height, targetFbo);
+    }
+
+    private void compose(State s, boolean plain, float alpha, int targetFbo) {
         glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
         glViewport(0, 0, s.width, s.height);
         glUseProgram(composeProgram);
@@ -464,6 +489,7 @@ final class OpticalFlowGl {
         glUniform1f(uCRatioLo, RATIO_LO);
         glUniform1f(uCRatioHi, RATIO_HI);
         glUniform1f(uCTapGap, TAP_GAP);
+        glUniform1f(uCPlain, plain ? 1f : 0f);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, s.texA);
         glActiveTexture(GL_TEXTURE1);
@@ -585,7 +611,7 @@ final class OpticalFlowGl {
         return tex;
     }
 
-    private static int fboFor(int texture) {
+    static int fboFor(int texture) {
         int fbo = glGenFramebuffers();
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
@@ -596,7 +622,7 @@ final class OpticalFlowGl {
         return fbo;
     }
 
-    private static String resource(String path) throws IOException {
+    static String resource(String path) throws IOException {
         try (InputStream in = OpticalFlowGl.class.getResourceAsStream(path)) {
             if (in == null) throw new IOException(path + " is missing from the app");
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -604,6 +630,7 @@ final class OpticalFlowGl {
     }
 
     void close() {
+        glitchMorph.close();
         if (searchProgram != 0) glDeleteProgram(searchProgram);
         if (composeProgram != 0) glDeleteProgram(composeProgram);
         if (downProgram != 0) glDeleteProgram(downProgram);
@@ -615,7 +642,7 @@ final class OpticalFlowGl {
         built = false;
     }
 
-    private static int buildProgram(String vertexSrc, String fragmentSrc) {
+    static int buildProgram(String vertexSrc, String fragmentSrc) {
         int vs = compileShader(GL_VERTEX_SHADER, vertexSrc);
         int fs = compileShader(GL_FRAGMENT_SHADER, fragmentSrc);
         int prog = glCreateProgram();

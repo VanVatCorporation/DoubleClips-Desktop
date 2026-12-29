@@ -45,9 +45,11 @@ import java.util.function.Consumer;
 final class BackgroundSection {
 
     private final PropertyContext context;
+    private final ClipPeers peers;
 
     BackgroundSection(PropertyContext context) {
         this.context = context;
+        this.peers = new ClipPeers(context, c -> c.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO || c.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.IMAGE);
     }
 
     /**
@@ -58,8 +60,15 @@ final class BackgroundSection {
         startCutout(clip, toggle, false);
     }
 
+    /** For a change that came from outside the panel (an AI's): makes the cut-out when it is missing, or again with {@code force}. */
+    void ensureCutout(Clip clip, boolean force) {
+        if (clip.removeBackground) startCutout(clip, null, force);
+    }
+
     /** The clips whose cut-out is being made right now, and the ones that asked again meanwhile (by identity). */
     private final java.util.Set<Clip> running = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** Two at a time: a cut-out needs a lot of memory, and a whole selection can ask for one at once. */
+    private static final java.util.concurrent.Semaphore TURN = new java.util.concurrent.Semaphore(2, true);
     private final java.util.Set<Clip> again = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     /** {@code force}: finish it again even though it exists (the Edge sliders or the brush strokes changed). */
@@ -79,7 +88,12 @@ final class BackgroundSection {
                 .begin(clip, com.vanvatcorporation.doubleclips.ClipProcessingTracker.REMOVE_BACKGROUND);
         Thread worker = new Thread(() -> {
             try {
-                com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, project, job::progress);
+                TURN.acquire();
+                try {
+                    com.vanvatcorporation.doubleclips.helper.BackgroundCutout.run(clip, project, job::progress);
+                } finally {
+                    TURN.release();
+                }
                 // The cut-outs of this media that no clip uses any more (the settings moved on) are deleted; they can be made again quickly.
                 java.util.List<Clip> all = new java.util.ArrayList<>();
                 com.vanvatcorporation.doubleclips.data.editing.Timeline timeline = context.getTimeline();
@@ -101,7 +115,7 @@ final class BackgroundSection {
                 job.fail(why);
                 javafx.application.Platform.runLater(() -> {
                     clip.removeBackground = false;
-                    toggle.setSelected(false);
+                    if (toggle != null) toggle.setSelected(false);
                     context.refreshTimelineUI();
                     context.saveProject();
                     javafx.scene.control.Alert alert = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR);
@@ -129,30 +143,32 @@ final class BackgroundSection {
     /** Feather / Edge / Sharpness sliders (and, for a video, the whole-original box) of the cut-out. Each change is one undo step and finishes the cut-out again. */
     private VBox edgeControls(Clip clip, ToggleButton toggle) {
         VBox box = new VBox(8);
-        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Feather"), 0, 100, () -> clip.removeBackgroundFeather, v -> clip.removeBackgroundFeather = v));
-        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Edge"), -100, 100, () -> clip.removeBackgroundShift, v -> clip.removeBackgroundShift = v));
-        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Sharpness"), 0, 100, () -> clip.removeBackgroundSharpness, v -> clip.removeBackgroundSharpness = v));
-        if (clip.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO) {
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Feather"), 0, 100, c -> c.removeBackgroundFeather, (c, v) -> c.removeBackgroundFeather = v));
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Edge"), -100, 100, c -> c.removeBackgroundShift, (c, v) -> c.removeBackgroundShift = v));
+        box.getChildren().add(edgeSlider(clip, toggle, I18n.t("Sharpness"), 0, 100, c -> c.removeBackgroundSharpness, (c, v) -> c.removeBackgroundSharpness = v));
+        if (peers.of(clip).stream().anyMatch(c -> c.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO)) {
             CheckBox whole = new CheckBox(I18n.t("Cut out the whole original"));
             whole.setWrapText(true);
-            whole.setSelected(clip.removeBackgroundWhole);
+            final java.util.function.Function<Clip, Boolean> wholeOf = c -> c.type == com.vanvatcorporation.doubleclips.data.editing.ClipType.VIDEO && c.removeBackground ? c.removeBackgroundWhole : null;
+            ClipPeers.show(whole, peers.mixed(clip, wholeOf), peers.of(clip).stream().anyMatch(c -> Boolean.TRUE.equals(wholeOf.apply(c))));
             whole.setOnAction(e -> {
                 final boolean now = whole.isSelected();
-                final boolean was = clip.removeBackgroundWhole;
-                if (now == was) return;
-                context.executePropertyChange("Cut out the whole original", () -> {
-                    clip.removeBackgroundWhole = now;
-                    whole.setSelected(now);
-                    startCutout(clip, toggle); // only what is missing is made
-                    context.saveProject();
-                }, () -> {
-                    clip.removeBackgroundWhole = was;
-                    whole.setSelected(was);
-                    startCutout(clip, toggle);
-                    context.saveProject();
+                peers.each(clip, c -> {
+                    if (wholeOf.apply(c) == null || c.removeBackgroundWhole == now) return;
+                    context.executePropertyChange("Cut out the whole original", () -> {
+                        c.removeBackgroundWhole = now;
+                        startCutout(c, toggle); // only what is missing is made
+                        context.saveProject();
+                        context.updatePropertiesPaneSoon();
+                    }, () -> {
+                        c.removeBackgroundWhole = !now;
+                        startCutout(c, toggle);
+                        context.saveProject();
+                        context.updatePropertiesPaneSoon();
+                    });
                 });
             });
-            VBox autoOnly = new VBox(8, whole, note("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused)."));
+            VBox autoOnly = new VBox(8, whole, note(I18n.t("On: the whole file is cut out once and every clip of this media can use it. Off: only the part this clip shows is worked out (what was already worked out for another clip is reused).")));
             box.getChildren().add(autoOnly);
             box.getProperties().put("autoOnly", autoOnly); // only for the automatic cut-out: the brush alone has no model to run
         }
@@ -160,38 +176,43 @@ final class BackgroundSection {
     }
 
     private VBox edgeSlider(Clip clip, ToggleButton toggle, String title, double min, double max,
-                            java.util.function.Supplier<Float> getter, java.util.function.Consumer<Float> setter) {
+                            java.util.function.Function<Clip, Float> getter, java.util.function.BiConsumer<Clip, Float> setter) {
+        final java.util.function.Supplier<String> shown = () -> peers.text(clip, c -> c.removeBackground ? String.valueOf(Math.round(getter.apply(c))) : null);
         Label label = new Label(title);
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Label number = new Label(String.valueOf(Math.round(getter.get())));
+        Label number = new Label(shown.get());
         number.setStyle("-fx-font-size: 11px;");
         number.setMinWidth(30);
         number.setAlignment(Pos.CENTER_RIGHT);
-        Slider slider = new Slider(min, max, getter.get());
+        Slider slider = new Slider(min, max, getter.apply(clip));
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), getter.apply(clip)));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
         final boolean[] fromCode = {false};
         Runnable commit = () -> {
-            final float old = getter.get();
             final float now = Math.round((float) slider.getValue());
-            if (Math.abs(now - old) < 0.5f) return;
-            context.executePropertyChange("Change Remove Background " + title, () -> {
-                setter.accept(now);
+            final Runnable follow = () -> { // the row shows what the clips have now, undo and redo included
+                String s = shown.get();
                 fromCode[0] = true;
-                slider.setValue(now);
-                number.setText(String.valueOf(Math.round(now)));
+                slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(s), getter.apply(clip)));
                 fromCode[0] = false;
-                startCutout(clip, toggle, true);
-                context.saveProject();
-            }, () -> {
-                setter.accept(old);
-                fromCode[0] = true;
-                slider.setValue(old);
-                number.setText(String.valueOf(Math.round(old)));
-                fromCode[0] = false;
-                startCutout(clip, toggle, true);
-                context.saveProject();
+                number.setText(s);
+            };
+            peers.each(clip, c -> {
+                final float old = getter.apply(c);
+                if (c != clip && !c.removeBackground || Math.abs(now - old) < 0.5f) return;
+                context.executePropertyChange("Change Remove Background " + title, () -> {
+                    setter.accept(c, now);
+                    follow.run();
+                    startCutout(c, toggle, true);
+                    context.saveProject();
+                }, () -> {
+                    setter.accept(c, old);
+                    follow.run();
+                    startCutout(c, toggle, true);
+                    context.saveProject();
+                });
             });
         };
         slider.valueProperty().addListener((o, was, now) -> {
@@ -234,16 +255,15 @@ final class BackgroundSection {
         brush.getStyleClass().add("tool-button");
         HBox manual = new HBox(8, manualLabel, manualSpacer, brush);
         manual.setAlignment(Pos.CENTER_LEFT);
-        box.getChildren().addAll(manual, note("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round."));
+        box.getChildren().addAll(manual, peers.several(clip) ? note(I18n.t("The brush paints on one clip: select a single clip to use it.")) : note(I18n.t("Paint red where the picture must go and green where it must stay. For a video the strokes hold for every frame. Using the brush replaces Auto Remove Background, and the other way round.")));
 
         // ---- the Edge controls, while a cut-out (either kind) is on
         VBox edge = edgeControls(clip, toggle);
         final javafx.scene.Node autoOnly = (javafx.scene.Node) edge.getProperties().get("autoOnly");
         // What the controls show follows the clip: called after every change, undo and redo included.
         final Runnable sync = () -> {
-            final boolean manualNow = com.vanvatcorporation.doubleclips.helper.BackgroundCutout.isManual(clip);
-            final boolean auto = clip.removeBackground && !manualNow;
-            toggle.setSelected(auto);
+            final boolean auto = isAuto(clip);
+            ClipPeers.show(toggle, cutoutLabel, peers.mixed(clip, BackgroundSection::isAuto), auto);
             edge.setVisible(clip.removeBackground);
             edge.setManaged(clip.removeBackground);
             if (autoOnly != null) {
@@ -255,27 +275,32 @@ final class BackgroundSection {
 
         toggle.setOnAction(e -> {
             final boolean on = toggle.isSelected();
-            final boolean beforeRemove = clip.removeBackground;
-            final String beforeStrokes = clip.removeBackgroundStrokes;
-            final boolean wasAuto = beforeRemove && beforeStrokes == null;
-            if (on == wasAuto) return;
-            context.executePropertyChange("Toggle Auto Remove Background", () -> {
-                clip.removeBackground = on;
-                clip.removeBackgroundStrokes = null; // automatic and manual replace each other
-                if (on) startCutout(clip, toggle);
-                sync.run();
-                context.refreshTimelineUI();
-                context.saveProject();
-            }, () -> {
-                clip.removeBackground = beforeRemove;
-                clip.removeBackgroundStrokes = beforeStrokes;
-                if (beforeRemove) startCutout(clip, toggle);
-                sync.run();
-                context.refreshTimelineUI();
-                context.saveProject();
+            peers.each(clip, c -> {
+                final boolean beforeRemove = c.removeBackground;
+                final String beforeStrokes = c.removeBackgroundStrokes;
+                final boolean wasAuto = beforeRemove && beforeStrokes == null;
+                if (on == wasAuto) return;
+                context.executePropertyChange("Toggle Auto Remove Background", () -> {
+                    c.removeBackground = on;
+                    c.removeBackgroundStrokes = null; // automatic and manual replace each other
+                    if (on) startCutout(c, toggle);
+                    sync.run();
+                    context.refreshTimelineUI();
+                    context.saveProject();
+                }, () -> {
+                    c.removeBackground = beforeRemove;
+                    c.removeBackgroundStrokes = beforeStrokes;
+                    if (beforeRemove) startCutout(c, toggle);
+                    sync.run();
+                    context.refreshTimelineUI();
+                    context.saveProject();
+                });
             });
         });
 
+        if (peers.several(clip)) {
+            brush.setDisable(true);
+        }
         brush.setOnAction(e -> {
             final com.vanvatcorporation.doubleclips.data.ProjectData project = context.getProject();
             if (project == null) return;
@@ -308,10 +333,12 @@ final class BackgroundSection {
         box.getChildren().add(edge);
 
         // A cut-out that doesn't cover what the clip shows now (trimmed longer, other Edge settings...) is completed in the background.
-        if (clip.removeBackground && context.getProject() != null
-                && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(clip, context.getProject())) {
-            startCutout(clip, toggle);
+        for (Clip c : peers.of(clip)) if (c.removeBackground && context.getProject() != null
+                && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.exists(c, context.getProject())) {
+            startCutout(c, toggle);
         }
+
+        box.getChildren().add(fillRow(clip));
 
         // ---- the chroma keys
         List<ChromaKey> keys = clip.chromaKeys == null ? new ArrayList<>() : clip.chromaKeys;
@@ -325,7 +352,7 @@ final class BackgroundSection {
         Button add = new Button(I18n.t("+ Add"));
         add.getStyleClass().add("tool-button");
         add.setDisable(keys.size() >= ChromaKey.MAX_KEYS);
-        add.setOnAction(e -> commit(clip, "Add Chroma Key", list -> {
+        add.setOnAction(e -> commitAll(clip, "Add Chroma Key", list -> {
             if (list.size() < ChromaKey.MAX_KEYS) list.add(new ChromaKey());
         }));
         HBox header = new HBox(8, title, count, gap, add);
@@ -333,14 +360,50 @@ final class BackgroundSection {
         box.getChildren().add(header);
 
         if (keys.isEmpty()) {
-            box.getChildren().add(note("Add a chroma key, then pick the colour to remove (use the eyedropper on the preview). "
-                    + "Add more keys to remove more colours."));
+            box.getChildren().add(note(I18n.t("Add a chroma key, then pick the colour to remove (use the eyedropper on the preview). Add more keys to remove more colours.")));
         }
         for (int i = 0; i < keys.size(); i++) box.getChildren().add(card(clip, keys.get(i), i));
 
-        box.getChildren().add(note("The keys filter the clip's own picture before its colour grade and masks. Drawn by the OpenGL "
-                + "engine (the FFmpeg export skips them)."));
+        box.getChildren().add(note(I18n.t("The keys filter the clip's own picture before its colour grade and masks. Drawn by the OpenGL engine (the FFmpeg export skips them).")));
         return box;
+    }
+
+    /** "Background fill": a switch and the colour laid behind the clip, over the whole canvas. */
+    private VBox fillRow(Clip clip) {
+        Label label = new Label(I18n.t("Background fill"));
+        label.getStyleClass().add("text-muted");
+        label.setStyle("-fx-font-size: 11px;");
+        Region gap = new Region();
+        HBox.setHgrow(gap, Priority.ALWAYS);
+        ToggleButton on = new ToggleButton();
+        on.getStyleClass().add("pill-toggle");
+        final boolean differ = peers.mixed(clip, c -> c.backgroundFill == null ? "" : c.backgroundFill);
+        ClipPeers.show(on, label, differ, clip.backgroundFill != null);
+        ColorPicker picker = new ColorPicker(clip.backgroundFill == null ? Color.BLACK : Color.web(clip.backgroundFill, 1.0));
+        picker.setVisible(clip.backgroundFill != null);
+        on.setOnAction(e -> setFill(clip, on.isSelected() ? "#000000" : null));
+        picker.setOnAction(e -> {
+            Color c = picker.getValue();
+            if (c != null) setFill(clip, ChromaKey.toHex((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue()));
+        });
+        HBox row = new HBox(8, label, gap, picker, on);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return new VBox(4, row, note(I18n.t("A colour behind the clip: it fills the canvas around a smaller picture and shows through transparent parts.")));
+    }
+
+    private void setFill(Clip clip, String color) {
+        peers.each(clip, c -> {
+            final String before = c.backgroundFill;
+            if (java.util.Objects.equals(before, color)) return;
+            context.executePropertyChange("Background fill", () -> fillChanged(c, color), () -> fillChanged(c, before));
+        });
+    }
+
+    private void fillChanged(Clip clip, String color) {
+        clip.backgroundFill = color;
+        context.refreshTimelineUI();
+        context.saveProject();
+        context.updatePropertiesPaneSoon();
     }
 
     // ---- one key -------------------------------------------------------------------------------
@@ -352,37 +415,37 @@ final class BackgroundSection {
 
         ToggleButton on = new ToggleButton();
         on.getStyleClass().add("pill-toggle");
-        on.setSelected(key.enabled);
         on.setOnAction(e -> {
             final boolean value = on.isSelected();
-            commit(clip, value ? "Enable Chroma Key" : "Disable Chroma Key", list -> list.get(index).enabled = value);
+            commitAll(clip, value ? "Enable Chroma Key" : "Disable Chroma Key", list -> list.get(index).enabled = value);
         });
-        Label name = new Label("Key " + (index + 1));
+        Label name = new Label(I18n.f("Key %s", index + 1));
         name.setStyle("-fx-font-weight: bold;");
+        ClipPeers.show(on, name, peers.mixed(clip, c -> has(c, index) ? c.chromaKeys.get(index).enabled : null), key.enabled);
         Region gap = new Region();
         HBox.setHgrow(gap, Priority.ALWAYS);
         Button reset = new Button(I18n.t("Reset"));
         reset.getStyleClass().add("tool-button");
-        reset.setOnAction(e -> commitChange(clip, "Reset Chroma Key", () -> {
-            ChromaKeyframes.clearKey(clip, index); // the sliders are plain values again ...
-            List<ChromaKey> list = ChromaKey.copyAll(clip.chromaKeys);
+        reset.setOnAction(e -> peers.each(clip, c -> { if (has(c, index)) commitChange(c, "Reset Chroma Key", () -> {
+            ChromaKeyframes.clearKey(c, index); // the sliders are plain values again ...
+            List<ChromaKey> list = ChromaKey.copyAll(c.chromaKeys);
             if (list == null || index >= list.size()) return;
             ChromaKey k = list.get(index);
             k.intensity = ChromaKey.DEFAULT_INTENSITY; // ... at their defaults; the colour stays: it is what the key is for
             k.shadow = 0f;
             k.feather = 0f;
             k.cleanUpEdge = 0f;
-            clip.chromaKeys = list;
-        }));
+            c.chromaKeys = list;
+        }); }));
         Button delete = new Button(I18n.t("Remove"));
         delete.getStyleClass().add("tool-button");
-        delete.setOnAction(e -> commitChange(clip, "Remove Chroma Key", () -> {
-            List<ChromaKey> list = ChromaKey.copyAll(clip.chromaKeys);
+        delete.setOnAction(e -> peers.each(clip, c -> { if (has(c, index)) commitChange(c, "Remove Chroma Key", () -> {
+            List<ChromaKey> list = ChromaKey.copyAll(c.chromaKeys);
             if (list == null || index >= list.size()) return;
             list.remove(index);
-            clip.chromaKeys = list.isEmpty() ? null : list;
-            ChromaKeyframes.keyRemoved(clip, index); // the keys after it move down one place, and so do their keyframes
-        }));
+            c.chromaKeys = list.isEmpty() ? null : list;
+            ChromaKeyframes.keyRemoved(c, index); // the keys after it move down one place, and so do their keyframes
+        }); }));
         HBox top = new HBox(8, on, name, gap, reset, delete);
         top.setAlignment(Pos.CENTER_LEFT);
         card.getChildren().add(top);
@@ -394,14 +457,16 @@ final class BackgroundSection {
         colorLabel.setMinWidth(50);
         float[] rgb = key.rgb();
         ColorPicker picker = new ColorPicker(new Color(rgb[0], rgb[1], rgb[2], 1.0));
+        final boolean colors = peers.mixed(clip, c -> has(c, index) ? c.chromaKeys.get(index).color.toUpperCase(java.util.Locale.ROOT) : null);
+        ClipPeers.mark(colorLabel, colors);
         picker.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(picker, Priority.ALWAYS);
         picker.setOnAction(e -> {
             Color c = picker.getValue();
             if (c == null) return;
             final String hex = ChromaKey.toHex((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue());
-            if (hex.equalsIgnoreCase(key.color)) return;
-            commit(clip, "Change Chroma Key Color", list -> list.get(index).color = hex);
+            if (!colors && hex.equalsIgnoreCase(key.color)) return;
+            commitAll(clip, "Change Chroma Key Color", list -> list.get(index).color = hex);
         });
         Button eyedropper = new Button(I18n.t("Pick"));
         eyedropper.getStyleClass().add("tool-button");
@@ -412,17 +477,16 @@ final class BackgroundSection {
             Consumer<Color> take = c -> {
                 if (c == null) return;
                 final String hex = ChromaKey.toHex((float) c.getRed(), (float) c.getGreen(), (float) c.getBlue());
-                commit(clip, "Pick Chroma Key Color", list -> list.get(index).color = hex);
+                commitAll(clip, "Pick Chroma Key Color", list -> list.get(index).color = hex);
             };
             // Anywhere on the screen; the preview is the fallback where the screen can't be captured.
             String text;
             if (ScreenEyedropper.pick(take)) {
-                text = "Click any colour on the screen (Esc cancels). On macOS the app needs Screen Recording permission "
-                        + "to see other windows.";
+                text = I18n.t("Click any colour on the screen (Esc cancels). On macOS the app needs Screen Recording permission to see other windows.");
             } else if (context.pickColorFromPreview(take)) {
-                text = "The screen can't be read here: click the colour in the preview…";
+                text = I18n.t("The screen can't be read here: click the colour in the preview…");
             } else {
-                text = "Nothing to pick from: the screen and the preview aren't available.";
+                text = I18n.t("Nothing to pick from: the screen and the preview aren't available.");
             }
             hint.setText(text);
             hint.setVisible(true);
@@ -449,15 +513,17 @@ final class BackgroundSection {
         final ValueType type = ValueType.chroma(index, param);
         float shownTime = shownTime();
         float value = valueAt(clip, index, param, shownTime);
+        final java.util.function.Function<Float, String> shownText = t -> peers.text(clip, c -> has(c, index) ? String.valueOf(Math.round(valueAt(c, index, param, t))) : null);
 
         Label label = new Label(title);
         label.getStyleClass().add("text-muted");
         label.setStyle("-fx-font-size: 11px;");
-        Label number = new Label(String.valueOf(Math.round(value)));
+        Label number = new Label(shownText.apply(shownTime));
         number.setStyle("-fx-font-size: 11px;");
         number.setMinWidth(30);
         number.setAlignment(Pos.CENTER_RIGHT);
         Slider slider = new Slider(0, ChromaKey.SCALE_MAX, value);
+        slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
 
@@ -466,17 +532,17 @@ final class BackgroundSection {
         keyButton.setPadding(new Insets(4));
         keyButton.setMaxHeight(Double.MAX_VALUE);
         KeyDiamond diamond = new KeyDiamond();
-        diamond.setState(stateAt(clip, type, shownTime));
+        diamond.setState(peers.state(clip, shownTime, c -> stateAt(c, type, shownTime)));
         keyButton.setGraphic(diamond);
-        keyButton.setDisable(!playheadInside(clip, context.getCurrentTime()));
-        keyButton.setOnAction(e -> toggleKey(clip, index, param));
+        keyButton.setDisable(!peers.anyInside(clip, context.getCurrentTime()));
+        keyButton.setOnAction(e -> peers.toggleKeys(clip, context.getCurrentTime(), c -> stateAt(c, type, context.getCurrentTime()), c -> toggleKey(c, index, param)));
 
         final boolean[] fromCode = {false};
         final float[] shown = {Math.round(value)}; // what the preview was last given while dragging
         Runnable commit = () -> {
             float v = Math.round((float) slider.getValue());
             final float time = context.getCurrentTime();
-            if (Math.abs(v - valueAt(clip, index, param, time)) < 0.5f) {
+            if (peers.of(clip).stream().allMatch(c -> !has(c, index) || Math.abs(v - valueAt(c, index, param, time)) < 0.5f)) {
                 if (Math.abs(v - shown[0]) >= 0.5f) { // dragged back to where it was: the preview must follow
                     shown[0] = v;
                     showLive(clip, index, param, v);
@@ -484,18 +550,21 @@ final class BackgroundSection {
                 return;
             }
             shown[0] = v;
-            if (clip.keyframes != null && clip.keyframes.isAnimated(type)) {
-                if (!playheadInside(clip, time)) return; // a keyframe can't be placed outside the clip
-                final int fps = context.getVideoSettings().frameRate;
-                commitChange(clip, undoName, () -> clip.keyframes.setKey(clip, time, type, v, fps));
-            } else {
-                commitChange(clip, undoName, () -> {
-                    List<ChromaKey> list = ChromaKey.copyAll(clip.chromaKeys);
-                    if (list == null || index >= list.size()) return;
-                    list.get(index).set(param, v);
-                    clip.chromaKeys = list;
-                });
-            }
+            peers.each(clip, c -> {
+                if (!has(c, index) || Math.abs(v - valueAt(c, index, param, time)) < 0.5f) return;
+                if (c.keyframes != null && c.keyframes.isAnimated(type)) {
+                    if (!playheadInside(c, time)) return; // a keyframe can't be placed outside the clip
+                    final int fps = context.getVideoSettings().frameRate;
+                    commitChange(c, undoName, () -> c.keyframes.setKey(c, time, type, v, fps));
+                } else {
+                    commitChange(c, undoName, () -> {
+                        List<ChromaKey> list = ChromaKey.copyAll(c.chromaKeys);
+                        if (list == null || index >= list.size()) return;
+                        list.get(index).set(param, v);
+                        c.chromaKeys = list;
+                    });
+                }
+            });
         };
         slider.valueProperty().addListener((o, was, now) -> {
             float v = Math.round(now.floatValue());
@@ -520,14 +589,15 @@ final class BackgroundSection {
             float time = shownTime();
             if (!slider.isValueChanging()) {
                 float v = valueAt(clip, index, param, time);
+                String now = shownText.apply(time);
                 fromCode[0] = true;
-                slider.setValue(v);
-                number.setText(String.valueOf(Math.round(v)));
+                slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
+                number.setText(now);
                 fromCode[0] = false;
                 shown[0] = Math.round(v);
             }
-            diamond.setState(stateAt(clip, type, time));
-            keyButton.setDisable(!playheadInside(clip, time));
+            diamond.setState(peers.state(clip, time, c -> stateAt(c, type, time)));
+            keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
         HBox row = new HBox(8, slider, number, keyButton);
@@ -624,6 +694,13 @@ final class BackgroundSection {
         });
     }
 
+    private static boolean has(Clip clip, int index) { return clip.chromaKeys != null && index < clip.chromaKeys.size(); }
+
+    /** The automatic cut-out is on (not the brush's). */
+    private static boolean isAuto(Clip clip) { return clip.removeBackground && !com.vanvatcorporation.doubleclips.helper.BackgroundCutout.isManual(clip); }
+
+    private void commitAll(Clip clip, String undoName, Consumer<List<ChromaKey>> edit) { peers.each(clip, c -> commit(c, undoName, edit)); }
+
     /** One undo step: {@code edit} changes a copy of the clip's key list, which then replaces it. */
     private void commit(Clip clip, String undoName, Consumer<List<ChromaKey>> edit) {
         commitChange(clip, undoName, () -> {
@@ -641,7 +718,7 @@ final class BackgroundSection {
     private void changed() {
         context.refreshTimelineUI();
         context.saveProject();
-        javafx.application.Platform.runLater(context::updatePropertiesPane);
+        context.updatePropertiesPaneSoon();
     }
 
     private static Label note(String text) {

@@ -40,13 +40,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.DoubleSupplier;
 
 /**
- * The editor's dockable panels - media, preview, properties in the middle row and the timeline below - the way
+ * The editor's dockable panels - media, preview, properties in a row and the timeline below or above it - the way
  * CapCut does it.
  * <ul>
  * <li>Every panel has a grip bar on top. Drag it: a ghost of the panel follows the cursor and, over the place the
- *     panel docks (the middle row, or the bottom strip for the timeline), a blue zone shows where it would land.
+ *     panel docks (the row, or the strip under or over it for the timeline), a blue zone shows where it would land.
  *     Release there to dock (or reorder) it.</li>
  * <li>Release anywhere else and the panel pops out into its own OS window - on this screen or another one - that
  *     you can move and resize freely. The other panels reflow to take the room.</li>
@@ -91,6 +92,7 @@ public final class DockManager {
     private static final class State {
         List<String> order = new ArrayList<>();                 // docked row panels, left to right
         Map<String, PanelState> panels = new LinkedHashMap<>();
+        boolean timelineOnTop;
     }
 
     /** A panel plus its grip bar. Created by {@link #addPanel} / {@link #addBottomPanel}. */
@@ -158,13 +160,15 @@ public final class DockManager {
     }
 
     private final Stage mainStage;
-    private final BorderPane mainContent;
+    /** What is under the menus: the row, and the timeline under or over it. */
+    private final BorderPane body = new BorderPane();
     private final HBox row;
     private final StackPane overlayRoot;
     private final EventHandler<KeyEvent> keyFilter;
     private final List<DockPanel> docked = new ArrayList<>();   // docked row panels, left to right
     private final List<DockPanel> panels = new ArrayList<>();   // every panel, in creation (= default) order
     private DockPanel bottomPanel;
+    private boolean timelineOnTop, dropOnTop;
     private final Region highlight = new Region();
     private final PauseTransition saveDebounce = new PauseTransition(Duration.millis(500));
     private Popup ghost;
@@ -173,15 +177,16 @@ public final class DockManager {
     private boolean closed;
 
     /**
-     * @param mainContent the editor's BorderPane: the row is its center, the timeline its bottom
+     * @param mainContent the editor's BorderPane: the row and the timeline fill its center
      * @param row         the editor's middle row the docked panels live in
      * @param overlayRoot the main window's root, where the blue drop zone is drawn
      * @param keyFilter   the editor's keyboard shortcuts, also installed on every floating window
      */
     public DockManager(Stage mainStage, BorderPane mainContent, HBox row, StackPane overlayRoot, EventHandler<KeyEvent> keyFilter) {
         this.mainStage = mainStage;
-        this.mainContent = mainContent;
         this.row = row;
+        mainContent.setCenter(body);
+        body.setCenter(row);
         this.overlayRoot = overlayRoot;
         this.keyFilter = keyFilter;
         highlight.setManaged(false);
@@ -237,7 +242,7 @@ public final class DockManager {
         return p;
     }
 
-    /** Adds the timeline slot (the editor's bottom strip). */
+    /** Adds the timeline slot (under the row, or over it once it was dragged there). */
     public DockPanel addBottomPanel(String title, Region content, double height, double minH, double maxH) {
         DockPanel p = new DockPanel(title, content, true, height, minH, maxH, false, 0);
         installGrip(p);
@@ -353,23 +358,24 @@ public final class DockManager {
         if (bottomPanel == null) return;
         clearBottomWrapper();
         DockPanel p = bottomPanel;
-        if (p.floating || p.pendingFloat) {
-            mainContent.setBottom(null);
-            return;
-        }
+        body.setTop(null);
+        body.setBottom(null);
+        if (p.floating || p.pendingFloat) return;
         p.setMinWidth(0);
         p.setPrefWidth(Region.USE_COMPUTED_SIZE);
         p.setMaxWidth(MAX);
         p.setPrefHeight(p.dockedSize);
-        PanelResizeHandle h = PanelResizeHandle.verticalAbove(p, p.minSize, p.maxSize,
-                () -> mainContent.getHeight() - 280 - PanelResizeHandle.THICKNESS).onFinished(this::requestSave);
-        mainContent.setBottom(new VBox(h, p));
+        DoubleSupplier limit = () -> body.getHeight() - 200 - PanelResizeHandle.THICKNESS;
+        if (timelineOnTop) {
+            body.setTop(new VBox(p, PanelResizeHandle.verticalBelow(p, p.minSize, p.maxSize, limit).onFinished(this::requestSave)));
+        } else {
+            body.setBottom(new VBox(PanelResizeHandle.verticalAbove(p, p.minSize, p.maxSize, limit).onFinished(this::requestSave), p));
+        }
     }
 
     /** The timeline sits in a small wrapper (strip + panel); it must let go of the panel before the panel moves. */
     private void clearBottomWrapper() {
-        Node b = mainContent.getBottom();
-        if (b instanceof Pane pane) pane.getChildren().clear();
+        for (Node n : new Node[]{body.getTop(), body.getBottom()}) if (n instanceof Pane pane) pane.getChildren().clear();
     }
 
     /** The widest a row panel may get right now: the others (and the grower's minimum) still need their room. */
@@ -408,7 +414,7 @@ public final class DockManager {
 
         Stage st = new Stage(StageStyle.UTILITY);
         if (!MAC) st.initOwner(mainStage); // on macOS an owner would pin the window to the editor's screen, see MAC
-        st.setTitle(p.title);
+        st.setTitle(I18n.t(p.title));
         Scene sc = new Scene(p, w, h);
         if (mainStage.getScene() != null) sc.getStylesheets().addAll(mainStage.getScene().getStylesheets());
         sc.addEventFilter(KeyEvent.KEY_PRESSED, keyFilter);
@@ -454,6 +460,12 @@ public final class DockManager {
         saveLayout();
     }
 
+    /** Is {@code window} one of the panels popped out of the editor? */
+    public boolean isFloating(javafx.stage.Window window) {
+        for (DockPanel p : panels) if (p.stage != null && p.stage == window) return true;
+        return false;
+    }
+
     /** Closes the floating windows (the editor is closing); their panels die with it. The layout is saved first. */
     public void shutdown() {
         if (closed) return;
@@ -479,6 +491,7 @@ public final class DockManager {
         try {
             captureSizes();
             State st = new State();
+            st.timelineOnTop = timelineOnTop;
             for (DockPanel p : docked) if (!p.dismissOnClose) st.order.add(p.title);
             for (DockPanel p : panels) {
                 if (p.dismissOnClose) continue;                          // transient panels are never remembered
@@ -516,6 +529,7 @@ public final class DockManager {
         }
         if (st == null || st.panels == null) return;
         final State saved = st;
+        timelineOnTop = st.timelineOnTop;
 
         List<DockPanel> floats = new ArrayList<>();
         for (DockPanel p : panels) {
@@ -582,6 +596,7 @@ public final class DockManager {
             p.pendingFloat = false;
             p.dockedSize = p.defaultSize;
         }
+        timelineOnTop = false;
         docked.clear();
         for (DockPanel p : panels) if (!p.bottom) docked.add(p);
         row.getChildren().clear();
@@ -643,8 +658,9 @@ public final class DockManager {
     }
 
     private void finishDrag(DockPanel p, double sx, double sy) {
-        boolean over = dropOver;
+        boolean over = dropOver, onTop = dropOnTop;
         int target = dropIndex;
+        if (over && p.bottom) timelineOnTop = onTop;
         hideHighlight();
         if (!p.floating) {
             // Where the pop-out window will go, and how big - read before the panel leaves its slot.
@@ -653,7 +669,7 @@ public final class DockManager {
             double gy = ghost != null ? ghost.getAnchorY() : sy - p.grabDY;
             hideGhost();
             if (over) {
-                if (!p.bottom) dock(p, target);   // the timeline is already in its slot
+                dock(p, target);
             } else {
                 floatPanel(p, gx, gy, w, h, true);
             }
@@ -698,7 +714,7 @@ public final class DockManager {
 
     /**
      * Works out where the panel would dock and lights it up: a middle-row panel over the row (the slot among the
-     * other docked panels), the timeline over the lower part of the editor (its bottom strip).
+     * other docked panels), the timeline over the lower or the upper part of the editor.
      */
     private void updateDropTarget(DockPanel p, double sx, double sy) {
         if (p.bottom) {
@@ -737,14 +753,17 @@ public final class DockManager {
     }
 
     private void updateBottomDropTarget(DockPanel p, double sx, double sy) {
-        Bounds mb = mainContent.localToScreen(mainContent.getBoundsInLocal());
+        Bounds mb = body.localToScreen(body.getBoundsInLocal());
         if (mb == null) { hideHighlight(); return; }
-        double zoneH = Math.max(200, Math.min(p.dockedSize, mb.getHeight() * 0.5));
-        double top = mb.getMaxY() - zoneH;
-        if (sx < mb.getMinX() || sx > mb.getMaxX() || sy < top || sy > mb.getMaxY()) {
+        double zoneH = Math.min(Math.max(200, p.dockedSize), mb.getHeight() * 0.5);
+        boolean upper = sy <= mb.getMinY() + zoneH;
+        // The grip is the timeline's own top edge: right there the drag has only begun, and it stays where it is.
+        if (!mb.contains(sx, sy) || (!upper && sy < mb.getMaxY() - zoneH - 24)) {
             hideHighlight();
             return;
         }
+        double top = upper ? mb.getMinY() : mb.getMaxY() - zoneH;
+        dropOnTop = upper;
         dropOver = true;
         dropIndex = 0;
         showHighlight(mb.getMinX(), top, mb.getWidth(), zoneH);

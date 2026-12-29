@@ -13,7 +13,6 @@
     -fx-background-color: -color-bg-inset;
     -studio-playhead: #ff375f;
     /* Soft, neutral elevation (Material 3 level 1 / iOS cards): never coloured */
-    -studio-shadow: rgba(0, 0, 0, 0.07);
     -studio-shadow-strong: rgba(0, 0, 0, 0.14);
 }
 
@@ -105,12 +104,14 @@
 /* Light: white cards with no visible edge, lifted by a soft shadow (the border is the app's own grey, so it disappears).
    Dark: the same border reads as a fine edge, which is how dark surfaces show their shape. */
 .editor-left-panel, .editor-preview-panel, .editor-right-panel, .editor-timeline {
-    -fx-background-color: -color-bg-default;
-    -fx-background-radius: 16;
+    /* The soft shadow is drawn as backgrounds a little larger than the card, NOT as an -fx-effect: an effect on a panel makes
+       JavaFX draw everything in it (the preview, the whole timeline) off screen and blur it again for every frame. */
+    -fx-background-color: rgba(0, 0, 0, 0.006), rgba(0, 0, 0, 0.008), rgba(0, 0, 0, 0.010), rgba(0, 0, 0, 0.012), rgba(0, 0, 0, 0.014), -color-bg-default;
+    -fx-background-insets: -6 -9 -12 -9, -4 -7 -10 -7, -2 -5 -8 -5, 0 -3 -6 -3, 1 -1 -4 -1, 0;
+    -fx-background-radius: 24, 22, 20, 18, 17, 16;
     -fx-border-color: -color-bg-subtle;
     -fx-border-radius: 16;
     -fx-border-width: 1;
-    -fx-effect: dropshadow(gaussian, -studio-shadow, 18, 0, 0, 3);
 }
 
 /* The bar above each panel that moves it: a small grabber instead of three dots */
@@ -578,7 +579,6 @@
 .clip-node:selected .clip-sel-border {
     -fx-stroke: white;
     -fx-stroke-width: 2;
-    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.30), 4, 0, 0, 1);
 }
 .clip-trim-handle { -fx-fill: white; -fx-arc-width: 6; -fx-arc-height: 6; }
 .clip-trim-grip { -fx-fill: rgba(0, 0, 0, 0.45); }
@@ -640,3 +640,30 @@
 .curve-point:hover {
     -fx-fill: -studio-playhead;
 }
+
+/* The mark of an AI client working on the project ("@claude is editing"): flat, no gradient. */
+.mcp-activity-chip {
+    -fx-background-color: -color-accent-subtle;
+    -fx-background-radius: 14;
+    -fx-padding: 3 12 3 4;
+}
+.mcp-activity-dot { -fx-fill: -color-accent-emphasis; }
+.mcp-activity-icon { -fx-icon-size: 14px; -fx-icon-color: white; }
+.mcp-activity-text { -fx-text-fill: -color-accent-fg; -fx-font-size: 12px; -fx-font-weight: bold; }
+.mcp-status-on { -fx-fill: #34C759; }
+.mcp-status-off { -fx-fill: -color-fg-muted; }
+/* Nothing to put back: the reset arrow steps out of the way */
+.reset-button:disabled { -fx-opacity: 0.18; }
+
+/* The Audio and Stickers tabs: titled parts, rows of community audio, square sticker tiles */
+.library-section-title { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -color-fg-default; }
+.library-hint { -fx-font-size: 11px; -fx-text-fill: -color-fg-muted; }
+.library-row { -fx-background-color: -color-bg-subtle; -fx-background-radius: 9; -fx-padding: 6 10 6 6; -fx-cursor: hand; }
+.library-row:hover { -fx-background-color: derive(-color-bg-subtle, -4%); }
+.library-row .ikonli-font-icon { -fx-icon-size: 16px; -fx-icon-color: -color-fg-muted; }
+.library-row-cover { -fx-background-color: #22a06b; -fx-background-radius: 7; -fx-min-width: 36; -fx-min-height: 36; -fx-max-width: 36; -fx-max-height: 36; }
+.library-row-cover .ikonli-font-icon { -fx-icon-color: white; }
+.sticker-tile { -fx-background-color: -color-bg-subtle; -fx-background-radius: 9; -fx-pref-width: 68; -fx-pref-height: 68; -fx-cursor: hand; }
+.sticker-tile:hover { -fx-background-color: -color-accent-subtle; }
+.sticker-tile .ikonli-font-icon { -fx-icon-size: 22px; -fx-icon-color: -color-fg-muted; }
+.emoji-tile { -fx-pref-width: 44; -fx-pref-height: 44; }

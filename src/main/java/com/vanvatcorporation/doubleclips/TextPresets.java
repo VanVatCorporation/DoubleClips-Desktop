@@ -32,17 +32,6 @@ public final class TextPresets {
         return d;
     }
 
-    private static TextStyleData animated(String id, String name, String color, String outlineColor, float outlineWidth,
-                                          String unitMode, float stagger, String order, String in, String out) {
-        TextStyleData d = look(id, name, color, outlineColor, outlineWidth);
-        d.unitMode = unitMode;
-        d.stagger = stagger;
-        d.unitOrder = "FORWARD".equals(order) ? null : order;
-        d.inAnimationId = in;
-        d.outAnimationId = out;
-        return d;
-    }
-
     /** The presets that ship with the app, in display order. A fresh copy each call. */
     public static List<TextStyleData> builtIns() {
         List<TextStyleData> list = new ArrayList<>();
@@ -73,26 +62,21 @@ public final class TextPresets {
         glow.shadowColorHex = "#FF4FD8CC";
         list.add(glow);
 
-        // Per-unit animation (OpenGL only). Each puts its animation on the clip's In / Out slots.
-        list.add(animated("pop-letters", "Pop Letters", "#FFFFFF", "#000000", 3f, "CHARACTER", 0.7f, "FORWARD", "pop-in", "fade-out"));
-        list.add(animated("typewriter", "Typewriter", "#E8F5E9", "#1B5E20", 2f, "CHARACTER", 0.9f, "FORWARD", "fade-in", null));
-        list.add(animated("drop-words", "Drop Words", "#FFD60A", "#000000", 3f, "WORD", 0.6f, "FORWARD", "drop-in", "rise-out"));
-        list.add(animated("rise-lines", "Rise Lines", "#FFFFFF", "#000000", 0f, "LINE", 0.6f, "FORWARD", "rise-in", "fade-out"));
-        list.add(animated("spin-letters", "Spin Letters", "#FF4FD8", "#6A0057", 3f, "CHARACTER", 0.6f, "CENTER_OUT", "spin-in", "fade-out"));
-        list.add(animated("shuffle", "Shuffle", "#7CE0FF", "#00334D", 3f, "CHARACTER", 0.8f, "RANDOM", "tilt-in", "fade-out"));
-
-        // Text animations that came in an installed package (read-only, like the built-ins).
+        // The looks of text animations from installed packages that have one. How a text moves is not part of a look (see TextMotion).
         for (SharedPackage.TextAnimation t : SharedPackage.textAnimations()) {
-            TextStyleData d = animated(t.id, t.name, t.colorHex != null ? t.colorHex : "#FFFFFF",
-                    t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f,
-                    "none".equals(t.unit) ? null : t.unit.toUpperCase(java.util.Locale.ROOT), t.stagger,
-                    "centerOut".equals(t.order) ? "CENTER_OUT" : t.order.toUpperCase(java.util.Locale.ROOT), t.inId, t.outId);
-            d.author = t.author;
-            list.add(d);
+            if (!t.motionOnly()) list.add(ofPackage(t));
         }
 
         for (TextStyleData d : list) d.withAndroidFields(); // both spellings + the engines each one needs
         return list;
+    }
+
+    /** The look of a package's text animation as a preset (white when it has none; not finished with {@code withAndroidFields} yet). */
+    public static TextStyleData ofPackage(SharedPackage.TextAnimation t) {
+        TextStyleData d = look(t.id, t.title(), t.colorHex != null ? t.colorHex : "#FFFFFF",
+                t.outlineColorHex != null ? t.outlineColorHex : "#000000", t.outlineWidth >= 0 ? t.outlineWidth : 0f);
+        d.author = t.author;
+        return d;
     }
 
     /** What a new text clip starts as: the "Classic" look (white, no outline). */
@@ -109,7 +93,7 @@ public final class TextPresets {
 
     /**
      * The clip's style with {@code preset}'s look put on it. Everything a preset describes is replaced (colours,
-     * bold / italic, letter spacing, outline, shadow, box, per-unit animation); the clip's own layout choices
+     * bold / italic, letter spacing, outline, shadow, box, and the per-unit animation of a saved style that has one); the clip's own layout choices
      * (alignment, line spacing, wrap) stay, and so does its font when the preset names none. The result carries
      * the preset's id / name / author.
      */
@@ -129,16 +113,18 @@ public final class TextPresets {
         out.backgroundColorHex = p.backgroundColorHex;
         out.backgroundPadding = p.backgroundPadding;
         out.backgroundRadius = p.backgroundRadius;
-        out.unitMode = p.unitMode;
-        out.stagger = p.stagger;
-        out.unitOrder = p.unitOrder;
         boolean presetHasFont = (p.fontName != null && !p.fontName.isEmpty()) || (p.fontFile != null && !p.fontFile.isEmpty());
         if (presetHasFont) {
             out.fontName = p.fontName;
             out.fontFile = p.fontFile;
         }
-        out.inAnimationId = p.inAnimationId;
-        out.outAnimationId = p.outAnimationId;
+        if (p.unitMode != null) { // a saved style that also says how the clip's In / Out animation is split; a look says nothing about it
+            out.unitMode = p.unitMode;
+            out.stagger = p.stagger;
+            out.unitOrder = p.unitOrder;
+            out.inAnimationId = p.inAnimationId;
+            out.outAnimationId = p.outAnimationId;
+        }
         out.id = p.id;
         out.name = p.name;
         out.author = p.author;
@@ -158,6 +144,6 @@ public final class TextPresets {
 
     /** What the style picker shows for a clip's style: the preset's name while the values still match it, else "Custom". */
     public static String labelOf(TextStyleData clipStyle) {
-        return clipStyle.name != null && !clipStyle.name.isEmpty() ? clipStyle.name : "Custom";
+        return clipStyle.name != null && !clipStyle.name.isEmpty() ? clipStyle.name : com.vanvatcorporation.doubleclips.i18n.I18n.t("Custom");
     }
 }

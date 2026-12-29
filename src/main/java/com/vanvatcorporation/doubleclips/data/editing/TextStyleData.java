@@ -21,6 +21,7 @@ import java.util.List;
 public class TextStyleData implements UnknownKeysHolder {
     /** Keys of this object's JSON that no field maps to (another platform's), kept across a save. See {@link UnknownKeysHolder}. */
     private transient JsonObject unknownKeys;
+
     @Override public JsonObject getUnknownKeys() { return unknownKeys; }
     @Override public void setUnknownKeys(JsonObject keys) { unknownKeys = keys; }
 

@@ -21,6 +21,19 @@ public class AppSettings {
     private final BooleanProperty previewUseProxy = new SimpleBooleanProperty();
     /** Moves and scales on the preview canvas snap to its edges / centre and to other clips (Android / iOS "Snap to guides"). */
     private final BooleanProperty snapToGuides = new SimpleBooleanProperty(true);
+    /** The tiles of the transition, effect and animation pickers play by themselves; off = the one under the mouse plays. */
+    private final BooleanProperty pickerAutoplay = new SimpleBooleanProperty(true);
+    /** The export window: true = the two cards ("Overhaul"), false = the window with the command and the log ("Legacy"). */
+    private final BooleanProperty exportOverhaul = new SimpleBooleanProperty(true);
+    /** The Overhaul export shows the frame being rendered (OpenGL engine). */
+    private final BooleanProperty exportShowsFrames = new SimpleBooleanProperty(true);
+    /** What a clip, or the edge of one being trimmed, catches on the timeline: one of {@link #CLIP_SNAPPINGS}. */
+    private final StringProperty clipSnapping = new SimpleStringProperty();
+    /** How tall the timeline's tracks are, in px. */
+    private final javafx.beans.property.IntegerProperty trackHeight = new javafx.beans.property.SimpleIntegerProperty();
+    public static final int TRACK_HEIGHT_MIN = 44, TRACK_HEIGHT_MAX = 180, TRACK_HEIGHT_DEFAULT = 70;
+    /** Nothing; the playhead with the same and the neighbouring tracks; every track's clip ends and keyframes, and the timeline's start. */
+    public static final String[] CLIP_SNAPPINGS = {"none", "near", "all"};
     private final BooleanProperty gpuPreview = new SimpleBooleanProperty();
     /** New projects copy the media they import into their own Clips folder (true, how every project has worked) or only point at the original files. */
     private final BooleanProperty importCopiesMedia = new SimpleBooleanProperty(true);
@@ -44,6 +57,16 @@ public class AppSettings {
      */
     private final BooleanProperty advancedEditing = new SimpleBooleanProperty();
 
+    /** The speed from which an export may use the nearest keyframe (see FastSpeedup); 0 = always the exact frame. */
+    public static final float DEFAULT_FAST_SPEEDUP = 30f;
+    private final javafx.beans.property.FloatProperty fastSpeedup = new javafx.beans.property.SimpleFloatProperty();
+
+    /** Auto-save: the project is written once nothing was done for {@link #getAutoSaveSeconds} after an edit (see AutoSaver). */
+    public static final float DEFAULT_AUTO_SAVE_SECONDS = 3f, MIN_AUTO_SAVE_SECONDS = 1f, MAX_AUTO_SAVE_SECONDS = 600f;
+    private final BooleanProperty autoSave = new SimpleBooleanProperty(true);
+    private final javafx.beans.property.FloatProperty autoSaveSeconds = new javafx.beans.property.SimpleFloatProperty();
+
+    private final StringProperty saveKeybind = new SimpleStringProperty();
     private final StringProperty deleteKeybind = new SimpleStringProperty();
     private final StringProperty selectAllKeybind = new SimpleStringProperty();
     private final StringProperty undoKeybind = new SimpleStringProperty();
@@ -54,6 +77,8 @@ public class AppSettings {
     private final StringProperty pasteKeybind = new SimpleStringProperty();
     private final StringProperty groupKeybind = new SimpleStringProperty();
     private final StringProperty ungroupKeybind = new SimpleStringProperty();
+    private final StringProperty prevFrameKeybind = new SimpleStringProperty();
+    private final StringProperty nextFrameKeybind = new SimpleStringProperty();
 
     private AppSettings() {
         prefs = Preferences.userNodeForPackage(AppSettings.class);
@@ -65,6 +90,11 @@ public class AppSettings {
         earlyAccessNotifications.set(prefs.getBoolean("early_access_notifications", true));
         previewUseProxy.set(prefs.getBoolean("preview_use_proxy", false));
         snapToGuides.set(prefs.getBoolean("preview_snap_guides", true));
+        pickerAutoplay.set(prefs.getBoolean("picker_autoplay", true));
+        clipSnapping.set(normalSnapping(prefs.get("clip_snapping", "near")));
+        trackHeight.set(clampTrackHeight(prefs.getInt("track_height", TRACK_HEIGHT_DEFAULT)));
+        exportOverhaul.set(!"legacy".equals(prefs.get("export_layout", "overhaul")));
+        exportShowsFrames.set(prefs.getBoolean("export_show_frames", true));
         gpuPreview.set(prefs.getBoolean("gpu_preview", true));
         importCopiesMedia.set(prefs.getBoolean("import_copies_media", true));
         previewHardwareDecode.set(prefs.getBoolean("preview_hw_decode", false));
@@ -72,6 +102,10 @@ public class AppSettings {
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
         advancedEditing.set(prefs.getBoolean("advanced_editing", false));
         com.vanvatcorporation.doubleclips.Formulas.enabled = advancedEditing.get();
+        fastSpeedup.set(clampFastSpeedup(prefs.getFloat("fast_speedup", DEFAULT_FAST_SPEEDUP)));
+        autoSave.set(prefs.getBoolean("auto_save", true));
+        autoSaveSeconds.set(clampAutoSaveSeconds(prefs.getFloat("auto_save_seconds", DEFAULT_AUTO_SAVE_SECONDS)));
+        saveKeybind.set(prefs.get("save_keybind", "Shortcut+S"));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
         selectAllKeybind.set(prefs.get("select_all_keybind", "Shortcut+A"));
         undoKeybind.set(prefs.get("undo_keybind", "Shortcut+Z"));
@@ -82,6 +116,8 @@ public class AppSettings {
         pasteKeybind.set(prefs.get("paste_keybind", "Shortcut+V"));
         groupKeybind.set(prefs.get("group_keybind", "Shortcut+G"));
         ungroupKeybind.set(prefs.get("ungroup_keybind", "Shortcut+Shift+G"));
+        prevFrameKeybind.set(prefs.get("prev_frame_keybind", "LEFT"));
+        nextFrameKeybind.set(prefs.get("next_frame_keybind", "RIGHT"));
 
         // Save on change
         themeMode.addListener((obs, oldVal, newVal) -> prefs.put("theme_mode", newVal));
@@ -90,6 +126,11 @@ public class AppSettings {
         earlyAccessNotifications.addListener((obs, oldVal, newVal) -> prefs.putBoolean("early_access_notifications", newVal));
         previewUseProxy.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_use_proxy", newVal));
         snapToGuides.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_snap_guides", newVal));
+        pickerAutoplay.addListener((obs, oldVal, newVal) -> prefs.putBoolean("picker_autoplay", newVal));
+        clipSnapping.addListener((obs, oldVal, newVal) -> prefs.put("clip_snapping", newVal));
+        trackHeight.addListener((obs, oldVal, newVal) -> prefs.putInt("track_height", newVal.intValue()));
+        exportOverhaul.addListener((obs, oldVal, newVal) -> prefs.put("export_layout", newVal ? "overhaul" : "legacy"));
+        exportShowsFrames.addListener((obs, oldVal, newVal) -> prefs.putBoolean("export_show_frames", newVal));
         gpuPreview.addListener((obs, oldVal, newVal) -> prefs.putBoolean("gpu_preview", newVal));
         importCopiesMedia.addListener((obs, oldVal, newVal) -> prefs.putBoolean("import_copies_media", newVal));
         previewHardwareDecode.addListener((obs, oldVal, newVal) -> prefs.putBoolean("preview_hw_decode", newVal));
@@ -99,6 +140,12 @@ public class AppSettings {
             prefs.putBoolean("advanced_editing", newVal);
             com.vanvatcorporation.doubleclips.Formulas.enabled = newVal;
         });
+        edgeScrollSpeed.set(clampEdgeScrollSpeed(prefs.getInt("edge_scroll_speed", DEFAULT_EDGE_SCROLL_SPEED)));
+        edgeScrollSpeed.addListener((obs, oldVal, newVal) -> prefs.putInt("edge_scroll_speed", newVal.intValue()));
+        fastSpeedup.addListener((obs, oldVal, newVal) -> prefs.putFloat("fast_speedup", newVal.floatValue()));
+        autoSave.addListener((obs, oldVal, newVal) -> prefs.putBoolean("auto_save", newVal));
+        autoSaveSeconds.addListener((obs, oldVal, newVal) -> prefs.putFloat("auto_save_seconds", newVal.floatValue()));
+        saveKeybind.addListener((obs, oldVal, newVal) -> prefs.put("save_keybind", newVal));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
         selectAllKeybind.addListener((obs, oldVal, newVal) -> prefs.put("select_all_keybind", newVal));
         undoKeybind.addListener((obs, oldVal, newVal) -> prefs.put("undo_keybind", newVal));
@@ -109,6 +156,8 @@ public class AppSettings {
         pasteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("paste_keybind", newVal));
         groupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("group_keybind", newVal));
         ungroupKeybind.addListener((obs, oldVal, newVal) -> prefs.put("ungroup_keybind", newVal));
+        prevFrameKeybind.addListener((obs, oldVal, newVal) -> prefs.put("prev_frame_keybind", newVal));
+        nextFrameKeybind.addListener((obs, oldVal, newVal) -> prefs.put("next_frame_keybind", newVal));
     }
 
     public static AppSettings getInstance() {
@@ -147,6 +196,20 @@ public class AppSettings {
     public BooleanProperty earlyAccessNotificationsProperty() { return earlyAccessNotifications; }
     
     public boolean isPreviewUseProxy() { return previewUseProxy.get(); }
+    public boolean isPickerAutoplay() { return pickerAutoplay.get(); }
+    public void setPickerAutoplay(boolean value) { pickerAutoplay.set(value); }
+    public boolean isExportOverhaul() { return exportOverhaul.get(); }
+    public void setExportOverhaul(boolean value) { exportOverhaul.set(value); }
+    public boolean isExportShowsFrames() { return exportShowsFrames.get(); }
+    public void setExportShowsFrames(boolean value) { exportShowsFrames.set(value); }
+    private static int clampTrackHeight(int v) { return Math.max(TRACK_HEIGHT_MIN, Math.min(TRACK_HEIGHT_MAX, v)); }
+    public int getTrackHeight() { return trackHeight.get(); }
+    public void setTrackHeight(int px) { trackHeight.set(clampTrackHeight(px)); }
+    public javafx.beans.property.ReadOnlyIntegerProperty trackHeightProperty() { return trackHeight; }
+
+    public String getClipSnapping() { return clipSnapping.get(); }
+    public void setClipSnapping(String value) { clipSnapping.set(normalSnapping(value)); }
+    private static String normalSnapping(String value) { return "none".equals(value) || "all".equals(value) ? value : "near"; }
     public boolean isSnapToGuides() { return snapToGuides.get(); }
     public void setSnapToGuides(boolean value) { snapToGuides.set(value); }
     public void setPreviewUseProxy(boolean value) { previewUseProxy.set(value); }
@@ -215,6 +278,23 @@ public class AppSettings {
     public void setDefaultClipDuration(float value) { defaultClipDuration.set(clampDuration(value)); }
     public javafx.beans.property.FloatProperty defaultClipDurationProperty() { return defaultClipDuration; }
 
+    /** How fast the timeline scrolls while something is held at its edge, in percent of the normal speed. */
+    public static final int DEFAULT_EDGE_SCROLL_SPEED = 100, MIN_EDGE_SCROLL_SPEED = 25, MAX_EDGE_SCROLL_SPEED = 300;
+    private final javafx.beans.property.IntegerProperty edgeScrollSpeed = new javafx.beans.property.SimpleIntegerProperty(DEFAULT_EDGE_SCROLL_SPEED);
+    public int getEdgeScrollSpeed() { return edgeScrollSpeed.get(); }
+    public void setEdgeScrollSpeed(int percent) { edgeScrollSpeed.set(clampEdgeScrollSpeed(percent)); }
+    /** To the nearest step the slider offers. */
+    public static int clampEdgeScrollSpeed(int percent) {
+        return Math.max(MIN_EDGE_SCROLL_SPEED, Math.min(MAX_EDGE_SCROLL_SPEED, Math.round(percent / 25f) * 25));
+    }
+
+    public float getFastSpeedup() { return fastSpeedup.get(); }
+    public void setFastSpeedup(float value) { fastSpeedup.set(clampFastSpeedup(value)); }
+    public static float clampFastSpeedup(float v) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return DEFAULT_FAST_SPEEDUP;
+        return v <= 0 ? 0 : Math.max(1f, Math.min(10000f, v));
+    }
+
     public String getDeleteKeybind() { return deleteKeybind.get(); }
     public void setDeleteKeybind(String value) { deleteKeybind.set(value); }
     public StringProperty deleteKeybindProperty() { return deleteKeybind; }
@@ -222,6 +302,18 @@ public class AppSettings {
     public String getSelectAllKeybind() { return selectAllKeybind.get(); }
     public void setSelectAllKeybind(String value) { selectAllKeybind.set(value); }
     public StringProperty selectAllKeybindProperty() { return selectAllKeybind; }
+
+    public boolean isAutoSave() { return autoSave.get(); }
+    public BooleanProperty autoSaveProperty() { return autoSave; }
+    public float getAutoSaveSeconds() { return autoSaveSeconds.get(); }
+    public void setAutoSaveSeconds(float value) { autoSaveSeconds.set(clampAutoSaveSeconds(value)); }
+    public javafx.beans.property.FloatProperty autoSaveSecondsProperty() { return autoSaveSeconds; }
+    public static float clampAutoSaveSeconds(float v) {
+        return Float.isNaN(v) ? DEFAULT_AUTO_SAVE_SECONDS : Math.max(MIN_AUTO_SAVE_SECONDS, Math.min(MAX_AUTO_SAVE_SECONDS, v));
+    }
+
+    public String getSaveKeybind() { return saveKeybind.get(); }
+    public StringProperty saveKeybindProperty() { return saveKeybind; }
 
     public String getUndoKeybind() { return undoKeybind.get(); }
     public void setUndoKeybind(String value) { undoKeybind.set(value); }
@@ -254,4 +346,14 @@ public class AppSettings {
     public String getUngroupKeybind() { return ungroupKeybind.get(); }
     public void setUngroupKeybind(String value) { ungroupKeybind.set(value); }
     public StringProperty ungroupKeybindProperty() { return ungroupKeybind; }
+
+    /** Moves the playhead one frame back (the transport's "Previous frame" button). */
+    public String getPrevFrameKeybind() { return prevFrameKeybind.get(); }
+    public void setPrevFrameKeybind(String value) { prevFrameKeybind.set(value); }
+    public StringProperty prevFrameKeybindProperty() { return prevFrameKeybind; }
+
+    /** Moves the playhead one frame on (the transport's "Next frame" button). */
+    public String getNextFrameKeybind() { return nextFrameKeybind.get(); }
+    public void setNextFrameKeybind(String value) { nextFrameKeybind.set(value); }
+    public StringProperty nextFrameKeybindProperty() { return nextFrameKeybind; }
 }

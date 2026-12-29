@@ -4,10 +4,10 @@ import java.util.Objects;
 
 /** Which list of templates a screen shows. */
 public final class TemplateFeedSource {
-    public enum Kind { FEED, SEARCH, LIKED, BOOKMARKED, MINE }
+    public enum Kind { FEED, SEARCH, LIKED, BOOKMARKED, MINE, AUTHOR }
 
     public final Kind kind;
-    /** Only for SEARCH. */
+    /** The words of a SEARCH, the username of an AUTHOR. */
     public final String query;
 
     private TemplateFeedSource(Kind kind, String query) {
@@ -24,6 +24,8 @@ public final class TemplateFeedSource {
     public static TemplateFeedSource bookmarked() { return new TemplateFeedSource(Kind.BOOKMARKED, null); }
     /** The templates the signed-in account posted itself (Profile -> My Templates), newest first. */
     public static TemplateFeedSource mine() { return new TemplateFeedSource(Kind.MINE, null); }
+    /** The templates of one creator (their page), newest first. */
+    public static TemplateFeedSource author(String username) { return new TemplateFeedSource(Kind.AUTHOR, username); }
 
     @Override public boolean equals(Object o) {
         if (this == o) return true;

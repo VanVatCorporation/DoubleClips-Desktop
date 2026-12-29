@@ -130,6 +130,43 @@ public class Timeline implements Serializable, UnknownKeysHolder {
         return null;
     }
 
+    private static final java.security.SecureRandom ID_RANDOM = new java.security.SecureRandom();
+    private static final String ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+    /** A short random id, e.g. "k7f3q2x9": 8 letters / digits, no look-alikes. */
+    public static String newId() {
+        StringBuilder b = new StringBuilder(8);
+        for (int i = 0; i < 8; i++) b.append(ID_ALPHABET.charAt(ID_RANDOM.nextInt(ID_ALPHABET.length())));
+        return b.toString();
+    }
+
+    /**
+     * Gives every track and clip an id when it has none, and a new one to a clip / track whose id is already taken earlier in the
+     * timeline (a clone pasted from a file, or a clip another platform copied together with its key). Cheap; called on every save.
+     *
+     * @return true when something was assigned
+     */
+    public boolean ensureIds() {
+        boolean changed = false;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Track track : tracks) {
+            if (track.uid == null || track.uid.isEmpty() || !seen.add(track.uid)) {
+                do { track.uid = newId(); } while (!seen.add(track.uid));
+                changed = true;
+            }
+        }
+        for (Track track : tracks) {
+            if (track.clips == null) continue;
+            for (Clip clip : track.clips) {
+                if (clip.uid == null || clip.uid.isEmpty() || !seen.add(clip.uid)) {
+                    do { clip.uid = newId(); } while (!seen.add(clip.uid));
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
     public void prepareAfterLoad() {
         reloadTrackIndex();
         for (Track track : tracks) {
@@ -138,6 +175,7 @@ public class Timeline implements Serializable, UnknownKeysHolder {
                 clip.filterNullAfterLoad();
             }
         }
+        ensureIds();
     }
 
     public int getAllClipCount() {

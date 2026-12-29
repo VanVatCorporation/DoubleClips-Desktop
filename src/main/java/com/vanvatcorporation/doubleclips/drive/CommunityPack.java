@@ -1,5 +1,7 @@
 package com.vanvatcorporation.doubleclips.drive;
 
+
+import com.vanvatcorporation.doubleclips.i18n.I18n;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -11,8 +13,12 @@ import java.util.List;
 /**
  * A pack: a curated list of community assets by one person. The list cards carry the counts and up to 4 cover pictures; the
  * detail also carries {@link #items} (the assets shown right now). My own packs carry {@link #assetIds} and a {@link #state}.
+ * The screens call it a "collection"; "pack" is its name in the API.
  */
 public final class CommunityPack {
+    /** Listed and searchable / only by its link / only its owner. */
+    public static final String PUBLIC = "public", UNLISTED = "unlisted", PRIVATE = "private";
+
     public final String id;
     public final String title;
     public final String description;
@@ -31,11 +37,17 @@ public final class CommunityPack {
     public final List<String> assetIds;
     /** "public" or "review" (my packs only; null otherwise). */
     public final String state;
+    /** {@link #PUBLIC}, {@link #UNLISTED} or {@link #PRIVATE}. */
+    public final String visibility;
+    /** The web page that opens it; null for a private one. */
+    public final String shareUrl;
+    /** I made it (known only when it was opened signed in). */
+    public final boolean mine;
 
     private CommunityPack(DriveClient drive, JsonObject o) {
         id = DriveJson.str(o, "id");
         String t = DriveJson.str(o, "title");
-        title = t == null || t.trim().isEmpty() ? "Untitled" : t.trim();
+        title = t == null || t.trim().isEmpty() ? I18n.t("Untitled") : t.trim();
         description = DriveJson.str(o, "description");
         tags = Collections.unmodifiableList(DriveJson.strings(o, "tags"));
         ownerName = DriveJson.str(o, "ownerName");
@@ -65,12 +77,31 @@ public final class CommunityPack {
         items = Collections.unmodifiableList(list);
         assetIds = Collections.unmodifiableList(DriveJson.strings(o, "assetIds"));
         state = DriveJson.str(o, "state");
+        String v = DriveJson.str(o, "visibility");
+        visibility = PRIVATE.equals(v) || UNLISTED.equals(v) ? v : PUBLIC;
+        shareUrl = DriveJson.str(o, "shareUrl");
+        JsonElement own = o.get("mine");
+        mine = own != null && own.isJsonPrimitive() && own.getAsBoolean();
     }
 
     static CommunityPack fromJson(DriveClient drive, JsonObject o) throws DriveError {
         CommunityPack p = new CommunityPack(drive, o);
-        if (p.id == null || p.id.isEmpty()) throw new DriveError(0, "bad_answer", "The server's answer has no pack id.");
+        if (p.id == null || p.id.isEmpty()) throw new DriveError(0, "bad_answer", I18n.t("The server's answer has no pack id."));
         return p;
+    }
+
+    /** Whether an asset of this kind can be in a collection. */
+    public static boolean holds(AssetKind kind) {
+        return kind == AssetKind.VIDEO || kind == AssetKind.IMAGE || kind == AssetKind.AUDIO || kind == AssetKind.FOLDER;
+    }
+
+    private static final java.util.regex.Pattern LINK = java.util.regex.Pattern.compile(
+            "^(?:https?://)?openeditz\\.vanvatcorp\\.com/collections/([0-9a-fA-F-]{36})/?(?:[?#].*)?$");
+
+    /** The id in a collection's link, or null when the text is not such a link. */
+    public static String idFromLink(String text) {
+        java.util.regex.Matcher m = LINK.matcher(text == null ? "" : text.trim());
+        return m.matches() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : null;
     }
 
     @Override public boolean equals(Object other) { return other instanceof CommunityPack && ((CommunityPack) other).id.equals(id); }
