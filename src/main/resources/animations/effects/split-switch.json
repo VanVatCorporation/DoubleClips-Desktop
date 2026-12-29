@@ -1,0 +1,1 @@
+{"schema":1,"id":"split-switch","name":"Split Switch","names":{"vi":"Đổi khung nhịp"},"description":"Six small copies and two wide ones take turns.","period":1.07,"channels":{"tile.cols":{"kind":"knots","interp":"linear","points":[[0.0,3],[0.4995,3],[0.5,1],[1.0,1]]},"tile.rows":{"kind":"constant","value":2}}}

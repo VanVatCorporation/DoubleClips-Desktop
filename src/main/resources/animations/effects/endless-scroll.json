@@ -1,0 +1,1 @@
+{"schema":1,"id":"endless-scroll","name":"Endless Scroll","names":{"vi":"Cuộn vô tận"},"description":"The picture runs sideways for ever, one copy after another.","period":3.3,"channels":{"grid.slide":{"kind":"knots","interp":"linear","points":[[0,0],[1,-1]]},"grid.gap":{"kind":"constant","value":0}}}
