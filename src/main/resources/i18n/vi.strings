@@ -1247,7 +1247,10 @@
 "Loading collections…" = "Đang tải bộ sưu tập…";
 "No collections here yet." = "Chưa có bộ sưu tập nào.";
 "Nothing in this collection is shown right now." = "Hiện chưa có gì trong bộ sưu tập này được hiển thị.";
-"Comments are turned off for this collection." = "Bộ sưu tập này đã tắt bình luận.";
+"“%s” is already in this project. Update adds the assets that are missing; the files you have stay as they are." = "“%s” đã có trong dự án này. Cập nhật sẽ thêm các tài nguyên còn thiếu; các tệp bạn đang có được giữ nguyên.";
+"“%s” is up to date in this project." = "“%s” trong dự án này đã đầy đủ.";
+"Update" = "Cập nhật";
+"Skip" = "Bỏ qua";
 "Report collection" = "Báo cáo bộ sưu tập";
 "Delete this collection? Its hearts, saves and comments go with it." = "Xóa bộ sưu tập này? Lượt thích, lượt lưu và bình luận sẽ mất theo.";
 "Which project should get this collection?" = "Dự án nào sẽ nhận bộ sưu tập này?";
