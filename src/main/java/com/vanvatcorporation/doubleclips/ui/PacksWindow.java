@@ -1,6 +1,8 @@
 package com.vanvatcorporation.doubleclips.ui;
 
 import com.vanvatcorporation.doubleclips.AssetLibrary;
+import com.vanvatcorporation.doubleclips.CollectionFolder;
+import com.vanvatcorporation.doubleclips.ProjectLibrary;
 import com.vanvatcorporation.doubleclips.data.ProjectData;
 import com.vanvatcorporation.doubleclips.data.ProjectRepository;
 import com.vanvatcorporation.doubleclips.drive.AssetKind;
@@ -369,10 +371,8 @@ public final class PacksWindow extends Stage {
             for (Button b : new Button[]{heartButton, bookmarkButton, commentsButton}) b.getStyleClass().add("button-transparent");
             heartButton.setOnAction(e -> toggle(true));
             bookmarkButton.setOnAction(e -> toggle(false));
-            commentsButton.setOnAction(e -> {
-                if (!pack.commentsEnabled) { showNotice(I18n.t("Comments are turned off for this collection.")); return; }
-                AssetCommentsWindow.showPack(pack.id, pack.title, pack.ownerName, this);
-            });
+            // turned off or not: the comments that are there stay readable, the comments window takes no new ones
+            commentsButton.setOnAction(e -> AssetCommentsWindow.showPack(pack.id, pack.title, pack.ownerName, this));
             drawSocial();
             // nobody else can see a private collection: nothing to like, save or discuss
             if (!CommunityPack.PRIVATE.equals(pack.visibility)) body.getChildren().add(new HBox(6, heartButton, bookmarkButton, commentsButton));
@@ -419,6 +419,14 @@ public final class PacksWindow extends Stage {
                 row.setStyle("-fx-cursor: hand;");
                 row.setOnMouseClicked(e -> AssetDetailWindow.show(a, target, this));
                 body.getChildren().add(row);
+            }
+            if (loaded) for (String id : pack.assetIds) {      // only its owner gets the ids of assets that were taken down
+                if (pack.items.stream().anyMatch(a -> a.id.equals(id))) continue;
+                Label gone = new Label(I18n.t("Asset not shown right now"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignE.EYE_OFF_OUTLINE));
+                gone.setStyle("-fx-text-fill: -color-fg-muted;");
+                gone.setGraphicTextGap(24);
+                gone.setPadding(new Insets(12, 14, 12, 14));
+                body.getChildren().add(gone);
             }
         }
 
@@ -581,11 +589,35 @@ public final class PacksWindow extends Stage {
             return answer.isPresent() && answer.get() == ButtonType.OK ? box.getValue() : null;
         }
 
+        private boolean confirmUpdate() {
+            ButtonType update = new ButtonType(I18n.t("Update"), javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+            ButtonType skip = new ButtonType(I18n.t("Skip"), javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+            Dialog<ButtonType> d = new Dialog<>();
+            d.initOwner(this);
+            d.setTitle(I18n.t("Add to project"));
+            Label text = new Label(I18n.f("“%s” is already in this project. Update adds the assets that are missing; the files you have stay as they are.", pack.title));
+            text.setWrapText(true);
+            text.setPrefWidth(380);
+            d.getDialogPane().setContent(text);
+            d.getDialogPane().getButtonTypes().addAll(update, skip);
+            return d.showAndWait().orElse(skip) == update;
+        }
+
+        /**
+         * Downloads every asset, one after the other, into Clips/&lt;pack&gt;/&lt;asset name_author&gt;/. In a project that has the pack only
+         * those that are not there yet; nothing in its folder is changed or removed.
+         */
         private void addToProject() {
             if (busy) return;
             if (!DoubleClipsDrive.hasSession()) { showNotice(I18n.t("Sign in from the Profile tab to do this.")); return; }
             ProjectData project = target != null ? target.project() : pickProject();
             if (project == null) return;
+            // one that is in the project already is updated or left alone, whatever the user says
+            final CollectionFolder before = CollectionFolder.find(ProjectLibrary.clipsDirectory(project.getProjectPath()), pack.id);
+            if (before != null && !confirmUpdate()) return;
+            final List<CommunityAsset> todo = new ArrayList<>();
+            for (CommunityAsset a : pack.items) if (before == null || !before.has(a.id)) todo.add(a);
+            if (todo.isEmpty()) { showNotice(I18n.f("“%s” is up to date in this project.", pack.title)); return; }
             busy = true;
             addButton.setDisable(true);
             showNotice(null);
@@ -595,14 +627,16 @@ public final class PacksWindow extends Stage {
             final CommunityPack p = pack;
             Thread t = new Thread(() -> {
                 try {
-                    String root = AssetLibrary.beginFolder(project, cleanName(p.title, "Pack"));
+                    CollectionFolder into = before != null ? before : CollectionFolder.create(ProjectLibrary.clipsDirectory(project.getProjectPath()),
+                            AssetLibrary.beginFolder(project, cleanName(p.title, "Pack")), p.id);
+                    String root = into.root;
                     int added = 0;
-                    final int total = p.items.size();
+                    final int total = todo.size();
                     for (int i = 0; i < total; i++) {
                         if (cancel.get()) throw new CancellationException();
-                        CommunityAsset a = p.items.get(i);
+                        CommunityAsset a = todo.get(i);
                         progress.post(I18n.f("Downloading %s", a.title), (double) i / total);
-                        String dir = cleanName(a.title, "Asset") + "_" + cleanName(a.ownerName, "unknown");
+                        String dir = into.folderFor(a.id, ProjectLibrary.safeFileName(cleanName(a.title, "Asset") + "_" + cleanName(a.ownerName, "unknown")));
                         if (a.kind == AssetKind.FOLDER) {
                             AssetsClient.FolderTree tree = DoubleClipsDrive.assets.tree(a);
                             AssetLibrary.addFolderDir(project, root, dir);
@@ -610,6 +644,7 @@ public final class PacksWindow extends Stage {
                             for (AssetsClient.FolderEntry e : tree.items) {
                                 if (cancel.get()) throw new CancellationException();
                                 if (e.isFolder) { AssetLibrary.addFolderDir(project, root, dir + "/" + e.path); continue; }
+                                if (into.hasFile(dir + "/" + AssetLibrary.safePath(e.path), e.size)) continue;
                                 File file = DoubleClipsDrive.assets.downloadEntry(a, e, first, null, cancel);
                                 first = false;
                                 AssetLibrary.addFolderFile(project, root, dir + "/" + e.path, file);
@@ -625,8 +660,9 @@ public final class PacksWindow extends Stage {
                             file.delete();
                             added++;
                         }
+                        into.added(a.id, dir);
                     }
-                    try { DoubleClipsDrive.assets.packAdded(p.id); } catch (IOException | RuntimeException ignored) { /* best effort */ }
+                    if (before == null) try { DoubleClipsDrive.assets.packAdded(p.id); } catch (IOException | RuntimeException ignored) { /* best effort */ }
                     final int count = added;
                     final String folder = root;
                     Platform.runLater(() -> {

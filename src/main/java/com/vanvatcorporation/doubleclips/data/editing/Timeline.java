@@ -19,6 +19,10 @@ public class Timeline implements Serializable, UnknownKeysHolder {
     @Expose
     public float duration;
 
+    /** Trigger markers the user put on the timeline (Advanced editing), see {@link com.vanvatcorporation.doubleclips.Triggers}; null = none. */
+    @Expose
+    public List<com.vanvatcorporation.doubleclips.Triggers.Marker> triggers;
+
     public void addTrack(Track track) {
         track.timelineIndex = tracks.size();
         tracks.add(track);

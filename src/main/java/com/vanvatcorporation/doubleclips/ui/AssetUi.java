@@ -24,6 +24,7 @@ final class AssetUi {
             case PRESET: return org.kordamp.ikonli.materialdesign2.MaterialDesignB.BOOKMARK_OUTLINE;
             case FOLDER: return MaterialDesignF.FOLDER;
             case COLLECTION: return MaterialDesignP.PLAYLIST_PLAY;
+            case SCRIPT: return MaterialDesignF.FUNCTION_VARIANT;
             default: return MaterialDesignF.FOLDER;
         }
     }

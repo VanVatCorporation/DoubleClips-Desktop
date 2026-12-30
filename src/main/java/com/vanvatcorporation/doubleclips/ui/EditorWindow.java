@@ -800,6 +800,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         shownHeight = videoSettings.videoHeight;
         shownFrameRate = videoSettings.frameRate;
         shownStretch = videoSettings.isStretchToFull();
+        if (videoSettings.frameRate > 0) com.vanvatcorporation.doubleclips.Formulas.fps = videoSettings.frameRate;   // the "frame" and "fps" of formulas
     }
     private final java.util.List<Runnable> savedListeners = new java.util.ArrayList<>();
     private boolean mouseHeld;
@@ -2623,6 +2624,25 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     throws com.vanvatcorporation.doubleclips.AssetLibrary.InstallException {
                 return addAssetFile(file, kind);
             }
+            @Override public String scriptClipName() { return selectedClip == null ? null : selectedClip.getClipName(); }
+            @Override public String applyScript(com.vanvatcorporation.doubleclips.ScriptAsset script)
+                    throws com.vanvatcorporation.doubleclips.AssetLibrary.InstallException {
+                final Clip clip = selectedClip;
+                if (clip == null) throw new com.vanvatcorporation.doubleclips.AssetLibrary.InstallException(I18n.t("Select a clip first."));
+                final java.util.Map<String, String> before = clip.formulas == null ? null : new java.util.LinkedHashMap<>(clip.formulas);
+                final java.util.Map<String, String> after = before == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(before);
+                after.putAll(script.formulas);
+                executePropertyChange("Apply script", () -> {
+                    clip.formulas = new java.util.LinkedHashMap<>(after);
+                    refreshTimelineUI();
+                    saveProject();
+                }, () -> {
+                    clip.formulas = before == null ? null : new java.util.LinkedHashMap<>(before);
+                    refreshTimelineUI();
+                    saveProject();
+                });
+                return I18n.f("Script \u201c%s\u201d applied. Find its formulas under the clip's properties (f(x)).", script.name);
+            }
         };
     }
 
@@ -4015,6 +4035,19 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         textTool.setTooltip(new Tooltip(I18n.t("Add Text Clip")));
         textTool.setOnAction(e -> handleAddText());
 
+        // Advanced editing (experimental): only there while the setting is on
+        Button scriptTool = buildToolBtn(MaterialDesignF.FUNCTION_VARIANT);
+        scriptTool.setTooltip(new Tooltip(I18n.t("Add Script Clip (experimental)")));
+        scriptTool.setOnAction(e -> handleAddScript());
+        scriptTool.visibleProperty().bind(com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().advancedEditingProperty());
+        scriptTool.managedProperty().bind(scriptTool.visibleProperty());
+
+        Button markerTool = buildToolBtn(MaterialDesignF.FLAG_OUTLINE);
+        markerTool.setTooltip(new Tooltip(I18n.t("Add or remove a trigger marker at the playhead (experimental)")));
+        markerTool.setOnAction(e -> toggleTriggerMarker());
+        markerTool.visibleProperty().bind(scriptTool.visibleProperty());
+        markerTool.managedProperty().bind(markerTool.visibleProperty());
+
         Button micBtn = buildToolBtn(MaterialDesignM.MICROPHONE);
         micBtn.setTooltip(new Tooltip(I18n.t("Voiceover")));
         micBtn.setOnAction(e -> openVoiceover());
@@ -4036,7 +4069,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         toolbar.getChildren().addAll(selectTool, sliceTool, detachTool, toolDivider(),
                 trimLeft, trimRight, deleteTool, toolDivider(),
                 groupTool, ungroupTool, toolDivider(),
-                textTool, toolDivider(),
+                textTool, scriptTool, markerTool, toolDivider(),
                 keyframeBtn, clearKfBtn,
                 toolSpacer, micBtn, previewOptionsBtn, toolDivider(), zoomOutBtn, zoomSlider, zoomInBtn);
 
@@ -4081,7 +4114,13 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         VBox.setVgrow(trackHeadersScrollPane, Priority.ALWAYS);
         sidebarTop.setMinHeight(Region.USE_PREF_SIZE);     // tall tracks squeezed it: the headers slid up beside their rows
-        trackSidebar.getChildren().addAll(sidebarTop, trackHeadersScrollPane);
+        // Beside the trigger markers' strip, so the headers stay beside their rows
+        Region besideTriggers = new Region();
+        besideTriggers.setMinHeight(TriggerStrip.HEIGHT);
+        besideTriggers.setPrefHeight(TriggerStrip.HEIGHT);
+        besideTriggers.visibleProperty().bind(com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().advancedEditingProperty());
+        besideTriggers.managedProperty().bind(besideTriggers.visibleProperty());
+        trackSidebar.getChildren().addAll(besideTriggers, sidebarTop, trackHeadersScrollPane);
 
         // Right: ruler + scrollable tracks
         VBox rulerAndTracks = new VBox(0);
@@ -4252,6 +4291,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             updatePlayheadPosition();
             syncVirtualizedClips();
             placeRulerMarks();
+            placeTriggers();
             scheduleVisibleThumbnailRefresh();
         });
 
@@ -4260,6 +4300,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             updatePlayheadPosition();
             syncVirtualizedClips();
             placeRulerMarks();
+            placeTriggers();
             scheduleVisibleThumbnailRefresh();
         });
 
@@ -4297,7 +4338,10 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         rulerClip.widthProperty().bind(rulerWithCap.widthProperty());
         rulerClip.heightProperty().bind(rulerWithCap.heightProperty());
         rulerWithCap.setClip(rulerClip);
-        rulerAndTracks.getChildren().addAll(rulerWithCap, tracksWithPlayhead);
+        triggerStrip = new TriggerStrip(this::seekFromTransport);
+        triggerStrip.visibleProperty().bind(com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().advancedEditingProperty());
+        triggerStrip.managedProperty().bind(triggerStrip.visibleProperty());
+        rulerAndTracks.getChildren().addAll(triggerStrip, rulerWithCap, tracksWithPlayhead);
 
         // Sync Ruler and Tracks scrolling
         rulerScrollPane.hvalueProperty().bindBidirectional(tracksScrollPane.hvalueProperty());
@@ -4715,6 +4759,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         ruler.setPrefWidth(width);
         ruler.setPrefHeight(30);
         placeRulerMarks();
+        placeTriggers();
         if (rulerReady) return;   // the gestures below are set once
         rulerReady = true;
 
@@ -5038,6 +5083,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         // Refresh Ruler
         buildRuler(contentWidth);
+        if (triggerStrip != null) triggerStrip.show(com.vanvatcorporation.doubleclips.Triggers.of(timeline));
 
         // Update Tracks Pane dimensions
         tracksPane.setPrefWidth(contentWidth);
@@ -6568,6 +6614,39 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     private static float defaultClipDuration() {
         return com.vanvatcorporation.doubleclips.data.AppSettings.getInstance().getDefaultClipDuration();
     }
+    /** Trigger markers above the ruler (Advanced editing, experimental); made with the timeline area. */
+    private TriggerStrip triggerStrip;
+
+    private void placeTriggers() {
+        if (triggerStrip != null && tracksScrollPane != null) triggerStrip.place(currentScrollPx(), pixelsPerSecond);
+    }
+
+    /** Puts a trigger marker at the playhead, or takes the one there away. One undo step. */
+    private void toggleTriggerMarker() {
+        var old = timeline.triggers;
+        var now = com.vanvatcorporation.doubleclips.Triggers.toggled(old, snapToFrame(currentTime), rulerFps());
+        java.util.function.Consumer<java.util.List<com.vanvatcorporation.doubleclips.Triggers.Marker>> set = v -> {
+            timeline.triggers = v;
+            refreshTimelineUI();
+            saveProject();
+        };
+        historyManager.execute(new PropertyChangeCommand(I18n.t("Trigger marker"), () -> set.accept(now), () -> set.accept(old)));
+    }
+
+    /** Advanced editing (experimental): a Script clip, a timeline clip that holds a render script. */
+    private void handleAddScript() {
+        Clip scriptClip = new Clip("Script", currentTime, defaultClipDuration(), 0, ClipType.SCRIPT, false, 0, 0);
+        scriptClip.scriptSource = "# Runs every frame while the playhead is on this clip.\n"
+                + "# Example: fade in the clip on track 0 over this script clip's length.\n"
+                + "c = timeline.track(0).clipAt(timeline.time)\n"
+                + "if c:\n"
+                + "    c.opacity = progress\n";
+        historyManager.execute(new AddClipCommand(timeline, scriptClip, 0, () -> {
+            refreshTimelineUI();
+            saveProject();
+        }));
+    }
+
     /** Insert > 3D scene: a new scene with one box, as large as the canvas. Its editor opens at once. */
     private void handleAddScene() {
         Clip c = new Clip(I18n.t("3D scene"), currentTime, defaultClipDuration(), 0, ClipType.SCENE_3D, false, videoSettings.videoWidth, videoSettings.videoHeight);

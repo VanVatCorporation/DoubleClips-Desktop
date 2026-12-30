@@ -123,6 +123,7 @@ public class ClipNode extends Pane {
             case EFFECT -> "clip-effect";
             case SCENE_3D -> "clip-scene";
             case TRANSITION -> "clip-transition";
+            case SCRIPT -> "clip-script";
         };
     }
 

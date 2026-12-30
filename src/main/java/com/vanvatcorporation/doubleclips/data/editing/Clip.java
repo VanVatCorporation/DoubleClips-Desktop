@@ -106,6 +106,10 @@ public class Clip implements Serializable, UnknownKeysHolder {
     }
 
     @Expose public String textContent;
+    /** Advanced editing (experimental): the source of a SCRIPT clip (see {@link com.vanvatcorporation.doubleclips.Script}); null on every other clip. */
+    @Expose public String scriptSource;
+    /** Advanced editing (experimental): formulas by property name ("PosX", "Opacity", "text"...). Run only while the setting is on; see Formulas. */
+    @Expose public java.util.Map<String, String> formulas;
     @Expose public float fontSize;
     // Text look. Every default below (null / 0 / false) means "how text always looked", so projects saved
     // before these existed load unchanged: SansSerif, black, no outline, left-aligned.
@@ -353,6 +357,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.endTransition = other.endTransition == null ? null : new TransitionClip(other.endTransition); // its own copy, never the same object
         this.endTransitionEnabled = other.endTransitionEnabled;
         this.textContent = other.textContent;
+        this.scriptSource = other.scriptSource;
         this.fontSize = other.fontSize;
         this.textFontFamily = other.textFontFamily;
         this.textFontFile = other.textFontFile;
@@ -393,6 +398,7 @@ public class Clip implements Serializable, UnknownKeysHolder {
         this.allowTemplateStyle = other.allowTemplateStyle;
         this.templateGroup = other.templateGroup;
         this.groupId = other.groupId;
+        this.formulas = other.formulas == null ? null : new java.util.LinkedHashMap<>(other.formulas);
     }
 
     public String getClipName() {

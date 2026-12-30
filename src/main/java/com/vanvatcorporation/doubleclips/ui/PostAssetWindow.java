@@ -140,7 +140,7 @@ public final class PostAssetWindow {
         VBox fileBox = new VBox(8, sectionTitle(I18n.t("File")), fileLabel, new HBox(8, fromDrive, fromComputer), new HBox(8, folderFromComputer));
 
         // ---- details
-        for (AssetKind k : AssetKind.values()) if (k != AssetKind.COLLECTION) kindBox.getItems().add(k);   // collections are made in the collection editor, not posted as a file
+        for (AssetKind k : AssetKind.values()) if (k != AssetKind.COLLECTION && (k != AssetKind.SCRIPT || com.vanvatcorporation.doubleclips.Formulas.enabled)) kindBox.getItems().add(k);   // collections are made in the collection editor, not posted as a file
         kindBox.getSelectionModel().select(AssetKind.IMAGE);
         kindBox.setConverter(new StringConverter<AssetKind>() {
             @Override public String toString(AssetKind k) { return k == null ? "" : I18n.t(k.singular); }

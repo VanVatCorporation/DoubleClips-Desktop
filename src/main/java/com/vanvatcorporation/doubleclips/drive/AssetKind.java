@@ -14,6 +14,8 @@ public enum AssetKind {
     PACKAGE("package", "Packages", "Package", "json"),
     /** One clip preset: clips with their look, keyframes and texts, without their media (ClipPreset). */
     PRESET("preset", "Presets", "Clip preset", "json"),
+    /** Advanced editing (experimental): one .json of formulas for a clip (ScriptAsset). Hidden everywhere while Advanced editing is off. */
+    SCRIPT("script", "Scripts", "Script", "json"),
     /** A posted Drive folder (video, image and audio files, sub-folders kept): added to a project whole as Clips/&lt;folder&gt;/. */
     FOLDER("folder", "Folders", "Folder"),
     /** A pack of other assets (a playlist): listed among the normal assets, opened as a pack, never posted as a file. */

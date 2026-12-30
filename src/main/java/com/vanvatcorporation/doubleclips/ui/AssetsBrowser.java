@@ -130,6 +130,7 @@ public final class AssetsBrowser extends VBox {
         modeChips.put(MODE_BOOKMARKED, saved);
         chips.getChildren().addAll(liked, saved);
         for (AssetKind k : AssetKind.values()) {
+            if (k == AssetKind.SCRIPT && !com.vanvatcorporation.doubleclips.Formulas.enabled) continue;   // scripts are hidden while Advanced editing is off
             ToggleButton one = chip(I18n.t(k.chipTitle), k, MODE_ALL, group, false);
             kindChips.put(k, one);
             chips.getChildren().add(one);

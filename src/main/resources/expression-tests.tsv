@@ -1,0 +1,96 @@
+# expected<TAB>variables<TAB>source.  expected is str(result), or !  when the formula must fail.  variables: name=number|"text"|True|False separated by ;
+3		1+2
+7		1+2*3
+9		(1+2)*3
+-4		-2**2
+0.5		2**-1
+512		2**3**2
+3		7//2
+-4		-7//2
+1		-7%4
+-1		7%-4
+2.5		5/2
+!		1/0
+!		1//0
+!		5%0
+1000		1e3
+0.5		.5
+Frame: 30	frame=30	"Frame: " + str(frame)
+a-b	a="a";b="b"	a + "-" + b
+!		"a" + 1
+ababab		"ab" * 3
+ababab		3 * "ab"
+		"ab" * 0
+!		"ab" * 5000
+!		"a" * "b"
+it's		"it's"
+q"x		'q\"x'
+True		1 < 2
+False		2 <= 1
+True		"abc" < "abd"
+True		1 == 1.0
+True		"a" != "b"
+!		"a" < 1
+True		True == 1
+big	frame=10	"big" if frame > 5 else "small"
+small	frame=2	"big" if frame > 5 else "small"
+b		"" or "b"
+a		"a" or "b"
+		"" and "b"
+b		"a" and "b"
+True		not 0
+False		not "x"
+None		None
+True		not None
+3		abs(-3)
+2		min(5,2,9)
+9		max(5,2,9)
+3		round(2.5)
+-3		round(-2.5)
+3.14		round(3.14159, 2)
+3		floor(3.9)
+4		ceil(3.1)
+-4		floor(-3.1)
+4		sqrt(16)
+!		sqrt(-1)
+0		sin(0)
+1		cos(0)
+3.141593		pi
+0.5		clamp(0.5, 0, 1)
+1		clamp(7, 0, 1)
+0		clamp(-7, 0, 1)
+15		lerp(10, 20, 0.5)
+0.5		smoothstep(0, 10, 5)
+1		smoothstep(0, 10, 99)
+42		int("42")
+-3		int(-3.9)
+!		int("abc")
+2.5		float("2.5")
+5		len("héllo")
+ABC		upper("abc")
+abc		lower("ABC")
+007		pad(7, 3)
+  x		pad("x", 3, " ")
+!		pad(1, 3, "ab")
+3.10		format(3.1, 2)
+4		format(3.5, 0)
+ell		substr("hello", 1, 3)
+llo		substr("hello", 2)
+lo		substr("hello", -2)
+00:05	time=5.4	pad(floor(time // 60), 2) + ":" + pad(floor(time % 60), 2)
+100	frame=0;duration=100	lerp(0, 100, frame / duration) + 100
+50	frame=50;duration=100	round(lerp(0, 100, frame / duration))
+!		frme + 1
+!		foo(1)
+!		abs(1, 2)
+!		1 +
+!		(1
+!		"abc
+!		1 $ 2
+!		__import__("os")
+!		abs.x
+!		
+0.3		0.1 + 0.2
+1.5		str(1.5)
+0.333333		1/3
+0.2		random(1) * 0 + 0.2

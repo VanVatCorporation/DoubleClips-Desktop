@@ -190,7 +190,7 @@ public final class AssetLibrary {
     }
 
     /** Each piece of a server path in the file-name form the pipeline accepts (the same one the Import button uses). */
-    private static String safePath(String path) {
+    public static String safePath(String path) {
         StringBuilder out = new StringBuilder();
         for (String piece : path.split("/")) out.append(out.length() == 0 ? "" : "/").append(ProjectLibrary.safeFileName(piece));
         return out.toString();
