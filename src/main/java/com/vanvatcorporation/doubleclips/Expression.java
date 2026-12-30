@@ -40,10 +40,13 @@ public final class Expression {
     public static final class ExprException extends Exception {
         public final int column;   // 0-based position in the source, -1 when not known
         public final String detail;   // the message without the "(at n)" part
-        public ExprException(String message, int column) {
+        public final int line;        // the script line when it happened inside a function of the script, else 0
+        public ExprException(String message, int column) { this(message, column, 0); }
+        ExprException(String message, int column, int line) {
             super(column >= 0 ? message + " (at " + (column + 1) + ")" : message);
             this.column = column;
             this.detail = message;
+            this.line = line;
         }
     }
 
@@ -55,6 +58,71 @@ public final class Expression {
         Object call(String name, Object[] args) throws ExprException;
     }
 
+    /** Something that can be looped over, indexed and measured with len(): a list, an enum. */
+    interface Items extends Host { List<Object> items(); }
+
+    /** An object with its own text for str(). */
+    interface Named extends Host { String text(); }
+
+    /** A function or class of the script: name(args). */
+    interface Callable extends Host { Object invoke(Object[] args) throws ExprException; }
+
+    /** A list (scripts only). Lists are shared, not copied: two names can hold the same list, and == asks whether they do. */
+    public static final class ListValue implements Items {
+        public static final int MAX_ITEMS = 1_000;
+        private final List<Object> items;
+        private final boolean readOnly;
+        /** readOnly: lists the editor hands out (tracks, clips), which a script can read but not change. */
+        public ListValue(List<Object> items, boolean readOnly) { this.items = items; this.readOnly = readOnly; }
+        public List<Object> items() { return items; }
+        public String hostType() { return "list"; }
+        public Object get(String n) throws ExprException { throw new ExprException("list has no property '" + n + "'; use len() for its length.", -1); }
+        public void set(String n, Object v) throws ExprException { throw new ExprException("list has no property '" + n + "'.", -1); }
+        public Object call(String n, Object[] a) throws ExprException {
+            switch (n) {
+                case "append":
+                    arity(n, a, 1, 1, -1); change();
+                    if (items.size() >= MAX_ITEMS) throw new ExprException("A list holds at most " + MAX_ITEMS + " values.", -1);
+                    items.add(a[0]);
+                    return null;
+                case "pop":
+                    arity(n, a, 0, 0, -1); change();
+                    if (items.isEmpty()) throw new ExprException("The list is empty.", -1);
+                    return items.remove(items.size() - 1);
+                case "clear": arity(n, a, 0, 0, -1); change(); items.clear(); return null;
+                case "contains":
+                    arity(n, a, 1, 1, -1);
+                    for (Object o : items) if (equal(o, a[0])) return true;
+                    return false;
+                default: throw new ExprException("list has no method '" + n + "'.", -1);
+            }
+        }
+        void put(Object index, Object v) throws ExprException { change(); items.set(position(index, items.size(), -1), v); }
+        private void change() throws ExprException { if (readOnly) throw new ExprException("This list is read-only.", -1); }
+    }
+
+    /** The place an index means in something with `size` values; negative counts from the end. */
+    private static int position(Object index, int size, int col) throws ExprException {
+        double d = num(index, col);
+        if (d != Math.rint(d) || Math.abs(d) > 1e9) throw new ExprException("An index must be a whole number.", col);
+        int i = (int) d;
+        if (i < 0) i += size;
+        if (i < 0 || i >= size) throw new ExprException("There is no item " + number(d) + " (items count from 0, there are " + size + ").", col);
+        return i;
+    }
+
+    static Object index(Object target, Object index, int col) throws ExprException {
+        if (target instanceof Items) {
+            List<Object> l = ((Items) target).items();
+            return l.get(position(index, l.size(), col));
+        }
+        if (target instanceof String) {
+            int[] cps = ((String) target).codePoints().toArray();
+            return new String(cps, position(index, cps.length, col), 1);
+        }
+        throw new ExprException("Cannot use [ ] on " + typeName(target) + ".", col);
+    }
+
     /** A step budget shared by every expression of one script run. */
     public static final class Budget {
         public final int max;
@@ -63,24 +131,34 @@ public final class Expression {
     }
 
     private final Node root;
-    private final List<String> names;
+    private final List<String> names, calls;
     public final String source;
+    /** How deep evaluating this goes (nested nodes): scripts add it up so that functions calling themselves cannot exhaust the stack. */
+    final int height;
 
-    private Expression(String source, Node root, List<String> names) {
+    private Expression(String source, Node root, Parser p) {
         this.source = source;
         this.root = root;
-        this.names = names;
+        this.names = p.names;
+        this.calls = p.calls;
+        this.height = root.height();
     }
+
+    /** Functions the source calls that are not built in (scripts only: the script has to define them). */
+    List<String> calls() { return calls; }
 
     /** The variable names the formula uses (so the editor can say "unknown name 'frme'" before running). */
     public List<String> names() { return names; }
 
-    public static Expression compile(String source) throws ExprException {
+    public static Expression compile(String source) throws ExprException { return compile(source, false); }
+
+    /** script: also allow what only scripts have: lists, indexes and calls of functions the script defines. */
+    static Expression compile(String source, boolean script) throws ExprException {
         if (source == null || source.trim().isEmpty()) throw new ExprException("The formula is empty.", -1);
         if (source.length() > MAX_SOURCE) throw new ExprException("The formula is longer than " + MAX_SOURCE + " characters.", -1);
-        Parser p = new Parser(source);
+        Parser p = new Parser(source, script);
         Node root = p.parseAll();
-        return new Expression(source, root, p.names);
+        return new Expression(source, root, p);
     }
 
     /** Evaluates with these variables (Double / String / Boolean values; unknown names are an error). Result: Double, String, Boolean or null (None). */
@@ -116,8 +194,22 @@ public final class Expression {
         if (v == null) return "None";
         if (v instanceof Boolean) return ((Boolean) v) ? "True" : "False";
         if (v instanceof String) return (String) v;
+        if (v instanceof ListValue) { StringBuilder sb = new StringBuilder(); listText((ListValue) v, sb, 0); return sb.toString(); }
+        if (v instanceof Named) return ((Named) v).text();
         if (v instanceof Host) return "<" + ((Host) v).hostType() + ">";
         return number((Double) v);
+    }
+
+    /** [1, 2, text]. Stops once the text is too long anyway, and after 4 levels, so a list inside itself ends too. */
+    private static void listText(ListValue l, StringBuilder sb, int level) {
+        if (level == 4) { sb.append("[...]"); return; }
+        sb.append('[');
+        for (int i = 0; i < l.items.size() && sb.length() <= MAX_STRING; i++) {
+            if (i > 0) sb.append(", ");
+            Object o = l.items.get(i);
+            if (o instanceof ListValue) listText((ListValue) o, sb, level + 1); else sb.append(str(o));
+        }
+        sb.append(']');
     }
 
     static String number(double d) {
@@ -142,7 +234,8 @@ public final class Expression {
         return s;
     }
 
-    private static String typeName(Object v) {
+    static String typeName(Object v) {
+        if (v instanceof ListValue) return "a list";
         if (v == null) return "None";
         if (v instanceof Boolean) return "a boolean";
         if (v instanceof String) return "a string";
@@ -170,17 +263,45 @@ public final class Expression {
         final int col;
         Node(int col) { this.col = col; }
         abstract Object eval(Ctx c) throws ExprException;
+        /** Nested nodes below and including this one. */
+        abstract int height();
+        static int over(List<Node> l) { int h = 0; for (Node n : l) h = Math.max(h, n.height()); return h; }
+    }
+
+    private static final class ListLit extends Node {
+        final List<Node> values;
+        ListLit(List<Node> values, int col) { super(col); this.values = values; }
+        int height() { return 1 + over(values); }
+        Object eval(Ctx c) throws ExprException {
+            c.step(col);
+            List<Object> l = new ArrayList<>();
+            for (Node n : values) l.add(n.eval(c));
+            return new ListValue(l, false);
+        }
+    }
+
+    private static final class Index extends Node {
+        final Node target, index;
+        Index(Node target, Node index, int col) { super(col); this.target = target; this.index = index; }
+        int height() { return 1 + Math.max(target.height(), index.height()); }
+        Object eval(Ctx c) throws ExprException {
+            c.step(col);
+            Object t = target.eval(c);
+            return index(t, index.eval(c), col);
+        }
     }
 
     private static final class Lit extends Node {
         final Object value;
         Lit(Object value, int col) { super(col); this.value = value; }
+        int height() { return 1; }
         Object eval(Ctx c) throws ExprException { c.step(col); return value; }
     }
 
     private static final class Name extends Node {
         final String name;
         Name(String name, int col) { super(col); this.name = name; }
+        int height() { return 1; }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             if (name.equals("pi")) return Math.PI;
@@ -195,6 +316,7 @@ public final class Expression {
         final String op;
         final Node a;
         Unary(String op, Node a, int col) { super(col); this.op = op; this.a = a; }
+        int height() { return 1 + a.height(); }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             Object v = a.eval(c);
@@ -207,66 +329,73 @@ public final class Expression {
         final String op;
         final Node a, b;
         Binary(String op, Node a, Node b, int col) { super(col); this.op = op; this.a = a; this.b = b; }
+        int height() { return 1 + Math.max(a.height(), b.height()); }
 
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             if (op.equals("and")) { Object l = a.eval(c); return truthy(l) ? b.eval(c) : l; }
             if (op.equals("or")) { Object l = a.eval(c); return truthy(l) ? l : b.eval(c); }
-            Object l = a.eval(c), r = b.eval(c);
-            switch (op) {
-                case "==": return equal(l, r);
-                case "!=": return !equal(l, r);
-                case "<": case "<=": case ">": case ">=": return compare(op, l, r, col);
-                case "+":
-                    if (l instanceof String && r instanceof String) return limit(((String) l) + r, col);
-                    if (l instanceof String || r instanceof String) {
-                        throw new ExprException("Can't add " + typeName(l) + " and " + typeName(r) + "; use str() to turn the number into text.", col);
-                    }
-                    return num(l, col) + num(r, col);
-                case "-": return num(l, col) - num(r, col);
-                case "*":
-                    if (l instanceof String || r instanceof String) {
-                        String s = l instanceof String ? (String) l : (String) r;
-                        Object n = l instanceof String ? r : l;
-                        if (n instanceof String) throw new ExprException("Can't multiply two strings.", col);
-                        double times = num(n, col);
-                        if (times <= 0) return "";
-                        if (times * s.length() > MAX_STRING) throw new ExprException("The text would be longer than " + MAX_STRING + " characters.", col);
-                        StringBuilder sb = new StringBuilder();
-                        for (int i = 0; i < (int) times; i++) sb.append(s);
-                        return sb.toString();
-                    }
-                    return num(l, col) * num(r, col);
-                case "/": {
-                    double d = num(r, col);
-                    if (d == 0) throw new ExprException("Division by zero.", col);
-                    return num(l, col) / d;
+            Object l = a.eval(c);
+            return binary(op, l, b.eval(c), col);
+        }
+    }
+
+    /** Every two-sided operator except and / or (which may skip their right side). */
+    static Object binary(String op, Object l, Object r, int col) throws ExprException {
+        switch (op) {
+            case "==": return equal(l, r);
+            case "!=": return !equal(l, r);
+            case "<": case "<=": case ">": case ">=": return compare(op, l, r, col);
+            case "+":
+                if (l instanceof String && r instanceof String) return limit(((String) l) + r, col);
+                if (l instanceof String || r instanceof String) {
+                    throw new ExprException("Can't add " + typeName(l) + " and " + typeName(r) + "; use str() to turn the number into text.", col);
                 }
-                case "//": {
-                    double d = num(r, col);
-                    if (d == 0) throw new ExprException("Division by zero.", col);
-                    return Math.floor(num(l, col) / d);
+                return num(l, col) + num(r, col);
+            case "-": return num(l, col) - num(r, col);
+            case "*":
+                if (l instanceof String || r instanceof String) {
+                    String s = l instanceof String ? (String) l : (String) r;
+                    Object n = l instanceof String ? r : l;
+                    if (n instanceof String) throw new ExprException("Can't multiply two strings.", col);
+                    double times = num(n, col);
+                    if (times <= 0) return "";
+                    if (times * s.length() > MAX_STRING) throw new ExprException("The text would be longer than " + MAX_STRING + " characters.", col);
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < (int) times; i++) sb.append(s);
+                    return sb.toString();
                 }
-                case "%": {
-                    double d = num(r, col);
-                    if (d == 0) throw new ExprException("Division by zero.", col);
-                    double x = num(l, col);
-                    return x - Math.floor(x / d) * d;
-                }
-                case "**": {
-                    double x = num(l, col), y = num(r, col);
-                    double p = Math.pow(x, y);
-                    if (Double.isNaN(p) || Double.isInfinite(p)) throw new ExprException("The power is not a finite number.", col);
-                    return p;
-                }
-                default: throw new ExprException("Unknown operator " + op, col);
+                return num(l, col) * num(r, col);
+            case "/": {
+                double d = num(r, col);
+                if (d == 0) throw new ExprException("Division by zero.", col);
+                return num(l, col) / d;
             }
+            case "//": {
+                double d = num(r, col);
+                if (d == 0) throw new ExprException("Division by zero.", col);
+                return Math.floor(num(l, col) / d);
+            }
+            case "%": {
+                double d = num(r, col);
+                if (d == 0) throw new ExprException("Division by zero.", col);
+                double x = num(l, col);
+                return x - Math.floor(x / d) * d;
+            }
+            case "**": {
+                double x = num(l, col), y = num(r, col);
+                double p = Math.pow(x, y);
+                if (Double.isNaN(p) || Double.isInfinite(p)) throw new ExprException("The power is not a finite number.", col);
+                return p;
+            }
+            default: throw new ExprException("Unknown operator " + op, col);
         }
     }
 
     private static final class Cond extends Node {
         final Node then, test, otherwise;
         Cond(Node then, Node test, Node otherwise, int col) { super(col); this.then = then; this.test = test; this.otherwise = otherwise; }
+        int height() { return 1 + Math.max(test.height(), Math.max(then.height(), otherwise.height())); }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             return truthy(test.eval(c)) ? then.eval(c) : otherwise.eval(c);
@@ -277,11 +406,15 @@ public final class Expression {
         final String fn;
         final List<Node> args;
         Call(String fn, List<Node> args, int col) { super(col); this.fn = fn; this.args = args; }
+        int height() { return 1 + over(args); }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             Object[] v = new Object[args.size()];
             for (int i = 0; i < v.length; i++) v[i] = args.get(i).eval(c);
-            return call(fn, v, col);
+            if (KNOWN.contains(fn)) return call(fn, v, col);
+            Object f = c.vars.get(fn);
+            if (!(f instanceof Callable)) throw new ExprException(c.vars.containsKey(fn) ? "'" + fn + "' is not a function." : "Unknown function '" + fn + "'.", col);
+            try { return ((Callable) f).invoke(v); } catch (ExprException e) { throw at(e, col); }
         }
     }
 
@@ -295,13 +428,14 @@ public final class Expression {
     }
 
     private static ExprException at(ExprException e, int col) {
-        return e.column >= 0 ? e : new ExprException(e.detail, col);
+        return e.column >= 0 || e.line > 0 ? e : new ExprException(e.detail, col);
     }
 
     private static final class Attr extends Node {
         final Node target;
         final String name;
         Attr(Node target, String name, int col) { super(col); this.target = target; this.name = name; }
+        int height() { return 1 + target.height(); }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             Host h = hostOf(target.eval(c), name, col);
@@ -314,6 +448,7 @@ public final class Expression {
         final String name;
         final List<Node> args;
         MethodCall(Node target, String name, List<Node> args, int col) { super(col); this.target = target; this.name = name; this.args = args; }
+        int height() { return 1 + Math.max(target.height(), over(args)); }
         Object eval(Ctx c) throws ExprException {
             c.step(col);
             Host h = hostOf(target.eval(c), name, col);
@@ -327,11 +462,12 @@ public final class Expression {
         if (v == null) return false;
         if (v instanceof Boolean) return (Boolean) v;
         if (v instanceof String) return !((String) v).isEmpty();
+        if (v instanceof ListValue) return !((ListValue) v).items.isEmpty();
         if (v instanceof Host) return true;
         return (Double) v != 0;
     }
 
-    private static boolean equal(Object l, Object r) {
+    static boolean equal(Object l, Object r) {
         if (l == null || r == null) return l == r;
         if (l instanceof Host || r instanceof Host) return l == r;
         if (l instanceof Boolean || r instanceof Boolean) {
@@ -461,7 +597,10 @@ public final class Expression {
                 if (a[0] instanceof String) return parseNumber((String) a[0], col, false);
                 return num(a[0], col);
             }
-            case "len": arity(fn, a, 1, 1, col); return (double) text(a[0], col).codePointCount(0, text(a[0], col).length());
+            case "len":
+                arity(fn, a, 1, 1, col);
+                if (a[0] instanceof Items) return (double) ((Items) a[0]).items().size();
+                return (double) text(a[0], col).codePointCount(0, text(a[0], col).length());
             case "upper": arity(fn, a, 1, 1, col); return text(a[0], col).toUpperCase(java.util.Locale.ROOT);
             case "lower": arity(fn, a, 1, 1, col); return text(a[0], col).toLowerCase(java.util.Locale.ROOT);
             case "pad": {
@@ -534,10 +673,13 @@ public final class Expression {
         final String src;
         final List<Tok> toks = new ArrayList<>();
         final List<String> names = new ArrayList<>();
+        final List<String> calls = new ArrayList<>();
+        final boolean script;
         int pos, nodes, depth;
 
-        Parser(String src) throws ExprException {
+        Parser(String src, boolean script) throws ExprException {
             this.src = src;
+            this.script = script;
             lex();
         }
 
@@ -586,7 +728,7 @@ public final class Expression {
                     if (two.equals("**") || two.equals("//") || two.equals("==") || two.equals("!=") || two.equals("<=") || two.equals(">=")) {
                         toks.add(new Tok("op", two, null, start));
                         i += 2;
-                    } else if ("+-*/%<>(),.".indexOf(c) >= 0) {
+                    } else if ("+-*/%<>(),.".indexOf(c) >= 0 || (script && (c == '[' || c == ']'))) {
                         toks.add(new Tok("op", String.valueOf(c), null, start));
                         i++;
                     } else {
@@ -701,8 +843,18 @@ public final class Expression {
 
         Node parsePrimary() throws ExprException {
             Node base = parseAtom();
-            while (isOp(".")) {
-                next();
+            while (isOp(".") || isOp("[")) {
+                Tok dot = next();
+                if (dot.text.equals("[")) {
+                    enter();
+                    try {
+                        Node i = parseCond();
+                        if (!isOp("]")) throw new ExprException("Expected ']'.", peek().col);
+                        next();
+                        base = count(new Index(base, i, dot.col));
+                    } finally { depth--; }
+                    continue;
+                }
                 Tok n = next();
                 if (!n.kind.equals("id")) throw new ExprException("Expected a name after '.'.", n.col);
                 if (isOp("(")) {
@@ -743,7 +895,11 @@ public final class Expression {
                         }
                         if (!isOp(")")) throw new ExprException("Expected ')'.", peek().col);
                         next();
-                        if (!KNOWN.contains(t.text)) throw new ExprException("Unknown function '" + t.text + "'.", t.col);
+                        if (!KNOWN.contains(t.text)) {
+                            if (script && t.text.equals("range")) throw new ExprException("range() only works in 'for name in range(...):'.", t.col);
+                            if (!script) throw new ExprException("Unknown function '" + t.text + "'.", t.col);
+                            if (!calls.contains(t.text)) calls.add(t.text);
+                        }
                         return count(new Call(t.text, args, t.col));
                     }
                     if (!t.text.equals("pi") && !names.contains(t.text)) names.add(t.text);
@@ -759,6 +915,18 @@ public final class Expression {
                             return inner;
                         } finally { depth--; }
                     }
+                    if (t.text.equals("[")) {
+                        enter();
+                        try {
+                            List<Node> values = new ArrayList<>();
+                            if (!isOp("]")) {
+                                do { values.add(parseCond()); } while (isOp(",") && next() != null);
+                            }
+                            if (!isOp("]")) throw new ExprException("Expected ']'.", peek().col);
+                            next();
+                            return count(new ListLit(values, t.col));
+                        } finally { depth--; }
+                    }
                     throw new ExprException("Unexpected '" + t.text + "'.", t.col);
                 default:
                     throw new ExprException("The formula ends too early.", t.col);
@@ -766,7 +934,8 @@ public final class Expression {
         }
     }
 
-    private static final java.util.Set<String> KNOWN = new java.util.HashSet<>(java.util.Arrays.asList(
+    /** The built-in functions. */
+    static final java.util.Set<String> KNOWN = new java.util.HashSet<>(java.util.Arrays.asList(
             "abs", "min", "max", "round", "floor", "ceil", "sqrt", "sin", "cos", "tan", "atan2", "pow", "clamp", "lerp", "smoothstep",
             "random", "str", "int", "float", "len", "upper", "lower", "pad", "format", "substr"));
 }

@@ -58,6 +58,7 @@ public final class ScriptFrame {
         IdentityHashMap<Clip, EnumMap<ValueType, Float>> pending;   // the script that is running now
         final IdentityHashMap<Clip, ClipHost> clipHosts = new IdentityHashMap<>();
         final IdentityHashMap<Track, TrackHost> trackHosts = new IdentityHashMap<>();
+        Expression.ListValue tracks;
         TimelineHost timelineHost;
         Frame(Timeline timeline, float t) { this.timeline = timeline; this.t = t; }
     }
@@ -197,6 +198,13 @@ public final class ScriptFrame {
                 case "time": return (double) f.t;
                 case "duration": return (double) f.timeline.duration;
                 case "trackCount": return (double) f.timeline.tracks.size();
+                case "tracks":
+                    if (f.tracks == null) {
+                        java.util.List<Object> l = new java.util.ArrayList<>();
+                        for (Track tr : f.timeline.tracks) l.add(trackHost(f, tr));
+                        f.tracks = new Expression.ListValue(l, true);
+                    }
+                    return f.tracks;
                 default: throw err("timeline has no property '" + n + "'.");
             }
         }
@@ -224,12 +232,20 @@ public final class ScriptFrame {
     private static final class TrackHost implements Expression.Host {
         final Frame f;
         final Track track;
+        private Expression.ListValue clips;
         TrackHost(Frame f, Track track) { this.f = f; this.track = track; }
         public String hostType() { return "track"; }
         public Object get(String n) throws Expression.ExprException {
             switch (n) {
                 case "index": return (double) track.timelineIndex;
                 case "count": return (double) track.clips.size();
+                case "clips":
+                    if (clips == null) {
+                        java.util.List<Object> l = new java.util.ArrayList<>();
+                        for (Clip c : sorted()) l.add(clipHost(f, c));
+                        clips = new Expression.ListValue(l, true);
+                    }
+                    return clips;
                 default: throw err("track has no property '" + n + "'.");
             }
         }
@@ -243,13 +259,18 @@ public final class ScriptFrame {
             }
             if (n.equals("clip")) {
                 int i = (int) Math.floor(number(a, 0, "clip"));
-                java.util.List<Clip> sorted = new java.util.ArrayList<>();
-                for (Clip c : track.clips) if (c != null && c.type != ClipType.SCRIPT) sorted.add(c);
-                sorted.sort((x, y) -> Float.compare(x.startTime, y.startTime));
+                java.util.List<Clip> sorted = sorted();
                 if (i < 0 || i >= sorted.size()) throw err("There is no clip " + i + " on this track (clips count from 0, there are " + sorted.size() + ").");
                 return clipHost(f, sorted.get(i));
             }
             throw err("track has no method '" + n + "'.");
+        }
+        /** The clips of this track in time order, without Script clips. */
+        private java.util.List<Clip> sorted() {
+            java.util.List<Clip> out = new java.util.ArrayList<>();
+            for (Clip c : track.clips) if (c != null && c.type != ClipType.SCRIPT) out.add(c);
+            out.sort((x, y) -> Float.compare(x.startTime, y.startTime));
+            return out;
         }
     }
 

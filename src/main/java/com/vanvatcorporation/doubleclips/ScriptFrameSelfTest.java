@@ -104,6 +104,19 @@ public class ScriptFrameSelfTest {
         eq("start + count + trackCount", read(reads, 3f, ValueType.PosX), 0f + 1f + 2f);
         ScriptFrame.end();
 
+        // foreach over the editor's lists, with a class and an enum
+        Timeline each = timeline("enum Axis:\n    X\n    Y\nclass Mover:\n    axis: Axis = Axis.X\n    def go(self, c: clip, by: number):\n        switch self.axis:\n"
+                + "            case Axis.X:\n                c.posX += by\n            case Axis.Y:\n                c.posY += by\n"
+                + "m = Mover()\nfor t in timeline.tracks:\n    foreach c in t.clips:\n        m.go(c, 3)\n        m.axis = Axis.Y\n        m.go(c, len(timeline.tracks))\n");
+        ScriptFrame.begin(each, 3f);
+        eq("foreach: posX", read(each, 3f, ValueType.PosX), 8f);
+        eq("foreach: posY", read(each, 3f, ValueType.PosY), 2f);
+        ScriptFrame.end();
+        yes("foreach: no error", ScriptFrame.errors.get(each.tracks.get(1).clips.get(0)) == null);
+        Timeline fixed = timeline("timeline.tracks.append(1)\n");
+        ScriptFrame.begin(fixed, 3f); ScriptFrame.end();
+        yes("the editor's lists are read-only", ScriptFrame.errors.get(fixed.tracks.get(1).clips.get(0)) != null);
+
         // static check
         yes("check ok", ScriptFrame.check(spec) == null);
         yes("check unknown name", ScriptFrame.check("x = tme\n") != null);
