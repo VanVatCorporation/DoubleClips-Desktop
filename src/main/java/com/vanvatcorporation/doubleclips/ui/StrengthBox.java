@@ -26,7 +26,9 @@ final class StrengthBox extends TextField {
             if (getText().equals(shown)) return;
             Float v = parse(getText());
             if (v == null) { setText(shown); return; }
-            shown = getText();
+            v = Math.max(0f, v);
+            shown = text(v);
+            setText(shown);
             commit.accept(v);
         };
         setOnAction(e -> done.run());
