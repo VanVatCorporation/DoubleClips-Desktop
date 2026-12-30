@@ -419,8 +419,7 @@ public final class PacksWindow extends Stage {
                 row.setOnMouseClicked(e -> AssetDetailWindow.show(a, target, this));
                 body.getChildren().add(row);
             }
-            if (loaded) for (String id : pack.assetIds) {      // only its owner gets the ids of assets that were taken down
-                if (pack.items.stream().anyMatch(a -> a.id.equals(id))) continue;
+            if (loaded) for (int i = pack.missingCount(); i > 0; i--) {
                 Label gone = new Label(I18n.t("Asset not shown right now"), new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignE.EYE_OFF_OUTLINE));
                 gone.setStyle("-fx-text-fill: -color-fg-muted;");
                 gone.setGraphicTextGap(24);

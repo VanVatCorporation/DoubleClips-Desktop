@@ -26,6 +26,8 @@ public final class CommunityPack {
     public final String ownerName;
     /** How many of its assets are shown right now. */
     public final int itemCount;
+    /** How many of its assets are not shown now: taken down, under review or deleted (0 from an older server). */
+    public final int unavailableCount;
     public final List<String> covers;
     public final long downloads;
     public final int heartCount, bookmarkCount, commentCount;
@@ -52,6 +54,7 @@ public final class CommunityPack {
         tags = Collections.unmodifiableList(DriveJson.strings(o, "tags"));
         ownerName = DriveJson.str(o, "ownerName");
         itemCount = (int) DriveJson.lng(o, "itemCount", 0);
+        unavailableCount = (int) DriveJson.lng(o, "unavailableCount", 0);
         List<String> c = new ArrayList<>();
         for (String u : DriveJson.strings(o, "covers")) c.add(drive.absoluteUrl(u));
         covers = Collections.unmodifiableList(c);
@@ -88,6 +91,17 @@ public final class CommunityPack {
         CommunityPack p = new CommunityPack(drive, o);
         if (p.id == null || p.id.isEmpty()) throw new DriveError(0, "bad_answer", I18n.t("The server's answer has no pack id."));
         return p;
+    }
+
+    /** How many of its assets are missing from {@link #items}. An older server sends no count: then only the owner's ids tell. */
+    public int missingCount() {
+        int gone = 0;
+        for (String asset : assetIds) {
+            boolean shown = false;
+            for (CommunityAsset a : items) shown |= a.id.equals(asset);
+            if (!shown) gone++;
+        }
+        return Math.max(unavailableCount, gone);
     }
 
     /** Whether an asset of this kind can be in a collection. */
