@@ -230,9 +230,9 @@ public final class Script {
 
     // ---- types --------------------------------------------------------------------------------------------------
 
-    /** The types a script can name besides its own classes and enums. clip, track and timeline are the editor's objects. */
+    /** The types a script can name besides its own classes and enums. clip, track, timeline and trigger are the editor's objects. */
     private static final Set<String> TYPES = new HashSet<>(Arrays.asList("any", "number", "float", "int", "text", "str", "bool", "list", "object", "None",
-            "clip", "track", "timeline"));
+            "clip", "track", "timeline", "trigger"));
 
     /** Nothing is converted: a value fits or it does not. None fits objects and lists, not numbers, text or booleans. */
     private static boolean fits(String type, Object v) {

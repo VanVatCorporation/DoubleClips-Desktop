@@ -59,6 +59,8 @@ public final class ScriptFrame {
         final IdentityHashMap<Clip, ClipHost> clipHosts = new IdentityHashMap<>();
         final IdentityHashMap<Track, TrackHost> trackHosts = new IdentityHashMap<>();
         Expression.ListValue tracks;
+        java.util.List<Triggers.Trigger> triggers;
+        Expression.ListValue triggerHosts;
         TimelineHost timelineHost;
         Frame(Timeline timeline, float t) { this.timeline = timeline; this.t = t; }
     }
@@ -205,6 +207,13 @@ public final class ScriptFrame {
                         f.tracks = new Expression.ListValue(l, true);
                     }
                     return f.tracks;
+                case "triggers":
+                    if (f.triggerHosts == null) {
+                        java.util.List<Object> l = new java.util.ArrayList<>();
+                        for (Triggers.Trigger x : triggers()) l.add(new TriggerHost(x));
+                        f.triggerHosts = new Expression.ListValue(l, true);
+                    }
+                    return f.triggerHosts;
                 default: throw err("timeline has no property '" + n + "'.");
             }
         }
@@ -223,8 +232,33 @@ public final class ScriptFrame {
                     if (c != null && c.type != ClipType.SCRIPT && a[0].equals(c.getClipName())) return clipHost(f, c);
                 return null;
             }
+            if (n.equals("lastTrigger")) {
+                if (a.length > 1 || (a.length == 1 && !(a[0] instanceof String))) throw err("lastTrigger() needs \"clip\", \"transition\", \"playhead\" or nothing.");
+                Triggers.Trigger x = Triggers.last(triggers(), a.length == 0 ? null : (String) a[0], f.t);
+                return x == null ? null : new TriggerHost(x);
+            }
             throw err("timeline has no method '" + n + "'.");
         }
+        private java.util.List<Triggers.Trigger> triggers() {
+            if (f.triggers == null) f.triggers = Triggers.of(f.timeline);
+            return f.triggers;
+        }
+    }
+
+    private static final class TriggerHost implements Expression.Host {
+        final Triggers.Trigger trigger;
+        TriggerHost(Triggers.Trigger trigger) { this.trigger = trigger; }
+        public String hostType() { return "trigger"; }
+        public Object get(String n) throws Expression.ExprException {
+            switch (n) {
+                case "time": return (double) trigger.time;
+                case "type": return trigger.type;
+                case "name": return trigger.name;
+                default: throw err("trigger has no property '" + n + "'.");
+            }
+        }
+        public void set(String n, Object v) throws Expression.ExprException { throw err(PROPS_ONLY_CLIPS); }
+        public Object call(String n, Object[] a) throws Expression.ExprException { throw err("trigger has no method '" + n + "'."); }
     }
 
     private static final String PROPS_ONLY_CLIPS = "Only the listed properties of a clip can be changed.";

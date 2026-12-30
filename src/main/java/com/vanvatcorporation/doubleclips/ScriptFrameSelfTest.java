@@ -117,6 +117,36 @@ public class ScriptFrameSelfTest {
         ScriptFrame.begin(fixed, 3f); ScriptFrame.end();
         yes("the editor's lists are read-only", ScriptFrame.errors.get(fixed.tracks.get(1).clips.get(0)) != null);
 
+        // trigger markers
+        Timeline tr = timeline("t = timeline.lastTrigger(\"playhead\")\nc = timeline.track(0).clip(0)\nc.posX = t.time if t else -1\nc.posY = len(timeline.triggers)\n"
+                + "x = timeline.lastTrigger()\nc.rot = x.time\n");
+        Clip second = new Clip("W", 10, 5, 0, ClipType.VIDEO, false, 1920, 1080);
+        tr.tracks.get(0).addClip(second);
+        tr.triggers = Triggers.toggled(null, 2.5f, 30);
+        ScriptFrame.begin(tr, 2.4f);
+        eq("no marker yet", read(tr, 2.4f, ValueType.PosX), -1f);
+        ScriptFrame.end();
+        ScriptFrame.begin(tr, 2.5f);
+        eq("marker reached", read(tr, 2.5f, ValueType.PosX), 2.5f);
+        eq("two clips and a marker", read(tr, 2.5f, ValueType.PosY), 3f);
+        eq("last of any type", read(tr, 2.5f, ValueType.Rot), 2.5f);
+        ScriptFrame.end();
+        java.util.function.Supplier<String> shown = () -> {
+            StringBuilder b = new StringBuilder();
+            for (Triggers.Trigger x : Triggers.of(tr)) b.append(x.type).append('@').append(x.time).append('=').append(x.name).append(' ');
+            return b.toString().trim();
+        };
+        yes("clip starts: " + shown.get(), shown.get().equals("clip@0.0=V playhead@2.5=Marker 1 clip@10.0=W"));
+        tr.tracks.get(0).clips.get(0).endTransition = new com.vanvatcorporation.doubleclips.data.editing.TransitionClip(tr.tracks.get(0).clips.get(0), second, 0.5f);
+        tr.tracks.get(0).clips.get(0).endTransitionEnabled = true;
+        yes("a cut with a transition: " + shown.get(), shown.get().equals("clip@0.0=V playhead@2.5=Marker 1 transition@10.0=W"));
+        second.startTime = 11;
+        yes("not touching, no transition: " + shown.get(), shown.get().equals("clip@0.0=V playhead@2.5=Marker 1 clip@11.0=W"));
+        tr.triggers = Triggers.toggled(tr.triggers, 1f, 30);
+        yes("sorted, next number", tr.triggers.size() == 2 && tr.triggers.get(0).name.equals("Marker 2"));
+        tr.triggers = Triggers.toggled(Triggers.toggled(tr.triggers, 1.01f, 30), 2.5f, 30);
+        yes("taken away, none left is null", tr.triggers == null);
+
         // static check
         yes("check ok", ScriptFrame.check(spec) == null);
         yes("check unknown name", ScriptFrame.check("x = tme\n") != null);

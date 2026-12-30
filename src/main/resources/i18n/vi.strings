@@ -2474,3 +2474,7 @@
 "Open the script in its own window" = "Mở script trong cửa sổ riêng";
 "Advanced editing is off: this script does not run." = "Chỉnh sửa nâng cao đang tắt: script này không chạy.";
 "Add Script Clip (experimental)" = "Thêm clip Script (thử nghiệm)";
+"Add or remove a trigger marker at the playhead (experimental)" = "Thêm hoặc bỏ mốc kích hoạt tại con trỏ (thử nghiệm)";
+"Trigger marker" = "Mốc kích hoạt";
+"Clip change" = "Đổi clip";
+"Marker" = "Mốc";

@@ -33,6 +33,8 @@ public final class ScriptEditorWindow {
     private static final String CHEAT =
             "Names:  time  frame  duration  progress  fps  this  timeline\n"
           + "timeline:  .time  .duration  .trackCount  .tracks  .track(n)  .clipNamed(name)\n"
+          + "           .triggers  .lastTrigger(\"clip\" / \"transition\" / \"playhead\")\n"
+          + "trigger:  .time  .type  .name   (the markers above the ruler)\n"
           + "track:  .index  .count  .clips  .clipAt(t)  .clip(i)\n"
           + "clip (read):  name start duration end track type localTime progress text\n"
           + "clip (read/write):  posX posY rot scaleX scaleY pivotX pivotY\n"
@@ -40,7 +42,7 @@ public final class ScriptEditorWindow {
           + "if / elif / else:   while c:   for i in range(n):   foreach x in list:\n"
           + "break   continue   switch v:  case 1, 2:  default:   (cases are indented)\n"
           + "name = value   name: number = 1   clip.prop = value   list[0] = value\n"
-          + "Types: number int text bool list object any clip track, your class or enum\n"
+          + "Types: number int text bool list object any clip track trigger, your class or enum\n"
           + "def f(a, b = 1):  return a     class Ball:  x = 0  def move(self):\n"
           + "enum Mode:  IDLE  RUN   ->  Mode.RUN\n"
           + "list: [1, 2]  len(l)  .append(v)  .pop()  .contains(v)  .clear()\n"
