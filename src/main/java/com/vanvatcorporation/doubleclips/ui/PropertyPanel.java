@@ -1958,8 +1958,7 @@ public class PropertyPanel extends VBox {
         box.getChildren().addAll(typePicker, modePicker, offsetBox, durBox);
         com.vanvatcorporation.doubleclips.TransitionStyle moving = tc.effect == null ? null : com.vanvatcorporation.doubleclips.TransitionStyleLoader.get(tc.effect.style);
         if (moving != null && moving.hasStrength()) {
-            float max = PropertyRanges.max(2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, tc.strength());
-            box.getChildren().add(new PropertySlider(I18n.t("Strength"), tc.strength(), 0f, max, 2, null, v -> {
+            box.getChildren().add(PropertySlider.open(I18n.t("Strength"), tc.strength(), 0f, 2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, v -> {
                 if (v == tc.strength()) return;
                 com.vanvatcorporation.doubleclips.TransitionLook before = com.vanvatcorporation.doubleclips.TransitionLook.of(tc);
                 tc.effect.setIntensity(v);

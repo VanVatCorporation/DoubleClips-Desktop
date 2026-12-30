@@ -4,7 +4,8 @@ import com.vanvatcorporation.doubleclips.data.editing.VideoProperties.ValueType;
 
 /** How hard a clip's In / Out animation plays at a moment: its keyframes when it has some, else {@link AnimationClip#strength}. */
 public final class AnimStrength {
-    public static final float MIN = 0f, MAX = 10f;
+    /** {@link #MAX} is only there to keep the arithmetic finite; every look has its own end (ClipAnimation.Channel, EffectFilterOps). */
+    public static final float MIN = 0f, MAX = 1_000_000f;
 
     private AnimStrength() {}
 

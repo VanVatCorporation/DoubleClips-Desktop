@@ -111,11 +111,11 @@ final class McpWriteTools {
                         p("bold", "boolean", "Bold (text clips)."), p("italic", "boolean", "Italic (text clips)."),
                         p("audioFadeIn", "number", "Fade-in seconds."), p("audioFadeOut", "number", "Fade-out seconds."), "id")));
         list.add(write("set_effect", "Set a clip's effect", "Gives a clip one of the effects of list_effects (or removes it with effect null).",
-                obj(p("id", "string", "The clip id."), p("effect", "string", "Effect id, or empty to remove."), p("strength", "number", "Strength, 1 = as designed. strengthMax is the usual end; up to 10 for more."),
+                obj(p("id", "string", "The clip id."), p("effect", "string", "Effect id, or empty to remove."), p("strength", "number", "Strength, 1 = as designed. strengthMax is the usual end; higher goes further."),
                         p("from", "number", "Seconds into the clip where it begins."), p("length", "number", "Seconds it lasts; 0 = to the clip's end."), "id")));
         list.add(write("set_animation", "Set an In / Out animation", "Sets a clip's in or out animation, or a text clip's own in, out or loop animation (ids from list_animations; \"none\" removes it).",
                 obj(p("id", "string", "The clip id."), p("slot", "string", "\"in\", \"out\", or for a text clip \"text_in\", \"text_out\", \"text_loop\"."), p("type", "string", "Animation id."),
-                        p("duration", "number", "Seconds (default: the animation's own); for text_loop one round."), p("strength", "number", "Strength, 1 = as designed, up to 10."), "id", "slot", "type")));
+                        p("duration", "number", "Seconds (default: the animation's own); for text_loop one round."), p("strength", "number", "Strength, 1 = as designed, up to 2 is usual, higher goes further."), "id", "slot", "type")));
         list.add(write("set_track_muted", "Mute a track", "Turns a track's sound off or on.",
                 obj(p("track", "string", "The track id from get_timeline."), p("muted", "boolean", "True to mute."), "track", "muted")));
         McpTimelineTools.writeDefinitions(list);

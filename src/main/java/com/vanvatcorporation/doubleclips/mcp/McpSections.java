@@ -356,7 +356,7 @@ final class McpSections {
                 ClipAnimation.Direction d = direction(s.substring(5));
                 SharedPackage.TextAnimation t = none ? null : textAnimation(type, d, s);
                 made = none ? null : new AnimationClip(type, num(a, "duration", t.defaultSeconds(d), 0.05f, 600));
-                if (made != null) made.strength = num(a, "strength", 1, 0, 10);
+                if (made != null) made.strength = num(a, "strength", 1, 0, EffectCatalog.STRENGTH_MAX);
                 c.setTextAnimation(d, made);
                 continue;
             }
@@ -364,7 +364,7 @@ final class McpSections {
                 throw bad("Unknown animation \"" + type + "\" for " + s + ". Call list_animations.");
             }
             made = new AnimationClip(none ? AnimationChoices.NONE : type, none ? 0.5f : num(a, "duration", Math.max(0.1f, AnimationChoices.defaultDurationOf(type)), 0.05f, 600));
-            made.strength = num(a, "strength", 1, 0, 10);
+            made.strength = num(a, "strength", 1, 0, EffectCatalog.STRENGTH_MAX);
             if (s.equals("in")) c.inAnimation = made; else c.outAnimation = made;   // a combo is an "in" that lasts the whole clip
         }
     }
@@ -419,7 +419,7 @@ final class McpSections {
         t.duration = Math.min(num(o, "duration", t.duration, 0.03f, 60), most);
         t.trackIndex = c.trackIndex;
         t.startTime = next.startTime - t.duration / 2;
-        if (has(o, "strength") && t.effect != null) t.effect.setIntensity(num(o, "strength", 1, 0, 10));
+        if (has(o, "strength") && t.effect != null) t.effect.setIntensity(num(o, "strength", 1, 0, EffectCatalog.STRENGTH_MAX));
         if (t.effect != null) { t.effect.duration = t.duration; t.effect.startTime = t.startTime; }
         c.endTransition = t;
         c.endTransitionEnabled = true;

@@ -74,9 +74,9 @@ final class TextAnimationRows extends VBox {
         getChildren().add(new VBox(4, label, open));
         if (slot == null) return;
         boolean loop = d == ClipAnimation.Direction.LOOP;
-        PropertySlider length = new PropertySlider(I18n.t(loop ? "One round (s)" : "Duration (s)"), slot.duration, 0.1f, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(loop ? 8f : 4f, 30f, slot.duration), 2, null,
+        PropertySlider length = PropertySlider.open(I18n.t(loop ? "One round (s)" : "Duration (s)"), slot.duration, 0.1f, loop ? 8f : 4f, 3600f,
                 v -> edit(d, v, null));
-        PropertySlider strength = new PropertySlider(I18n.t("Strength"), slot.strength, 0f, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, slot.strength), 2, null, v -> edit(d, null, v));
+        PropertySlider strength = PropertySlider.open(I18n.t("Strength"), slot.strength, 0f, 2f, com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX, v -> edit(d, null, v));
         if (mixed(d, 1)) length.showMixed();
         if (mixed(d, 2)) strength.showMixed();
         getChildren().addAll(length, strength);

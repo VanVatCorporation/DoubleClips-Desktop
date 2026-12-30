@@ -65,11 +65,8 @@ public final class PropertyRanges {
         revision.set(revision.get() + 1);
     }
 
-    /** Where a slider ends that goes further in Advanced. A value past the simple end already keeps its place on the slider. */
-    public static float max(float simple, float advanced, float value) {
-        float far = Math.max(simple, advanced);
-        return isAdvanced() ? far : value > simple ? Math.min(value, far) : simple;
-    }
+    /** Where the slider of a strength ends. A value past the simple end already (typed in Advanced) keeps its place on the slider. */
+    public static float max(float simple, float value) { return value > simple ? value : simple; }
 
     public static boolean isAdvanced() { return PREFS.getBoolean("properties_advanced", false); }
     public static void setAdvanced(boolean v) { PREFS.putBoolean("properties_advanced", v); }

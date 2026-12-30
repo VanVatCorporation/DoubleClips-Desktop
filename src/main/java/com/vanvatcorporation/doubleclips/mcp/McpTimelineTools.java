@@ -89,7 +89,7 @@ final class McpTimelineTools {
                         p("velocityEffect", "string", "The look that comes with the curve, or \"none\"."), "ids"));
         add(list, "set_transition", "Set a transition", "The transition from a clip into the clip right after it on the same track (they must touch).",
                 obj(ids(), p("style", "string", "Id from list_transitions."), p("duration", "number", "Seconds."), p("mode", "string", "overlap (over the cut, the default), end_first (before it), begin_second (after it) or custom."),
-                        p("offset", "number", "With custom: seconds from the cut to the middle of the blend."), p("strength", "number", "How far the pictures move or change, 1 = as designed, up to 10. Nothing to scale in plain wipes."), off, "ids"));
+                        p("offset", "number", "With custom: seconds from the cut to the middle of the blend."), p("strength", "number", "How far the pictures move or change, 1 = as designed, up to 2 is usual, higher goes further. Nothing to scale in plain wipes."), off, "ids"));
         add(list, "set_masks", "Set masks", "Replaces a clip's masks. Each: {shape, mode add/subtract/intersect, x, y (percent of the clip's box, 50 = middle), width, height (percent of its shorter side), rotation, feather 0-100, roundness 0-100, invert, keyframes: {x: [{at, value, easing}], ...}}.",
                 obj(ids(), p("masks", "array", "The masks, in order; an empty list removes them."), off, "ids"));
         add(list, "set_blend_mode", "Set the blend mode", "How a clip mixes with what is below it.", obj(ids(), p("mode", "string", "normal, multiply, screen, overlay ... (list_options)."), "ids", "mode"));

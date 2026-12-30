@@ -13,13 +13,14 @@ import java.util.function.Consumer;
 /**
  * A labelled slider with its value beside the label. {@code live} is called while it is being dragged, {@code commit}
  * once when it is let go (or at once for a keyboard step). A value outside the range parks the thumb at the end; the
- * readout still shows the true value and nothing is changed.
+ * readout still shows the true value and nothing is changed. One made by {@link #open} is a text box in Advanced.
  */
 final class PropertySlider extends VBox {
 
     private final Slider slider;
     private final Label readout = new Label();
     private final int decimals;
+    private StrengthBox box;
     private boolean syncing, edited;
 
     PropertySlider(String title, float value, float min, float max, int decimals,
@@ -58,6 +59,16 @@ final class PropertySlider extends VBox {
         getChildren().addAll(head, slider);
     }
 
+    /** A slider up to {@code simpleMax}, in Advanced a text box that takes anything up to {@code most}. {@code commit} gets a value in that range. */
+    static PropertySlider open(String title, float value, float min, float simpleMax, float most, Consumer<Float> commit) {
+        PropertySlider row = new PropertySlider(title, value, min, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(simpleMax, value), 2, null, commit);
+        if (!com.vanvatcorporation.doubleclips.data.PropertyRanges.isAdvanced()) return row;
+        row.box = new StrengthBox(value, false, v -> commit.accept(Math.max(min, Math.min(most, v))));
+        row.readout.setVisible(false);
+        row.getChildren().set(1, row.box);
+        return row;
+    }
+
     /** Follows the playhead / undo; ignored while the user holds the slider. */
     void show(float value) {
         if (edited || slider.isValueChanging() || slider.isPressed()) return;
@@ -65,6 +76,7 @@ final class PropertySlider extends VBox {
         slider.setValue(Math.max(slider.getMin(), Math.min(slider.getMax(), value)));
         syncing = false;
         readout.setText(format(value));
+        if (box != null) box.show(value, false);
     }
 
     /** Several clips with different values: the readout says "-" and the thumb rests in the middle until the user drags it. */
@@ -74,6 +86,7 @@ final class PropertySlider extends VBox {
         slider.setValue((slider.getMin() + slider.getMax()) / 2.0);
         syncing = false;
         readout.setText("-");
+        if (box != null) box.show(0f, true);
     }
 
     private float rounded() {

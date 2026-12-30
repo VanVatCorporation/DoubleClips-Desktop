@@ -48,10 +48,12 @@ final class EffectStrengthRow {
         strengthLabel.setStyle("-fx-font-size: 11px;");
         Label number = new Label(shown.apply(shownTime));
         number.setStyle("-fx-font-size: 11px;");
-        Slider slider = new Slider(style.intensityMin, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(style.intensityMax, EffectCatalog.STRENGTH_MAX, value), value);
+        Slider slider = new Slider(style.intensityMin, com.vanvatcorporation.doubleclips.data.PropertyRanges.max(style.intensityMax, value), value);
         slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(number.getText()), value));
         slider.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(slider, Priority.ALWAYS);
+
+        final StrengthBox box = new StrengthBox(value, ClipPeers.MIXED.equals(number.getText()), v -> peers.each(clip, c -> commitStrength(c, strengthStyle(c), v)));
 
         final boolean[] fromCode = {false};
         // Dragging only moves the number; the change is made (one undo step) when the slider is let go.
@@ -85,12 +87,14 @@ final class EffectStrengthRow {
                 slider.setValue(ClipPeers.thumb(slider, ClipPeers.MIXED.equals(now), v));
                 fromCode[0] = false;
                 number.setText(now);
+                box.show(v, ClipPeers.MIXED.equals(now));
             }
             diamond.setState(peers.state(clip, time, c -> stateAt(c, time)));
             keyButton.setDisable(!peers.anyInside(clip, time));
         });
 
-        HBox row = new HBox(8, slider, number, keyButton);
+        HBox row = StrengthBox.row(slider, number, box);
+        row.getChildren().add(keyButton);
         row.setAlignment(Pos.CENTER_LEFT);
         return new VBox(4, strengthLabel, row);
     }

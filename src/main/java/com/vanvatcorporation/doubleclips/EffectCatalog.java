@@ -93,7 +93,7 @@ public final class EffectCatalog {
     }
 
     /** How far a strength goes in Advanced, whatever the style's own slider says. */
-    public static final float STRENGTH_MAX = 10f;
+    public static final float STRENGTH_MAX = com.vanvatcorporation.doubleclips.data.editing.AnimStrength.MAX;
 
     /** A strength that can be drawn: up to {@link #STRENGTH_MAX}, past the style's own slider (Advanced). A hand-edited file can hold anything. */
     public static float clampIntensity(Style style, float value) {
