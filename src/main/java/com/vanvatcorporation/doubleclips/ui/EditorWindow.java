@@ -4287,13 +4287,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
 
         // --- Playhead Sync Listeners ---
         // Update position when scrolling
-        tracksScrollPane.hvalueProperty().addListener((obs, old, newVal) -> {
-            updatePlayheadPosition();
-            syncVirtualizedClips();
-            placeRulerMarks();
-            placeTriggers();
-            scheduleVisibleThumbnailRefresh();
-        });
+        tracksScrollPane.hvalueProperty().addListener((obs, old, newVal) -> { if (!settlingWidth) timelineScrolled(); });
 
         // Update position when resizing viewport
         tracksScrollPane.viewportBoundsProperty().addListener((obs, old, newVal) -> {
@@ -4415,6 +4409,38 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         }
     }
 
+    /** What depends on the place the timeline is scrolled to. */
+    private void timelineScrolled() {
+        updatePlayheadPosition();
+        syncVirtualizedClips();
+        placeRulerMarks();
+        placeTriggers();
+        scheduleVisibleThumbnailRefresh();
+    }
+
+    /** The scroll value is on its way to where it belongs (see {@link #settleTimelineWidth}): nothing follows it meanwhile. */
+    private boolean settlingWidth;
+
+    /**
+     * Call after the ruler and the tracks got another width: makes {@code scrollPx} the left edge of the view. Both scroll panes move
+     * their value by themselves when their content changes its width, to keep the same pixel in view. They share that value, so the
+     * second one corrected what the first had corrected already, and the timeline jumped to another time. Here they do it at once, and
+     * the value is set after them.
+     */
+    private void settleTimelineWidth(double scrollPx) {
+        double viewport = tracksScrollPane.getViewportBounds().getWidth();
+        if (viewport <= 0) return;      // not laid out yet: nothing is scrolled
+        settlingWidth = true;
+        try {
+            rulerScrollPane.layout();
+            tracksScrollPane.layout();
+            double room = tracksPane.getPrefWidth() - viewport;
+            tracksScrollPane.setHvalue(room <= 0 ? 0 : Math.max(0, Math.min(1, scrollPx / room)));
+        } finally {
+            settlingWidth = false;
+        }
+    }
+
     private void applyPendingZoom() {
         zoomApplyScheduled = false;
         double newPps = zoomTargetPps;
@@ -4425,14 +4451,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         if (Math.abs(newPps - pixelsPerSecond) > 1e-3) {
             applyZoomLayout((float) newPps);
 
-            // Put the anchor back where it was on screen. Set before layout runs: the ScrollPane
-            // resolves hvalue against the new content width when it lays out.
-            double viewportWidth = tracksScrollPane.getViewportBounds().getWidth();
-            tracksScrollPane.setHvalue(TimelineZoomMath.hvalueForAnchor(
-                    zoomAnchorTime, zoomAnchorViewportX, newPps, tracksPane.getPrefWidth(), viewportWidth));
-
-            updatePlayheadPosition();
-            scheduleVisibleThumbnailRefresh();
+            // Put the anchor back where it was on screen.
+            settleTimelineWidth(zoomAnchorTime * newPps - zoomAnchorViewportX);
+            timelineScrolled();
         }
 
         // Keep the slider in step with gesture zooms without re-triggering the listener.
@@ -4466,7 +4487,7 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 node.setMaxWidth(clipW);
                 node.relayoutKeyframeKnots(newPps);
                 node.setupTrimInteractions(newPps); // trim drags convert pixels to time with this scale
-                node.refreshThumbnails();           // tile count follows the width; images refill once zoom settles
+                placeTiles(node);                   // the tiles follow the width; images refill once zoom settles
             }
         }
 
@@ -4495,10 +4516,11 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         Clip clip = node.getContainerClip();
         switch (clip.type) {
             case VIDEO:
-                return "V|" + node.computeTileCount() + "|" + clip.startClipTrim + "|" + clip.duration + "|" + clip.speedSignature();
+                return "V|" + node.computeTileCount() + "|" + node.getTileFirst() + "+" + node.getTileCount() + "|" + clip.startClipTrim + "|" + clip.duration + "|" + clip.speedSignature();
             case AUDIO:
                 // The waveform bitmap is drawn for a specific scale.
-                return "A|" + pixelsPerSecond + "|" + clip.startClipTrim + "|" + clip.duration + "|" + clip.speedSignature()
+                double[] stretch = waveStretch(clip);
+                return "A|" + pixelsPerSecond + "|" + Math.round(stretch[0]) + "+" + Math.round(stretch[1]) + "|" + clip.isReverse() + "|" + clip.startClipTrim + "|" + clip.duration + "|" + clip.speedSignature()
                         + "|" + com.vanvatcorporation.doubleclips.data.editing.VolumeCurve.signature(clip);
             case IMAGE:
                 return "I|" + clip.getClipName();
@@ -4507,7 +4529,27 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         }
     }
 
-    /** Generates thumbnails for a clip only if it is near the viewport and what it shows has changed. */
+    /** The viewport's width as far as the pictures are concerned: before (and in) the first layout passes it is not known, or far too wide. */
+    private double pictureViewport() {
+        double viewport = tracksScrollPane.getViewportBounds().getWidth();
+        return viewport <= 0 ? 1600 : Math.min(viewport, 4000);
+    }
+
+    /** Tiles the window of a video clip moves by, so that scrolling a little changes nothing. */
+    private static final int TILE_WINDOW_STEP = 8;
+
+    /** Gives a video clip views for the tiles on screen and up to a viewport either side, however long the clip is. */
+    private void placeTiles(ClipNode node) {
+        Clip clip = node.getContainerClip();
+        double step = node.tileStep();
+        if (clip.type != ClipType.VIDEO || step <= 0) return;
+        double viewport = pictureViewport(), margin = Math.min(1500, viewport);
+        double left = currentScrollPx() - margin - clip.startTime * pixelsPerSecond, right = left + viewport + 2 * margin;
+        int first = Math.max(0, (int) Math.floor(left / step / TILE_WINDOW_STEP) * TILE_WINDOW_STEP);
+        int end = Math.max(first, (int) Math.ceil(right / step / TILE_WINDOW_STEP) * TILE_WINDOW_STEP);
+        node.setTileWindow(first, end - first);
+    }
+
     /**
      * A video clip's own audio as a thin band along the bottom of its tiles (the iOS app does the same). Generated
      * like the audio clips' waveform: only near the viewport, only when what it shows changed, off the FX thread.
@@ -4515,11 +4557,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
     /** The widest stretch of a clip that gets a waveform bitmap (one bar per pixel column). */
     private static final double WAVE_WINDOW_PX = 4096.0;
 
-    private void ensureWaveBand(ClipNode node) {
-        Clip clip = node.getContainerClip();
-        if (clip.type != ClipType.VIDEO || !clip.isClipHasAudio()) return;
+    /** The stretch of a clip its waveform is drawn for now: {start, width} in pixels from the clip's left edge. */
+    private double[] waveStretch(Clip clip) {
         final float scale = pixelsPerSecond;
-
         // A long clip at a high zoom is far wider than a bitmap can be, so only the stretch around the viewport is drawn (at one bar
         // per pixel, where the whole clip squeezed into 4096 columns and stretched back smeared each bar over dozens of pixels). The
         // stretch moves in quarter-window steps, so scrolling redraws it only now and then.
@@ -4527,12 +4567,20 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         final double windowPx = Math.min(clipPx, WAVE_WINDOW_PX);
         double startPx = 0;
         if (clipPx > WAVE_WINDOW_PX) {
-            double centerPx = currentScrollPx() + tracksScrollPane.getViewportBounds().getWidth() / 2.0 - clip.startTime * scale;
+            double centerPx = currentScrollPx() + pictureViewport() / 2.0 - clip.startTime * scale;
             double step = WAVE_WINDOW_PX / 4.0;
             startPx = Math.floor((centerPx - WAVE_WINDOW_PX / 2.0) / step) * step;
             startPx = Math.max(0, Math.min(clipPx - windowPx, startPx));
         }
-        final double x = startPx, w = windowPx;
+        return new double[]{startPx, windowPx};
+    }
+
+    private void ensureWaveBand(ClipNode node) {
+        Clip clip = node.getContainerClip();
+        if (clip.type != ClipType.VIDEO || !clip.isClipHasAudio()) return;
+        final float scale = pixelsPerSecond;
+        final double[] stretch = waveStretch(clip);
+        final double x = stretch[0], w = stretch[1];
         final double fromSeconds = x / scale, toSeconds = (x + w) / scale;
 
         final String sig = "W|" + scale + "|" + clip.startClipTrim + "|" + clip.duration + "|" + clip.speedSignature()
@@ -4552,9 +4600,11 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         });
     }
 
+    /** Generates thumbnails for a clip only if it is near the viewport and what it shows has changed. */
     private void ensureThumbnails(ClipNode node) {
         if (!isNodeNearViewport(node.getContainerClip())) return; // picked up when scrolled/zoomed near
         ensureWaveBand(node);
+        placeTiles(node);
         String signature = thumbnailSignature(node);
         if (signature.equals(node.getThumbSignature())) return;
         node.setThumbSignature(signature);
@@ -4567,10 +4617,15 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             thumbnailSettleTimer = new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));
             thumbnailSettleTimer.setOnFinished(e -> refreshVisibleThumbnails());
         }
+        // Playback scrolls all the time, so it never gets quiet: what comes into view is asked for along the way.
+        if (isPlaying && System.nanoTime() - lastThumbnailRefresh > 1_000_000_000L) refreshVisibleThumbnails();
         thumbnailSettleTimer.playFromStart();
     }
 
+    private long lastThumbnailRefresh;
+
     private void refreshVisibleThumbnails() {
+        lastThumbnailRefresh = System.nanoTime();
         if (timeline == null || timeline.tracks == null) return;
         for (Track track : timeline.tracks) {
             for (Clip clip : track.clips) {
@@ -4886,18 +4941,23 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                 () -> node.getParent() == null || !signature.equals(node.getThumbSignature());
 
         if (clip.type == ClipType.VIDEO) {
-            node.refreshThumbnails(); // make sure the tile slots exist before images arrive
             final int tileCount = node.computeTileCount();
-            if (tileCount <= 0) {
+            final int tilesShown = node.getTileCount();
+            if (tileCount <= 0 || tilesShown <= 0) {
                 node.setThumbSignature(null); // not sized yet - try again on the next refresh
                 return;
             }
+            // Those on screen first, then the ones a scroll would bring in.
+            final double middle = (currentScrollPx() + pictureViewport() / 2.0 - clip.startTime * pixelsPerSecond) / node.tileStep() - 0.5;
+            final int firstTile = node.getTileFirst();
+            final int[] order = java.util.stream.IntStream.range(firstTile, firstTile + tilesShown).boxed()
+                    .sorted(java.util.Comparator.comparingDouble(i -> Math.abs(i - middle))).mapToInt(Integer::intValue).toArray();
             loadForNode(node, () -> {
                 float tileDuration = (float) (clip.duration / tileCount);
                 // A tile shows the source frame the clip plays at that moment (speed-aware), not the frame at trim + time.
                 final com.vanvatcorporation.doubleclips.data.editing.ClipTimeMap speedMap = clip.timeMapSnapshot();
                 int decoded = 0;
-                for (int i = 0; i < tileCount; i++) {
+                for (int i : order) {
                     if (stale.getAsBoolean())
                         return; // node removed, or re-zoomed/re-trimmed since this job was queued
                     // A reversed clip plays its used range backwards from its end, so the tiles run from the source's end down.
@@ -4923,15 +4983,17 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
             });
         } else if (clip.type == ClipType.AUDIO) {
             final float scale = pixelsPerSecond;
+            final double clipPx = Math.max(1e-3, clip.duration * scale);
+            final double[] stretch = waveStretch(clip);
             loadForNode(node, () -> {
                 if (stale.getAsBoolean()) return;
-                Image img = AudioUtils.generateAudioWaveformImage(
-                        clip.getAbsolutePreviewPath(project, ".wav"), clip, scale, (int) TRACK_HEIGHT, 1, 0); // 2
-                if (img != null) {
-                    javafx.application.Platform.runLater(() -> {
-                        if (!stale.getAsBoolean()) node.setSingleThumbnail(img);
-                    });
-                }
+                Image img = AudioUtils.generateAudioWaveformImage(clip.getAbsolutePreviewPath(project, ".wav"), clip, scale,
+                        (int) TRACK_HEIGHT, stretch[0] / scale, (stretch[0] + stretch[1]) / scale);
+                javafx.application.Platform.runLater(() -> {
+                    if (stale.getAsBoolean()) return;
+                    if (img != null) node.setSingleThumbnail(img, stretch[0] / clipPx, (stretch[0] + stretch[1]) / clipPx);
+                    else node.setThumbSignature(null);      // no preview audio yet: a later refresh tries again
+                });
             });
         } else if (clip.type == ClipType.IMAGE) {
             loadForNode(node, () -> {
@@ -5082,12 +5144,19 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
         double contentWidth = Math.max(1200, totalDuration * pixelsPerSecond + 1000); // Add 1000px padding at end
 
         // Refresh Ruler
+        final double scrolledTo = currentScrollPx();
+        final boolean widthChanged = Math.abs(contentWidth - tracksPane.getPrefWidth()) > 0.5;
         buildRuler(contentWidth);
         if (triggerStrip != null) triggerStrip.show(com.vanvatcorporation.doubleclips.Triggers.of(timeline));
 
         // Update Tracks Pane dimensions
         tracksPane.setPrefWidth(contentWidth);
         tracksPane.setPrefHeight(timeline.tracks.size() * (TRACK_HEIGHT + TRACK_SPACING));
+        if (widthChanged) {     // the project got longer or shorter: the view stays where it is
+            settleTimelineWidth(scrolledTo);
+            placeRulerMarks();
+            placeTriggers();
+        }
 
         // Use a set to track nodes that should remain in the pane
         java.util.Set<javafx.scene.Node> activeNodes = new java.util.HashSet<>();
@@ -5218,7 +5287,9 @@ public class EditorWindow extends Stage implements PropertyContext, com.vanvatco
                     // A scroll by hand: its tiles come when it settles (scheduleVisibleThumbnailRefresh). Decoding them while it moves
                     // took the processor from the drawing. Playback scrolls all the time, so there they come at once, one by one.
                     if (isPlaying) ensureThumbnails(node);
-                } else if (!realize && has) {
+                } else if (realize) {
+                    placeTiles((ClipNode) clip.viewRef);    // the pictures that are there go along; the rest come when the scroll settles
+                } else if (has) {
                     tracksPane.getChildren().remove((ClipNode) clip.viewRef);
                     clip.viewRef = null;
                     TransitionKnot cube = transitionCubes.remove(clip);

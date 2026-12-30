@@ -44,8 +44,14 @@ public class ClipNode extends Pane {
     /** The tiles of a video clip: plain image views placed by {@link #refreshThumbnails}. They are reused, never remade, when the zoom
         changes: a new node has to be styled, which made every step of a zoom slow. The first {@link #tileCount} are in use. */
     private final Pane    thumbnailRow;
-    private int tileCount;
+    /** Only the tiles around the viewport have a view: view 0 shows tile {@link #tileFirst} of the clip's {@link #tileTotal}. */
+    private int tileFirst, tileCount, tileTotal;
+    private int wantedFirst, wantedCount;
+    /** The tile total the pictures shown were made for: at another zoom they belong to other moments. */
+    private int picturesTotal = -1;
     private final ImageView singleImageOverlay;
+    private final javafx.beans.property.DoubleProperty singleFrom = new javafx.beans.property.SimpleDoubleProperty(0);
+    private final javafx.beans.property.DoubleProperty singlePart = new javafx.beans.property.SimpleDoubleProperty(1);
     /** A video clip's own audio as a thin waveform band along the bottom edge (like the iOS app). */
     private final ImageView waveBand;
     private final javafx.beans.property.DoubleProperty waveBandWidth = new javafx.beans.property.SimpleDoubleProperty(0);
@@ -242,7 +248,8 @@ public class ClipNode extends Pane {
         singleImageOverlay = new ImageView();
         singleImageOverlay.setMouseTransparent(true);
         singleImageOverlay.setPreserveRatio(false);
-        singleImageOverlay.fitWidthProperty().bind(widthProperty());
+        singleImageOverlay.xProperty().bind(widthProperty().multiply(singleFrom));
+        singleImageOverlay.fitWidthProperty().bind(widthProperty().multiply(singlePart));
         singleImageOverlay.fitHeightProperty().bind(heightProperty());
         singleImageOverlay.setVisible(false);
 
@@ -354,8 +361,10 @@ public class ClipNode extends Pane {
      * Call this from a background thread result once frames are decoded.
      */
     public void setThumbnailImage(int tileIndex, Image image) {
-        if (tileIndex < 0 || tileIndex >= tileCount) return;
-        ((ImageView) thumbnailRow.getChildren().get(tileIndex)).setImage(image);
+        int view = tileIndex - tileFirst;
+        if (view < 0 || view >= tileCount) return;
+        picturesTotal = tileTotal;
+        ((ImageView) thumbnailRow.getChildren().get(view)).setImage(image);
     }
 
     /**
@@ -374,6 +383,31 @@ public class ClipNode extends Pane {
         double h = getPrefHeight() > 0 ? getPrefHeight() : getHeight();
         if (w <= 0 || h <= 0) return 0;
         return (int) Math.ceil(w / (h * THUMB_ASPECT)) + 1;
+    }
+
+    /** Pixels from one tile to the next; 0 while the clip has no size. */
+    public double tileStep() {
+        double h = getPrefHeight() > 0 ? getPrefHeight() : getHeight();
+        return h <= 0 ? 0 : h * THUMB_ASPECT + 1;
+    }
+
+    /** Which tiles are near the screen: a long clip has thousands, and each picture is a decode of its own. */
+    public void setTileWindow(int first, int count) {
+        wantedFirst = Math.max(0, first);
+        wantedCount = Math.max(0, count);
+        refreshThumbnails();
+    }
+
+    public int getTileFirst() { return tileFirst; }
+
+    /**
+     * The picture of a clip that is one image (a waveform), for the stretch from {@code from} to {@code to} of the clip's width (0..1).
+     * It stretches with the clip while the zoom changes.
+     */
+    public void setSingleThumbnail(Image image, double from, double to) {
+        singleFrom.set(from);
+        singlePart.set(to - from);
+        setSingleThumbnail(image);
     }
 
     /**
@@ -984,39 +1018,48 @@ public class ClipNode extends Pane {
         if (w <= 0 || h <= 0) return;
 
         double tw      = h * THUMB_ASPECT;                    // tile pixel width
-        int    needed  = (int) Math.ceil(w / tw) + 1;         // +1 for partial right tile
-        if (needed == tileCount && tw == lastTileWidth && h == lastTileHeight) return; // nothing changed
+        int    total   = clip.type == ClipType.VIDEO ? (int) Math.ceil(w / tw) + 1 : 0;   // +1 for partial right tile; the other kinds show one picture
+        int    first   = Math.min(wantedFirst, total);
+        int    needed  = Math.min(wantedCount, total - first);
         boolean resized = tw != lastTileWidth || h != lastTileHeight;
-        lastTileWidth = tw;
-        lastTileHeight = h;
+        if (first == tileFirst && needed == tileCount && total == tileTotal && !resized) return; // nothing changed
 
         List<javafx.scene.Node> tiles = thumbnailRow.getChildren();
-        if (clip.type == ClipType.VIDEO && needed > tiles.size()) {   // the other kinds show one picture, not tiles
-            List<javafx.scene.Node> more = new ArrayList<>(needed - tiles.size());
-            for (int i = tiles.size(); i < needed; i++) {
-                ImageView iv = new ImageView();
-                iv.setManaged(false);
-                iv.setPreserveRatio(false);
-                iv.setSmooth(true);
-                iv.setX(i * (tw + 1));
-                iv.setFitWidth(tw);
-                iv.setFitHeight(h);
-                more.add(iv);
-            }
-            tiles.addAll(more);
+        while (tiles.size() < needed) {
+            ImageView iv = new ImageView();
+            iv.setManaged(false);
+            iv.setPreserveRatio(false);
+            iv.setSmooth(true);
+            iv.setVisible(false);
+            tiles.add(iv);
         }
-        tileCount = Math.min(needed, tiles.size());
+        // Scrolled: each picture goes along with its tile. While the zoom changes they stay where they are on the screen instead, so the
+        // clip isn't empty until the pictures for the new zoom are there.
+        int moved = first - tileFirst;
+        if (moved != 0 && total == picturesTotal) {
+            Image[] shown = new Image[tileCount];
+            for (int i = 0; i < tileCount; i++) shown[i] = ((ImageView) tiles.get(i)).getImage();
+            for (int i = 0; i < needed; i++) {
+                int from = i + moved;
+                ((ImageView) tiles.get(i)).setImage(from >= 0 && from < shown.length ? shown[from] : null);
+            }
+        }
+        tileFirst = first;
+        tileCount = needed;
+        tileTotal = total;
+        lastTileWidth = tw;
+        lastTileHeight = h;
         for (int i = 0; i < tiles.size(); i++) {
             ImageView iv = (ImageView) tiles.get(i);
-            if (resized) {
-                iv.setX(i * (tw + 1));
+            boolean used = i < needed;
+            if (used) {
+                iv.setX((first + i) * (tw + 1));
                 iv.setFitWidth(tw);
                 iv.setFitHeight(h);
+            } else {
+                iv.setImage(null);   // out of use: its picture is not kept
             }
-            if (iv.isVisible() != i < tileCount) {
-                iv.setVisible(i < tileCount);
-                if (i >= tileCount) iv.setImage(null);   // out of use: its picture is not kept
-            }
+            iv.setVisible(used);
         }
     }
 
