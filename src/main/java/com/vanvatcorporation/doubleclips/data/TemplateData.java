@@ -11,6 +11,8 @@ public class TemplateData implements Serializable {
     private String templateDescription;
     private String ffmpegCommand;
     private String templateSnapshotLink;
+    /** The same picture, small. Null = an older server: templateSnapshotLink is used, which can be several MB. */
+    private String templateThumbnailLink;
     private String templateVideoLink;
     private long templateTimestamp;
     private long templateDuration;
@@ -55,6 +57,10 @@ public class TemplateData implements Serializable {
     public String getTemplateDescription() { return templateDescription; }
     public String getFfmpegCommand() { return ffmpegCommand; }
     public String getTemplateSnapshotLink() { return templateSnapshotLink; }
+    /** The picture for cards and for the moment before the video plays. */
+    public String getTemplateThumbnailLink() {
+        return templateThumbnailLink == null || templateThumbnailLink.isEmpty() ? templateSnapshotLink : templateThumbnailLink;
+    }
     public String getTemplateVideoLink() { return templateVideoLink; }
     public long getTemplateTimestamp() { return templateTimestamp; }
     public long getTemplateDuration() { return templateDuration; }

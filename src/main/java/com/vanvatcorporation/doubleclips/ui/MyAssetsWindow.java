@@ -21,7 +21,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -176,16 +175,11 @@ public final class MyAssetsWindow {
         if (asset.previewUrl != null) {
             Long version = pictureVersion.get(asset.id);
             String url = version == null ? asset.previewUrl : asset.previewUrl + (asset.previewUrl.contains("?") ? "&" : "?") + "v=" + version;
-            Image image = new Image(url, 80, 0, true, true, true);
-            ImageView view = new ImageView(image);
+            ImageView view = new ImageView();
             view.setFitWidth(80);
             view.setFitHeight(54);
             view.setPreserveRatio(true);
-            view.setVisible(false);
-            Runnable decide = () -> view.setVisible(image.getProgress() >= 1.0 && !image.isError());
-            image.progressProperty().addListener((o, was, now) -> decide.run());
-            image.errorProperty().addListener((o, was, now) -> decide.run());
-            decide.run();
+            com.vanvatcorporation.doubleclips.helper.NetPictures.load(url, 80, 0, view::setImage);
             thumb.getChildren().add(view);
         }
 

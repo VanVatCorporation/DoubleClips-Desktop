@@ -13,7 +13,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -159,14 +158,15 @@ final class CommunityStrip extends VBox {
 
     private static void addPreview(StackPane box, CommunityAsset a, double w, double h) {
         if (a.previewUrl == null) return;
-        Image image = new Image(a.previewUrl, w * 2, h * 2, true, true, true);
-        ImageView view = new ImageView(image);
+        ImageView view = new ImageView();
         view.setFitWidth(w);
         view.setFitHeight(h);
         view.setPreserveRatio(true);
         // the icon stays until there is a picture
-        image.progressProperty().addListener((o, was, now) -> {
-            if (now.doubleValue() >= 1 && !image.isError()) box.getChildren().setAll(view);
+        com.vanvatcorporation.doubleclips.helper.NetPictures.load(a.previewUrl, w * 2, h * 2, image -> {
+            if (image == null) return;
+            view.setImage(image);
+            box.getChildren().setAll(view);
         });
     }
 }

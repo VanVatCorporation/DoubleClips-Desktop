@@ -35,7 +35,6 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -222,7 +221,7 @@ public final class PacksWindow extends Stage {
         view.setFitWidth(size);
         view.setFitHeight(size);
         view.setPreserveRatio(true);
-        view.setImage(new Image(url, size * 2, 0, true, true, true));
+        com.vanvatcorporation.doubleclips.helper.NetPictures.load(url, size * 2, 0, view::setImage);
         return view;
     }
 

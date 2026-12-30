@@ -21,7 +21,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.image.Image;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -373,7 +372,7 @@ public final class AssetsBrowser extends VBox {
 
         CoverPicture picture = new CoverPicture(0.62, 12, new FontIcon(AssetUi.icon(a.kind)));
         // The poster's small JPEG: browsing never touches the poster's file or allowance. Background loading keeps the grid responsive.
-        if (a.previewUrl != null) picture.setPicture(new Image(a.previewUrl, cardWidth * 2, 0, true, true, true));
+        if (a.previewUrl != null) com.vanvatcorporation.doubleclips.helper.NetPictures.load(a.previewUrl, cardWidth * 2, 0, picture::setPicture);
 
         Label title = new Label(a.title);
         title.getStyleClass().add("card-title");

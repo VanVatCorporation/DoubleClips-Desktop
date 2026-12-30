@@ -17,7 +17,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.image.Image;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -224,10 +223,8 @@ public class TemplateGridView extends ScrollPane {
         card.setCursor(javafx.scene.Cursor.HAND);
 
         CoverPicture picture = new CoverPicture(1.38, 12, new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOVIE_OPEN_OUTLINE));
-        if (data.getTemplateSnapshotLink() != null) {
-            // twice the card's width, for sharp screens; background loading keeps the grid responsive while a page arrives
-            picture.setPicture(new Image(data.getTemplateSnapshotLink(), 480, 0, true, true, true));
-        }
+        // twice the card's width, for sharp screens
+        com.vanvatcorporation.doubleclips.helper.NetPictures.load(data.getTemplateThumbnailLink(), 480, 0, picture::setPicture);
 
         Label titleLabel = new Label(data.getTemplateTitle());
         titleLabel.getStyleClass().add("card-title");
