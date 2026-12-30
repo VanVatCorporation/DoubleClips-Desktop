@@ -1448,6 +1448,9 @@ public class ExportWindow extends Stage {
         if (!isExporting) tellEnded("cancelled");      // the user backed out of a question about it
     }
 
+    /** Working, or waiting for the user to say where its file goes. */
+    boolean isBusy() { return isExporting || onEnded != null; }
+
     public String exportProgress() {
         double p = taskProgressBar.getProgress();
         return taskStatusLabel.getText() + (p > 0 ? " " + Math.round(p * 100) + "%" : "");

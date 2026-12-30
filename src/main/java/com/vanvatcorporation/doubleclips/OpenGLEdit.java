@@ -111,6 +111,8 @@ public class OpenGLEdit {
     }
 
     public static final String UNIT_CHARACTER = "CHARACTER", UNIT_WORD = "WORD", UNIT_LINE = "LINE";
+    /** {@link DrawCommand#textUnitMode} of a text's background box, drawn on its own under the units: it stays still while they move. */
+    public static final String UNIT_BOX = "BOX";
     public static final float DEFAULT_TEXT_STAGGER = 0.6f;
 
     /** True when this text clip animates per unit (and so must be drawn as units while an animation window is open). */
@@ -118,9 +120,7 @@ public class OpenGLEdit {
         if (clip == null || clip.type != ClipType.TEXT) return false;
         com.vanvatcorporation.doubleclips.data.editing.TextStyleData style = clip.effectiveTextStyle();
         String mode = style.unitMode;
-        // A background box belongs to the whole text, so with one the text animates as a block.
-        return !style.hasBackground()
-                && (UNIT_CHARACTER.equals(mode) || UNIT_WORD.equals(mode) || UNIT_LINE.equals(mode));
+        return UNIT_CHARACTER.equals(mode) || UNIT_WORD.equals(mode) || UNIT_LINE.equals(mode);
     }
 
     /** Required to produce DrawCommands for TEXT clips; without it they are skipped. */
@@ -801,6 +801,8 @@ public class OpenGLEdit {
     /**
      * The clip's own effect ({@link Clip#clipEffect}) at {@code t}, or null when it has none, names one this version doesn't
      * know, or its window (start = offset into the clip, length = duration, 0 = until the clip's end) isn't open now.
+     * In a transition the clip also shows a little before its start or after its end: an effect that starts with the clip, or
+     * lasts to its end, stays on there (held at its first / last moment, as on iOS) instead of switching off halfway.
      */
     private EffectCommand ownEffectOf(Clip clip, float t) {
         if (clip == null || clip.clipEffect == null || clip.clipEffect.style == null) return null;
@@ -812,6 +814,8 @@ public class OpenGLEdit {
         float room = clip.duration - start;
         float length = clip.clipEffect.duration > 0f ? Math.min(clip.clipEffect.duration, room) : room;
         float elapsed = t - clip.startTime - start;
+        if (elapsed < 0f && start <= 1e-3f) elapsed = 0f;
+        else if (elapsed > length && length >= room - 1e-3f) elapsed = length;
         if (elapsed < 0f || elapsed > length) return null;
         float progress = length > 1e-3f ? Math.max(0f, Math.min(1f, elapsed / length)) : 1f;
         return EffectCommand.of(clip, style, EffectCatalog.clampIntensity(style, strengthAt(clip, clip.clipEffect, t)), progress, elapsed, length, t);
@@ -1097,8 +1101,11 @@ public class OpenGLEdit {
     private List<DrawCommand> buildTextUnitCommands(Clip clip, float t, int canvasWidth, int canvasHeight, float[] projection) {
         if (clip.type != ClipType.TEXT || textUnitProvider == null || textMetrics == null) return null;
         TextMotion motion = textMotionAt(clip, t);
-        // A background box belongs to the whole text, so with one the text moves as a block.
-        if (motion != null ? motion.unitMode() == null || clip.effectiveTextStyle().hasBackground() : !animatesPerUnit(clip)) return null;
+        if (motion != null ? motion.unitMode() == null : !animatesPerUnit(clip)) return null;
+        boolean hasBox = clip.effectiveTextStyle().hasBackground();
+        int blend = com.vanvatcorporation.doubleclips.data.editing.ClipBlendMode.glId(clip.blendMode);
+        // Units carry no masks and blend one by one: a box would lose its mask, or mix with its own letters. Such a text moves as a block.
+        if (hasBox && (clip.hasMasks() || blend != 0)) return null;
 
         ClipAnimation inDef = animationFor(clip.inAnimation, ClipAnimation.Direction.IN);
         ClipAnimation outDef = ClipAnimation.outBeside(inDef, animationFor(clip.outAnimation, ClipAnimation.Direction.OUT));
@@ -1158,16 +1165,19 @@ public class OpenGLEdit {
         stagger = Math.max(0f, Math.min(0.95f, stagger));
         int[] rank = unitRanks(n, motion != null ? motion.unitOrder() : textStyle.unitOrder, clip);
 
-        List<DrawCommand> out = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            TextUnit u = units.get(i);
-            float frac = n > 1 ? rank[i] / (float) (n - 1) : 0f;
-            ClipAnimationFrame anim = motion != null ? motion.unit(frac) : unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
+        // A background box stays still while the units animate (as on the phones): it is drawn first, as one more "unit" the size
+        // of the whole block with no animation, so it follows the clip's own position, scale and rotation.
+        List<DrawCommand> out = new ArrayList<>(n + 1);
+        for (int i = hasBox ? -1 : 0; i < n; i++) {
+            boolean isBox = i < 0;
+            TextUnit u = isBox ? new TextUnit(0f, 0f, textW, textH) : units.get(i);
+            float frac = !isBox && n > 1 ? rank[i] / (float) (n - 1) : 0f;
+            ClipAnimationFrame anim = isBox ? ClipAnimationFrame.NEUTRAL : motion != null ? motion.unit(frac) : unitAnimation(inOpen, inDef, outDef, inDur, outDur, clip.startTime, clipEnd, t, stagger, frac)
                     .scaledDeviation(com.vanvatcorporation.doubleclips.data.editing.AnimStrength.at(clip, inOpen, t));
 
             // Its ghosts first (the same letter, a little earlier and fainter), then the letter itself on top.
             ClipAnimationFrame own = anim;
-            for (int k = motion != null ? motion.echoes() : 0; k >= 0; k--) {
+            for (int k = !isBox && motion != null ? motion.echoes() : 0; k >= 0; k--) {
                 if (k > 0) {
                     anim = motion.echo(frac, k);
                     if (anim == own || anim.isNeutral() && own.isNeutral()) continue;
@@ -1192,7 +1202,7 @@ public class OpenGLEdit {
                 float[] mvp = new float[16];
                 multiplyMM(mvp, unitProjection, model);
 
-                out.add(new DrawCommand(clip, 0f, mvp,
+                DrawCommand unit = new DrawCommand(clip, 0f, mvp,
                         opacityBase * look.opacity() * (k > 0 ? motion.echoOpacity(k) : 1f),
                         hueBase + look.hueDegrees(),
                         satBase * look.saturation(),
@@ -1200,7 +1210,9 @@ public class OpenGLEdit {
                         tempBase + look.temperatureKelvin(),
                         0f, // blur is not applied per unit
                         anim.warpTopWidth(), anim.warpBottomWidth(), anim.warpHeight(), look.contrast(),
-                        unitMode, i, look.exposure(), null)); // exposure yes; the streak group is not applied per unit (as on iOS)
+                        isBox ? UNIT_BOX : unitMode, isBox ? 0 : i, look.exposure(), null); // exposure yes; the streak group is not applied per unit (as on iOS)
+                unit.blendMode = blend;
+                out.add(unit);
             }
         }
         return out;

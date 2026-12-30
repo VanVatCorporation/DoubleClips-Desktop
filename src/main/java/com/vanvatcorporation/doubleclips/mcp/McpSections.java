@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.vanvatcorporation.doubleclips.AnimationChoices;
 import com.vanvatcorporation.doubleclips.ClipAnimation;
+import com.vanvatcorporation.doubleclips.ClipAnimationAssets;
 import com.vanvatcorporation.doubleclips.ClipPreset;
 import com.vanvatcorporation.doubleclips.ColorGrade;
 import com.vanvatcorporation.doubleclips.EffectCatalog;
@@ -353,8 +354,7 @@ final class McpSections {
             if (s.startsWith("text_")) {
                 if (c.type != ClipType.TEXT) throw bad("Only a text clip has \"" + s + "\".");
                 ClipAnimation.Direction d = direction(s.substring(5));
-                SharedPackage.TextAnimation t = none ? null : SharedPackage.textAnimation(type);
-                if (!none && (t == null || t.part(d) == null)) throw bad("Unknown animation \"" + type + "\" for " + s + ". Call list_animations.");
+                SharedPackage.TextAnimation t = none ? null : textAnimation(type, d, s);
                 made = none ? null : new AnimationClip(type, num(a, "duration", t.defaultSeconds(d), 0.05f, 600));
                 if (made != null) made.strength = num(a, "strength", 1, 0, 10);
                 c.setTextAnimation(d, made);
@@ -367,6 +367,14 @@ final class McpSections {
             made.strength = num(a, "strength", 1, 0, 10);
             if (s.equals("in")) c.inAnimation = made; else c.outAnimation = made;   // a combo is an "in" that lasts the whole clip
         }
+    }
+
+    /** A text animation that has this direction. Loads the bundled and installed ones first: nothing else may have done so yet. */
+    static SharedPackage.TextAnimation textAnimation(String type, ClipAnimation.Direction d, String slot) {
+        ClipAnimationAssets.loadAll(); // no-op after the first call
+        SharedPackage.TextAnimation t = SharedPackage.textAnimation(type);
+        if (t == null || t.part(d) == null) throw bad("Unknown animation \"" + type + "\" for " + slot + ". Call list_animations.");
+        return t;
     }
 
     static ClipAnimation.Direction direction(String json) {

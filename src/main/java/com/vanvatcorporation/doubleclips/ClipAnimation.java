@@ -259,7 +259,25 @@ public final class ClipAnimation {
         SWARM_GAP("swarm.gap", 0.6, 0, 4, true),
         SHATTER_TOSS("shatter.toss", 0, 0, 20, true),
         /** Which side shatter.count shards fit along: 0 the long one, 1 the short one (a line of text: bits as big as its letters). */
-        SHATTER_SIDE("shatter.side", 0, 0, 1, true);
+        SHATTER_SIDE("shatter.side", 0, 0, 1, true),
+        // vignette darkens toward the corners from vignette.size on, edgeBlur softens the same rim (sigma as a fraction of the canvas WIDTH);
+        // burst pours light out of the parts brighter than burst.cut, away from the centre; leak lays a warm light leak over the picture
+        // (glow.hue, moved by leak.pos); liquid bends the picture like a fluid (moved by fx.time); tear shifts thin rows at random
+        // (pattern: fx.seed); tile.cols x tile.rows whole copies, each cropped to fill its cell.
+        VIGNETTE("vignette", 0, 0, 1),
+        VIGNETTE_SIZE("vignette.size", 0.45, 0, 0.95, true),
+        EDGE_BLUR("edgeBlur", 0, 0, 0.1),
+        BURST("burst", 0, 0, 4),
+        BURST_LENGTH("burst.length", 0.7, 0.05, 1, true),
+        BURST_CUT("burst.cut", 0.6, 0, 0.98, true),
+        LEAK("leak", 0, 0, 1.5),
+        LEAK_POS("leak.pos", 0, -2, 2, true),
+        LIQUID("liquid", 0, 0, 0.5),
+        LIQUID_COUNT("liquid.count", 3, 0.5, 20, true),
+        TEAR("tear", 0, 0, 0.5),
+        TEAR_COUNT("tear.count", 120, 4, 400, true),
+        TILE_COLS("tile.cols", 1, 1, 12),
+        TILE_ROWS("tile.rows", 1, 1, 12);
 
         public final String json;
         public final double neutral;

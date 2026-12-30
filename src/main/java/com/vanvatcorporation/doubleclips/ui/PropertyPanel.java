@@ -1167,9 +1167,7 @@ public class PropertyPanel extends VBox {
         });
         fields.getChildren().add(new VBox(4, new Label(I18n.t("Order")), orderCombo));
 
-        String note = d.hasBackground()
-                ? I18n.t("A background box is on, so the text animates as one block. Turn the box off to animate each unit.")
-                : I18n.t("Plays this clip's In and Out animation on each unit in turn. Needs the OpenGL render engine; FFmpeg export animates the text as one block.");
+        String note = I18n.t("Plays this clip's In and Out animation on each unit in turn. Needs the OpenGL render engine; FFmpeg export animates the text as one block.");
         Label hint = new Label(note);
         hint.setWrapText(true);
         hint.getStyleClass().add("text-muted");
@@ -1429,7 +1427,7 @@ public class PropertyPanel extends VBox {
                 });
             }
         }));
-        Label hint = new Label(I18n.t("Letters, words or lines move on their own. Needs the OpenGL render engine; a background box makes the text move as one block."));
+        Label hint = new Label(I18n.t("Letters, words or lines move on their own. Needs the OpenGL render engine; a background box stays still under them."));
         hint.setWrapText(true);
         hint.getStyleClass().add("text-muted");
         hint.setStyle("-fx-font-size: 11px;");

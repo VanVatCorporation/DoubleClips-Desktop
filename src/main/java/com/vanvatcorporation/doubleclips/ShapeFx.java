@@ -16,7 +16,7 @@ import com.vanvatcorporation.doubleclips.ClipAnimation.Channel;
 public final class ShapeFx {
 
     /** Number of vec4s in {@code uShape}; the second half's values start at MORE. */
-    public static final int MORE = 22 + 2 * ClipAnimation.MAX_ART_SHAPES, VECTORS = MORE + 17;
+    public static final int MORE = 22 + 2 * ClipAnimation.MAX_ART_SHAPES, VECTORS = MORE + 20;
 
     private ShapeFx() { }
 
@@ -382,7 +382,10 @@ public final class ShapeFx {
                 f.get(Channel.PANELS_HUE) / 360f, f.get(Channel.PANELS_HUE2) / 360f, f.get(Channel.PANELS_WIDTH), f.get(Channel.FOCUS_SOFT),
                 f.get(Channel.FX_SEED), rad(f, Channel.BOX_TURN_Z), f.get(Channel.BOX_SCALE), f.get(Channel.SHATTER_FADE),
                 f.get(Channel.SWARM), f.get(Channel.SWARM_SCALE), f.get(Channel.SWARM_GAP), f.get(Channel.SHATTER_TOSS),
-                f.get(Channel.SHATTER_SIDE), 0f, 0f, 0f,
+                f.get(Channel.SHATTER_SIDE), f.get(Channel.VIGNETTE), f.get(Channel.VIGNETTE_SIZE), f.get(Channel.EDGE_BLUR),
+                f.get(Channel.BURST), f.get(Channel.BURST_LENGTH), f.get(Channel.BURST_CUT), f.get(Channel.LEAK),
+                f.get(Channel.LEAK_POS), f.get(Channel.LIQUID), f.get(Channel.LIQUID_COUNT), f.get(Channel.TEAR),
+                f.get(Channel.TEAR_COUNT), f.get(Channel.TILE_COLS), f.get(Channel.TILE_ROWS), f.edgeFill() ? 1f : 0f,
         };
         System.arraycopy(more, 0, out, MORE * 4, more.length);
     }
@@ -460,6 +463,23 @@ public final class ShapeFx {
             "        }\n" +
             "        if (hits < 0.5) cover = 0.0;\n" +
             "        p = found * cell;\n" +
+            "    }\n" +
+            "    if (uShape[65].y + uShape[65].z > 2.5) {\n" +
+            "        vec2 n = max(floor(vec2(uShape[65].y, uShape[65].z) + 0.5), vec2(1.0));\n" +
+            "        if (abs(p.x) > halfBox.x || abs(p.y) > halfBox.y) cover = 0.0;\n" +
+            "        vec2 cell = fract((p / span + 0.5) * n * 0.99999) - 0.5;\n" +
+            "        p = cell * span / n * min(n.x, n.y);\n" +
+            "    }\n" +
+            "    if (uShape[64].w > 0.00005) {\n" +
+            "        float row = floor((p.y / span.y + 0.5) * uShape[65].x), seed = floor(uShape[60].x) * 7.3;\n" +
+            "        p.x += ((shNoise(vec2(row * 0.17, seed + 0.5)) - 0.5) * 1.2 + (shHash(vec2(row, seed + 3.0)) - 0.5) * 0.8) * uShape[64].w * span.x;\n" +
+            "        if (uShape[65].w > 0.5) p.x = clamp(p.x, 0.5 - halfBox.x, halfBox.x - 0.5);\n" +
+            "    }\n" +
+            "    if (uShape[64].y > 0.00005) {\n" +
+            "        vec2 g = p / wide * uShape[64].z;\n" +
+            "        vec2 by = vec2(shNoise(g + vec2(uShape[54].w, 3.1)) + 0.5 * shNoise(g * 2.1 + vec2(7.7, uShape[54].w * 1.4)),\n" +
+            "                       shNoise(g + vec2(19.4, -uShape[54].w)) + 0.5 * shNoise(g * 2.1 + vec2(-uShape[54].w * 1.2, 31.8))) - 0.75;\n" +
+            "        if (abs(p.x) <= halfBox.x && abs(p.y) <= halfBox.y) p = clamp(p + by * uShape[64].y * span.x, 0.5 - halfBox, halfBox - 0.5);\n" +
             "    }\n" +
             "    if (abs(uShape[47].x - 1.0) + abs(uShape[47].z) > 0.0005) {\n" +
             "        if (abs(p.x) > halfBox.x || abs(p.y) > halfBox.y) cover = 0.0;\n" +
@@ -653,6 +673,45 @@ public final class ShapeFx {
             "        b /= 16.0;\n" +
             "        b.rgb = mix(b.rgb, vec3(dot(b.rgb, vec3(0.299, 0.587, 0.114))), uShape[54].x) * (1.0 - uShape[54].z);\n" +
             "        c += b * min(uShape[53].w, 1.0) * (1.0 - c.a);\n" +
+            "    }\n" +
+            "    if (uShape[62].y + uShape[62].w + uShape[63].x + uShape[63].w > 0.00005) {\n" +
+            "        float inBox = max(abs(start.x) - halfBox.x, abs(start.y) - halfBox.y) < 0.5 ? 1.0 : 0.0;\n" +
+            "        float rim = smoothstep(uShape[62].z, 1.0, length(start / halfBox) * 0.7071);\n" +
+            "        vec2 lo = max(boxLo, vec2(0.0)) + 0.5, hi = max(min(boxHi, canvas) - 0.5, lo);\n" +
+            "        if (uShape[62].w > 0.00005 && rim * inBox > 0.0) {\n" +
+            "            vec4 b = vec4(0.0);\n" +
+            "            float soft = min(rim * 2.0, 1.0);\n" +
+            "            for (int i = 0; i < 32; i++) {\n" +
+            "                float n = float(i), a = n * 2.3999632, r = sqrt((n + 0.5) / 32.0) * uShape[62].w * 2.0 * soft * canvas.x;\n" +
+            "                b += pictureAt(clamp(here + vec2(cos(a), sin(a)) * r, lo, hi) / canvas);\n" +
+            "            }\n" +
+            "            c = mix(c, b / 32.0, soft * c.a);\n" +
+            "        }\n" +
+            "        if (uShape[63].x > 0.0005) {\n" +
+            "            vec3 light = vec3(0.0);\n" +
+            "            float first = shHash(here);\n" +
+            "            for (int i = 0; i < 32; i++) {\n" +
+            "                float t = (float(i) + first) / 32.0;\n" +
+            "                vec2 at = start * (1.0 - uShape[63].y * t);\n" +
+            "                if (abs(at.x) > halfBox.x || abs(at.y) > halfBox.y) continue;\n" +
+            "                vec4 s = pictureAt(clamp(middle + at, lo, hi) / canvas);\n" +
+            "                float bright = clamp((max(s.r, max(s.g, s.b)) - uShape[63].z) / (1.0 - uShape[63].z), 0.0, 1.0);\n" +
+            "                light += s.rgb * bright * (1.0 - t);\n" +
+            "            }\n" +
+            "            light *= uShape[63].x / 8.0;\n" +
+            "            float most = clamp(max(light.r, max(light.g, light.b)), 0.0, 1.0);\n" +
+            "            c = vec4(min(c.rgb + light, vec3(1.0)), max(c.a, most));\n" +
+            "            c.rgb = min(c.rgb, vec3(c.a));\n" +
+            "        }\n" +
+            "        if (uShape[63].w > 0.0005) {\n" +
+            "            vec2 at = start / span;\n" +
+            "            float drift = uShape[64].x, n = 0.75 + 0.5 * shNoise(at * 2.3 + drift);\n" +
+            "            vec2 d1 = (at - vec2(drift * 0.9 - 0.45, 0.42)) * vec2(1.0, 1.25), d2 = (at - vec2(drift * 0.6 - 0.05, 0.55)) * vec2(1.0, 1.4);\n" +
+            "            vec3 light = shTint(hueR, satR) * exp(-dot(d1, d1) * 7.0 / n) + shTint(fract(hueR + 0.86), satR * 0.55) * exp(-dot(d2, d2) * 9.0 / n) * 0.7;\n" +
+            "            light = min(light * uShape[63].w, vec3(1.0)) * inBox;\n" +
+            "            c.rgb += light * (vec3(c.a) - c.rgb);\n" +
+            "        }\n" +
+            "        c.rgb *= 1.0 - uShape[62].y * rim * inBox;\n" +
             "    }\n" +
             "    return uShape[1].z > 0.5 ? vec4(c.rgb, 1.0) : c;\n" +
             "}\n";
