@@ -19,7 +19,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -406,21 +405,18 @@ public final class AssetsBrowser extends VBox {
         thumb.getChildren().add(placeholder);
         if (a.previewUrl != null) {
             // The poster's small JPEG: browsing never touches the poster's file or allowance. Background loading keeps the grid responsive.
-            Image image = new Image(a.previewUrl, inner, 0, true, true, true);
-            ImageView view = new ImageView(image);
+            ImageView view = new ImageView();
             view.setPreserveRatio(false);
             view.setFitWidth(inner);
             view.setFitHeight(thumbHeight);
             view.setVisible(false);
             // filled and cropped to the box (a tall phone video no longer sits in the middle of dark bars), like the iOS card
-            Runnable decide = () -> {
-                boolean ready = image.getProgress() >= 1.0 && !image.isError() && image.getWidth() > 0 && image.getHeight() > 0;
-                if (ready) view.setViewport(coverViewport(image.getWidth(), image.getHeight(), inner / thumbHeight));
-                view.setVisible(ready);
-            };
-            image.progressProperty().addListener((o, was, now) -> decide.run());
-            image.errorProperty().addListener((o, was, now) -> decide.run());
-            decide.run();
+            com.vanvatcorporation.doubleclips.helper.NetPictures.load(a.previewUrl, inner, 0, image -> {
+                if (image == null) return;
+                view.setImage(image);
+                view.setViewport(coverViewport(image.getWidth(), image.getHeight(), inner / thumbHeight));
+                view.setVisible(true);
+            });
             thumb.getChildren().add(view);
         }
 

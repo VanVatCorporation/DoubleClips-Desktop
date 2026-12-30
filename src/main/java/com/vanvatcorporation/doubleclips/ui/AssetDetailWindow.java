@@ -475,24 +475,23 @@ public final class AssetDetailWindow {
         if (asset.previewUrl == null) {
             noCover();
         } else {
-            Image image = new Image(asset.previewUrl, 500, 0, true, true, true);
-            ImageView view = new ImageView(image);
+            ImageView view = new ImageView();
             view.setFitWidth(500);
             view.setFitHeight(280);
             view.setPreserveRatio(true);
             view.setVisible(false);
-            Runnable decide = () -> {
-                boolean ready = image.getProgress() >= 1.0 && !image.isError();
-                if (image.isError() && player == null) noCover();
-                view.setVisible(ready);
-                if (ready && image.getHeight() > 0 && player == null) {
+            com.vanvatcorporation.doubleclips.helper.NetPictures.load(asset.previewUrl, 500, 0, image -> {
+                if (image == null) {
+                    if (player == null) noCover();
+                    return;
+                }
+                view.setImage(image);
+                view.setVisible(true);
+                if (player == null) {
                     coverRatio = image.getWidth() / image.getHeight();
                     fitPreview(coverRatio, view, null);          // the cover has the shape of the video: 9:16 stays 9:16
                 }
-            };
-            image.progressProperty().addListener((o, was, now) -> decide.run());
-            image.errorProperty().addListener((o, was, now) -> decide.run());
-            decide.run();
+            });
             box.getChildren().add(view);
         }
         addPlayOverlay(box);

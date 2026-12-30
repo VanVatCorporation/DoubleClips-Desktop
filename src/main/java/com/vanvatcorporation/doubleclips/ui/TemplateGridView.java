@@ -15,7 +15,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -230,10 +229,8 @@ public class TemplateGridView extends ScrollPane {
         ImageView thumbView = new ImageView();
         thumbView.setFitWidth(240);
         thumbView.setPreserveRatio(true);
-        if (data.getTemplateSnapshotLink() != null) {
-            // 240 wide is all the card shows; background loading keeps the grid responsive while a page arrives.
-            thumbView.setImage(new Image(data.getTemplateSnapshotLink(), 240, 0, true, true, true));
-        }
+        // Twice the card's width, for sharp pictures on HiDPI screens.
+        com.vanvatcorporation.doubleclips.helper.NetPictures.load(data.getTemplateThumbnailLink(), 480, 0, thumbView::setImage);
         thumbnailStack.getChildren().add(thumbView);
 
         Label titleLabel = new Label(data.getTemplateTitle());

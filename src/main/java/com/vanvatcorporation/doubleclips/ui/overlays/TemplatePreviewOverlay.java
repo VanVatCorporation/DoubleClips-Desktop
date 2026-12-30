@@ -28,7 +28,6 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseEvent;
@@ -296,9 +295,7 @@ public class TemplatePreviewOverlay extends StackPane {
         placeholder.fitWidthProperty().bind(videoBox.widthProperty());
         placeholder.fitHeightProperty().bind(videoBox.heightProperty());
         placeholder.setId("placeholder");
-        if (data.getTemplateSnapshotLink() != null && !data.getTemplateSnapshotLink().isEmpty()) {
-            placeholder.setImage(new Image(data.getTemplateSnapshotLink(), true));
-        }
+        com.vanvatcorporation.doubleclips.helper.NetPictures.load(data.getTemplateThumbnailLink(), 0, 0, placeholder::setImage);
         videoBox.getChildren().addAll(placeholder, status);
         videoBox.setOnMouseClicked(e -> togglePlay());
         videoBox.setOnSwipeLeft(e -> { openCreator(); e.consume(); });      // trackpad, like the swipe on the phones
