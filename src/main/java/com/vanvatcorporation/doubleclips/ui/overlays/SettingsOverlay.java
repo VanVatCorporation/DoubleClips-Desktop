@@ -120,7 +120,12 @@ public class SettingsOverlay extends StackPane {
         notifySwitch.selectedProperty().bindBidirectional(settings.earlyAccessNotificationsProperty());
         notifyRow.getChildren().add(notifySwitch);
 
-        generalGroup.getChildren().addAll(themeRow, new Separator(), languageRow, new Separator(), adsRow, new Separator(), notifyRow);
+        HBox motionRow = createSettingRow(I18n.t("Layout animations"), I18n.t("Pages and cards of the main window move a little when they appear"),
+                new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOTION_OUTLINE));
+        ToggleSwitch motionSwitch = new ToggleSwitch();
+        motionSwitch.selectedProperty().bindBidirectional(settings.layoutAnimationsProperty());
+        motionRow.getChildren().add(motionSwitch);
+        generalGroup.getChildren().addAll(themeRow, new Separator(), languageRow, new Separator(), motionRow, new Separator(), adsRow, new Separator(), notifyRow);
         
         // --- EDITING ---
         VBox editingGroup = createGroup(I18n.t("EDITING"));

@@ -5,19 +5,35 @@
     -fx-background-color: -color-bg-subtle;
     -fx-border-color: transparent -color-border-subtle transparent transparent;
     -fx-border-width: 0 1 0 0;
-    -fx-padding: 24 20;
+    -fx-padding: 22 14 14 14;
 }
 
-/* Sidebar nav buttons — large bold text, no icon, sketch style */
-.sidebar-button {
-    -fx-alignment: center-left;
-    -fx-padding: 10 16;
-    -fx-border-radius: 12;
-    -fx-background-radius: 12;
-    -fx-font-size: 20px;
+.sidebar-brand {
+    -fx-font-size: 17px;
     -fx-font-weight: bold;
-    -fx-background-color: transparent;
+}
+
+.app-button-primary.sidebar-create {
+    -fx-padding: 11 16;
+    -fx-font-size: 14px;
+}
+
+.app-button-primary.sidebar-create .ikonli-font-icon {
+    -fx-icon-size: 18px;
+}
+
+/* The pages. The block behind the picked one is its own node (SidebarMark), so it can slide */
+.sidebar-button,
+.sidebar-button:selected {
+    -fx-alignment: center-left;
+    -fx-padding: 9 12;
+    -fx-background-insets: 0;
+    -fx-background-radius: 10;
     -fx-border-color: transparent;
+    -fx-font-size: 14px;
+    -fx-background-color: transparent;
+    -fx-text-fill: -color-fg-default;
+    -fx-cursor: hand;
 }
 
 .sidebar-button:hover {
@@ -25,36 +41,155 @@
 }
 
 .sidebar-button:selected {
-    -fx-background-color: -color-accent-subtle;
+    -fx-background-color: transparent;
     -fx-text-fill: -color-accent-fg;
     -fx-font-weight: bold;
 }
 
+.sidebar-button > .ikonli-font-icon {
+    -fx-icon-size: 19px;
+    -fx-icon-color: -color-fg-muted;
+}
+
+.sidebar-button:selected > .ikonli-font-icon {
+    -fx-icon-color: -color-accent-fg;
+}
+
+.sidebar-mark {
+    -fx-background-color: -color-accent-subtle;
+    -fx-background-radius: 10;
+}
+
 /* ============================================
-   START CREATING BUTTON (in sidebar)
+   PAGES OF THE MAIN WINDOW
    ============================================ */
-.start-creating-button {
-    -fx-background-color: #007AFF;
-    -fx-background-radius: 20;
-    -fx-border-radius: 20;
-    -fx-padding: 24 20;
-    -fx-alignment: center;
-    -fx-text-fill: white;
-    -fx-font-size: 16px;
+.page-title {
+    -fx-font-size: 26px;
     -fx-font-weight: bold;
-    -fx-wrap-text: true;
-    -fx-text-alignment: center;
-    -fx-effect: dropshadow(three-pass-box, rgba(0,122,255,0.35), 12, 0, 0, 4);
+}
+
+.page-subtitle {
+    -fx-font-size: 13px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+.page-search {
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-padding: 8 12;
+}
+
+.page-scroll,
+.page-scroll > .viewport {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.app-button.app-button-icon {
+    -fx-padding: 8 10;
+}
+
+.app-button.home-action {
+    -fx-padding: 9 16 9 9;
+    -fx-background-radius: 12;
+    -fx-border-radius: 12;
+    -fx-font-weight: bold;
+}
+
+/* A card: the picture reaches its edges, the texts have their own padding */
+.home-card {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-radius: 14;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 14;
+    -fx-border-width: 1;
+    -fx-padding: 6 6 10 6;
     -fx-cursor: hand;
 }
 
-.start-creating-button:hover {
-    -fx-background-color: #0062CC;
+.home-card:hover {
+    -fx-border-color: -color-accent-emphasis;
+    -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.16), 14, 0, 0, 4);
 }
 
-.start-creating-button .ikonli-font-icon {
+.card-picture {
+    -fx-background-color: -color-bg-inset;
+}
+
+.card-picture > .ikonli-font-icon {
+    -fx-icon-size: 30px;
+    -fx-icon-color: -color-fg-muted;
+}
+
+.card-text {
+    -fx-padding: 0 6 0 6;
+}
+
+.card-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.card-line {
+    -fx-font-size: 12px;
+    -fx-text-fill: -color-fg-muted;
+}
+
+.card-badge {
+    -fx-background-color: rgba(0, 0, 0, 0.62);
+    -fx-background-radius: 6;
+    -fx-text-fill: white;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 2 7;
+}
+
+.app-button.card-more {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-effect: null;
+    -fx-padding: 5 6;
+}
+
+.app-button.card-more:hover {
+    -fx-background-color: -color-bg-inset;
+}
+
+.app-button.home-action .profile-tile-icon {
     -fx-icon-color: white;
-    -fx-icon-size: 32px;
+    -fx-icon-size: 18px;
+}
+
+.skeleton-picture,
+.skeleton-line {
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 10;
+}
+
+.filter-chip {
+    -fx-background-color: -color-bg-subtle;
+    -fx-background-insets: 0;
+    -fx-background-radius: 99;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 99;
+    -fx-border-width: 1;
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 12px;
+    -fx-padding: 6 13;
+    -fx-cursor: hand;
+}
+
+.filter-chip:hover {
+    -fx-border-color: -color-accent-muted;
+}
+
+.filter-chip:selected {
+    -fx-background-color: #007AFF;
+    -fx-border-color: transparent;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
 }
 
 /* ============================================

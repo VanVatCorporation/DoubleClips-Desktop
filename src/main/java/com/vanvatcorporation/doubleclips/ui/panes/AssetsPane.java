@@ -9,16 +9,13 @@ import com.vanvatcorporation.doubleclips.ui.AssetSearchOverlay;
 import com.vanvatcorporation.doubleclips.ui.AssetsBrowser;
 import com.vanvatcorporation.doubleclips.ui.MyAssetsWindow;
 import com.vanvatcorporation.doubleclips.ui.PostAssetWindow;
+import com.vanvatcorporation.doubleclips.ui.components.PageHeader;
 import com.vanvatcorporation.doubleclips.ui.components.TemplateSearchBar;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
-import javafx.scene.control.Label;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import org.kordamp.ikonli.javafx.FontIcon;
@@ -42,11 +39,8 @@ public class AssetsPane extends VBox {
 
     public AssetsPane() {
         setSpacing(18);
-        setPadding(new Insets(24));
+        setPadding(new Insets(28, 32, 0, 32));
         getStyleClass().add("content-pane");
-
-        Label title = new Label(I18n.t("Assets"));
-        title.setStyle("-fx-font-size: 32px; -fx-font-weight: bold;");
 
         Button mine = new Button(I18n.t("My assets"), new FontIcon(MaterialDesignF.FOLDER_OUTLINE));
         mine.getStyleClass().add("app-button");
@@ -64,10 +58,7 @@ public class AssetsPane extends VBox {
             });
         });
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(10, title, spacer, mine, post);
-        header.setAlignment(Pos.CENTER_LEFT);
+        PageHeader header = new PageHeader(I18n.t("Assets"), I18n.t("Videos, sounds, fonts and effects from the community"), mine, post);
 
         // The hot searches take turns in the bar; a click opens the search window (suggestions, trending, results).
         browser.setOnPageLoaded(this::updateHotTerms);   // no hot searches from the server: the bar uses the first titles

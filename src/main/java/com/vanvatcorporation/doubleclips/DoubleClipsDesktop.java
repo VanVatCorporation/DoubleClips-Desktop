@@ -296,6 +296,11 @@ public class DoubleClipsDesktop extends Application {
     }
 
     private final java.util.Map<String, Node> paneCache = new java.util.HashMap<>();
+    /** The pages in the sidebar's order. */
+    private static final java.util.List<String> PAGES = java.util.List.of("Home", "Template", "Assets", "Storage", "Profile");
+    private String shownPage = "Home";
+    /** Held here because the account only knows it weakly: the sidebar is built again when the language changes. */
+    private javafx.beans.value.ChangeListener<User> accountListener;
 
     /**
      * The language changed: the main window is built again in the new one (its panes too). Overlays that are open (the
@@ -316,35 +321,54 @@ public class DoubleClipsDesktop extends Application {
     private Region createMainLayout() {
         BorderPane root = new BorderPane();
         
-        // 1. Sidebar Construction
-        VBox sidebar = new VBox(8);
-        sidebar.getStyleClass().add("sidebar");
-        sidebar.setPrefWidth(280);
+        // 1. Sidebar: the app's name, Create, the pages, and the account at the bottom
+        Label brand = new Label("OpenEditz");
+        brand.getStyleClass().add("sidebar-brand");
+        try {
+            javafx.scene.image.ImageView logo = new javafx.scene.image.ImageView(new Image(getClass().getResourceAsStream("/icons/app.png"), 56, 56, true, true));
+            logo.setFitWidth(28);
+            logo.setFitHeight(28);
+            brand.setGraphic(logo);
+            brand.setGraphicTextGap(10);
+        } catch (RuntimeException ignored) { }
 
-        // "Start Creating" button lives in the sidebar (top), as in the sketch
-        Button startCreatingBtn = new Button(I18n.t("Start Creating\nTap to create a new project"));
-        startCreatingBtn.getStyleClass().add("start-creating-button");
+        Button startCreatingBtn = new Button(I18n.t("Create"), new FontIcon(MaterialDesignP.PLUS));
+        startCreatingBtn.getStyleClass().addAll("app-button-primary", "sidebar-create");
         startCreatingBtn.setMaxWidth(Double.MAX_VALUE);
-        startCreatingBtn.setGraphic(new FontIcon(MaterialDesignP.PLUS));
-        startCreatingBtn.setGraphicTextGap(16);
-        VBox.setMargin(startCreatingBtn, new Insets(0, 0, 16, 0));
 
         ToggleGroup navGroup = new ToggleGroup();
+        ToggleButton homeBtn = createNavButton(I18n.t("Home"), org.kordamp.ikonli.materialdesign2.MaterialDesignH.HOME_OUTLINE, navGroup);
+        ToggleButton templateBtn = createNavButton(I18n.t("Templates"), org.kordamp.ikonli.materialdesign2.MaterialDesignV.VIEW_DASHBOARD_OUTLINE, navGroup);
+        ToggleButton assetsBtn = createNavButton(I18n.t("Assets"), org.kordamp.ikonli.materialdesign2.MaterialDesignS.SHAPE_OUTLINE, navGroup);
+        ToggleButton storageBtn = createNavButton(I18n.t("Storage"), org.kordamp.ikonli.materialdesign2.MaterialDesignC.CLOUD_OUTLINE, navGroup);
+        ToggleButton profileBtn = createNavButton(I18n.t("Profile"), null, navGroup);
+        com.vanvatcorporation.doubleclips.ui.AvatarCircle face = new com.vanvatcorporation.doubleclips.ui.AvatarCircle(13, false);
+        profileBtn.setGraphic(face);
+        accountListener = (o, was, user) -> {
+            face.setUser(user);
+            profileBtn.setText(user == null || user.getUsername() == null ? I18n.t("Profile") : user.getUsername());
+        };
+        AuthRepository.getInstance().userProperty().addListener(new javafx.beans.value.WeakChangeListener<>(accountListener));
+        accountListener.changed(null, null, AuthRepository.getInstance().getCurrentUser());
 
-        // Nav buttons: text-only, bold, left-aligned (no icons) — matching the sketch
-        ToggleButton homeBtn = createNavButton(I18n.t("Home"), navGroup);
-        ToggleButton templateBtn = createNavButton(I18n.t("Template"), navGroup);
-        ToggleButton assetsBtn = createNavButton(I18n.t("Assets"), navGroup);
-        ToggleButton storageBtn = createNavButton(I18n.t("Storage"), navGroup);
-        ToggleButton profileBtn = createNavButton(I18n.t("Profile"), navGroup);
+        Region space = new Region();
+        VBox.setVgrow(space, Priority.ALWAYS);
+        com.vanvatcorporation.doubleclips.ui.SidebarMark mark = new com.vanvatcorporation.doubleclips.ui.SidebarMark(navGroup);
+        VBox sidebar = new VBox(4, mark, brand, startCreatingBtn, homeBtn, templateBtn, assetsBtn, storageBtn, space, profileBtn);
+        VBox.setMargin(brand, new Insets(0, 0, 14, 6));
+        VBox.setMargin(startCreatingBtn, new Insets(0, 0, 14, 0));
+        sidebar.getStyleClass().add("sidebar");
+        sidebar.setPrefWidth(224);
+        sidebar.setMinWidth(224);
 
-        homeBtn.setSelected(true);
-
-        sidebar.getChildren().addAll(startCreatingBtn, homeBtn, templateBtn, assetsBtn, storageBtn, profileBtn);
+        ((ToggleButton) navGroup.getToggles().get(PAGES.indexOf(shownPage))).setSelected(true);
+        // the page on show stays picked: a second click on it must not leave the sidebar without a selection
+        navGroup.selectedToggleProperty().addListener((o, was, now) -> { if (now == null && was != null) was.setSelected(true); });
 
         // 2. Content Area Construction
         contentArea = new StackPane();
-        contentArea.getChildren().setAll(getOrCreatePane("Home"));
+        contentArea.setClip(clipOf(contentArea));     // a page that slides in never shows over the sidebar
+        contentArea.getChildren().setAll(getOrCreatePane(shownPage));
 
         com.vanvatcorporation.doubleclips.ui.AppMenus menus = new com.vanvatcorporation.doubleclips.ui.AppMenus(primaryStage, w -> false, rootLayer);
         javafx.scene.control.Menu file = com.vanvatcorporation.doubleclips.ui.AppMenus.menu("File", menus.item("New project...", "Shortcut+N", this::showCreateProject));
@@ -353,7 +377,7 @@ public class DoubleClipsDesktop extends Application {
                 () -> primaryStage.fireEvent(new javafx.stage.WindowEvent(primaryStage, javafx.stage.WindowEvent.WINDOW_CLOSE_REQUEST))));
         root.setTop(menus.bar(file, menus.textEditMenu(), com.vanvatcorporation.doubleclips.ui.AppMenus.menu("View",
                 menus.item("Home", "Shortcut+1", homeBtn::fire),
-                menus.item("Template", "Shortcut+2", templateBtn::fire),
+                menus.item("Templates", "Shortcut+2", templateBtn::fire),
                 menus.item("Assets", "Shortcut+3", assetsBtn::fire),
                 menus.item("Storage", "Shortcut+4", storageBtn::fire),
                 menus.item("Profile", "Shortcut+5", profileBtn::fire))));
@@ -373,13 +397,28 @@ public class DoubleClipsDesktop extends Application {
         return root;
     }
 
-    private void showCreateProject() {
-        for (Node n : rootLayer.getChildren()) if (n instanceof com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay) return;
-        showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay());
+    private void showCreateProject() { showCreateProject(com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay.Start.CHOOSE); }
+
+    /** The card that makes or imports a project, once. */
+    public void showCreateProject(com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay.Start start) {
+        for (Node n : rootLayer.getChildren()) if (n instanceof com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay && n != leaving) return;
+        showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay(start));
     }
 
     private void switchPane(String key) {
-        contentArea.getChildren().setAll(getOrCreatePane(key));
+        if (key.equals(shownPage) && !contentArea.getChildren().isEmpty()) return;
+        boolean down = PAGES.indexOf(key) > PAGES.indexOf(shownPage);
+        shownPage = key;
+        Node page = getOrCreatePane(key);
+        contentArea.getChildren().setAll(page);
+        com.vanvatcorporation.doubleclips.ui.components.Motion.enter(page, down ? 18 : -18, javafx.util.Duration.ZERO);
+    }
+
+    private static javafx.scene.shape.Rectangle clipOf(Region area) {
+        javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle();
+        clip.widthProperty().bind(area.widthProperty());
+        clip.heightProperty().bind(area.heightProperty());
+        return clip;
     }
 
     private Node getOrCreatePane(String key) {
@@ -395,8 +434,9 @@ public class DoubleClipsDesktop extends Application {
         });
     }
 
-    private ToggleButton createNavButton(String text, ToggleGroup group) {
-        ToggleButton btn = new ToggleButton(text);
+    private ToggleButton createNavButton(String text, org.kordamp.ikonli.Ikon icon, ToggleGroup group) {
+        ToggleButton btn = new ToggleButton(text, icon == null ? null : new FontIcon(icon));
+        btn.setGraphicTextGap(12);
         btn.setToggleGroup(group);
         btn.setAlignment(Pos.CENTER_LEFT);
         btn.getStyleClass().add("sidebar-button");
@@ -404,12 +444,24 @@ public class DoubleClipsDesktop extends Application {
         return btn;
     }
 
+    /** The overlay fading out right now: still in the window, but already closed. */
+    private Node leaving;
+
     public void showOverlay(Node overlay) {
-        rootLayer.getChildren().add(overlay);
+        com.vanvatcorporation.doubleclips.ui.components.Motion.settle(overlay);
+        overlay.setMouseTransparent(false);
+        if (leaving == overlay) leaving = null;
+        if (!rootLayer.getChildren().contains(overlay)) rootLayer.getChildren().add(overlay);
+        com.vanvatcorporation.doubleclips.ui.components.Motion.fadeIn(overlay);
     }
 
     public void hideOverlay(Node overlay) {
-        rootLayer.getChildren().remove(overlay);
+        if (overlay == null || !rootLayer.getChildren().contains(overlay)) return;
+        leaving = overlay;
+        com.vanvatcorporation.doubleclips.ui.components.Motion.fadeOut(overlay, () -> {
+            rootLayer.getChildren().remove(overlay);
+            if (leaving == overlay) leaving = null;
+        });
     }
 
     private void updateTheme(String themeMode) {

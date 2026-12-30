@@ -48,6 +48,7 @@ public class AuthRepository {
     }
 
     public void login(String email, String password, LoginCallback callback) {
+        EmailCodeWait.account(email);
         apiService.login(new LoginRequest(email, password)).enqueue(new Callback<ApiResponse<User>>() {
             @Override
             public void onResponse(Call<ApiResponse<User>> call, Response<ApiResponse<User>> response) {
@@ -87,8 +88,10 @@ public class AuthRepository {
             @Override
             public void onResponse(Call<ApiResponse<Void>> call, Response<ApiResponse<Void>> response) {
                 if (response.isSuccessful() && response.body() != null && response.body().isSuccess()) {
+                    EmailCodeWait.sent();
                     callback.onSuccess(response.body().getMessage());
                 } else {
+                    if (response.code() == 429) EmailCodeWait.refused(response.headers().get("Retry-After"));
                     callback.onError(loginFailure(response));
                 }
             }

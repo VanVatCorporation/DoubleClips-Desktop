@@ -7,9 +7,11 @@ import com.vanvatcorporation.doubleclips.drive.CommunityAsset;
 import com.vanvatcorporation.doubleclips.drive.DoubleClipsDrive;
 import com.vanvatcorporation.doubleclips.drive.DriveError;
 import com.vanvatcorporation.doubleclips.i18n.I18n;
+import com.vanvatcorporation.doubleclips.ui.components.CardGrid;
+import com.vanvatcorporation.doubleclips.ui.components.CoverPicture;
+import com.vanvatcorporation.doubleclips.ui.components.PageHeader;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
-import javafx.geometry.Rectangle2D;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
@@ -20,14 +22,11 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.scene.shape.Rectangle;
 import javafx.stage.Window;
 import org.kordamp.ikonli.javafx.FontIcon;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignR;
@@ -50,7 +49,7 @@ public final class AssetsBrowser extends VBox {
     /** Only this person's assets, or null for everyone's. */
     private final String owner;
 
-    private final FlowPane grid = new FlowPane();
+    private final CardGrid grid;
     private final Label statusLabel = new Label();
     private final VBox content = new VBox();
     private final ScrollPane scroll = new ScrollPane();
@@ -95,6 +94,7 @@ public final class AssetsBrowser extends VBox {
         this.owner = owner;
         this.target = target;
         this.cardWidth = cardWidth;
+        this.grid = new CardGrid(cardWidth, 16);
         this.query = initialQuery == null ? "" : initialQuery.trim();
         setSpacing(12);
 
@@ -136,7 +136,7 @@ public final class AssetsBrowser extends VBox {
         }
         // Collections are ordinary assets (their own kind chip, and mixed into All). This button only manages MY collections: make, edit, liked, saved.
         Button packs = new Button(I18n.t("My collections"));
-        packs.getStyleClass().add("app-button");
+        packs.getStyleClass().add("filter-chip");
         packs.setOnAction(e -> PacksWindow.show(target, packs.getScene() == null ? null : packs.getScene().getWindow()));
         chips.getChildren().add(packs);
         // one chip is always on: pressing the selected one again keeps it
@@ -152,20 +152,19 @@ public final class AssetsBrowser extends VBox {
             start();
         });
 
-        Button refresh = new Button(I18n.t("Refresh"), new FontIcon(MaterialDesignR.REFRESH));
-        refresh.getStyleClass().add("button-transparent");
+        Button refresh = PageHeader.iconButton(MaterialDesignR.REFRESH, I18n.t("Refresh"));
         refresh.setOnAction(e -> start());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox controls = new HBox(8, sortBox, spacer, refresh);
-        controls.setAlignment(Pos.CENTER_LEFT);
-
-        return new VBox(8, chips, controls);
+        HBox controls = new HBox(8, sortBox, refresh);
+        controls.setAlignment(Pos.TOP_RIGHT);
+        controls.setMinWidth(Region.USE_PREF_SIZE);
+        chips.setMinWidth(0);
+        return new HBox(12, chips, controls);
     }
 
     private ToggleButton chip(String text, AssetKind chipKind, int chipMode, ToggleGroup group, boolean selected) {
         ToggleButton b = new ToggleButton(text);
+        b.getStyleClass().add("filter-chip");
         b.setToggleGroup(group);
         b.setSelected(selected);
         b.setOnAction(e -> pick(chipKind, chipMode));
@@ -197,9 +196,7 @@ public final class AssetsBrowser extends VBox {
     }
 
     private Node buildGrid() {
-        grid.setHgap(16);
-        grid.setVgap(16);
-        grid.setPadding(new Insets(6, 0, 16, 0));
+        grid.setPadding(new Insets(4, 2, 16, 2));
 
         statusLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 14px;");
         statusLabel.setWrapText(true);
@@ -337,6 +334,7 @@ public final class AssetsBrowser extends VBox {
     /** The grid from the loaded items, minus those of hidden people. Cards are built once and reused. */
     private void redraw() {
         List<Node> shown = new ArrayList<>();
+        grid.removePlaceholders();
         for (CommunityAsset a : items) {
             if (BlockedAuthors.contains(a.ownerName)) continue;
             Node card = cards.get(a.id);
@@ -351,10 +349,12 @@ public final class AssetsBrowser extends VBox {
     }
 
     private void updateStatus() {
+        if (loading && items.isEmpty() && errorText == null) grid.showPlaceholders(8, Math.round(cardWidth * 0.62));
+        else if (items.isEmpty()) grid.removePlaceholders();
         String text = null;
         if (errorText != null) text = errorText;
         else if (owner != null && BlockedAuthors.contains(owner)) text = I18n.t("You hid this person's assets. Settings > Hidden content shows them again.");
-        else if (loading && grid.getChildren().isEmpty()) text = I18n.t("Loading\u2026");
+        else if (loading && items.isEmpty()) text = null;     // the grey cards say so
         else if (loading) text = I18n.t("Loading more\u2026");
         else if (grid.getChildren().isEmpty() && !hasMore) {
             text = mode == MODE_HEARTED ? I18n.t("You have not liked any asset yet.") : mode == MODE_BOOKMARKED ? I18n.t("You have not saved any asset yet.")
@@ -365,69 +365,17 @@ public final class AssetsBrowser extends VBox {
         statusLabel.setVisible(text != null);
     }
 
-    /** The "project-card" style pads 16 px and draws a 1 px border on each side: the content inside is this much narrower than the card. */
-    private static final double CARD_CHROME = 34;
-
-    /** The part of a w x h picture that fills a box of this width / height ratio, centred. */
-    static Rectangle2D coverViewport(double w, double h, double boxRatio) {
-        if (w / h > boxRatio) {
-            double vw = h * boxRatio;
-            return new Rectangle2D((w - vw) / 2, 0, vw, h);
-        }
-        double vh = w / boxRatio;
-        return new Rectangle2D(0, (h - vh) / 2, w, vh);
-    }
-
     private Node createCard(CommunityAsset a) {
-        // cardWidth is the width of the CONTENT (picture and texts); the card around it is wider by the style's padding and border,
-        // so the picture fills the card exactly instead of sticking out of it.
-        final double inner = cardWidth;
-        final double outer = cardWidth + CARD_CHROME;
-        VBox card = new VBox(8);
-        card.getStyleClass().add("project-card");
-        card.setPrefWidth(outer);
-        card.setMinWidth(outer);
-        card.setMaxWidth(outer);
+        VBox card = new VBox(10);
+        card.getStyleClass().add("home-card");
         card.setCursor(Cursor.HAND);
 
-        final double thumbHeight = Math.round(inner * 0.62);
-        StackPane thumb = new StackPane();
-        thumb.getStyleClass().add("project-thumbnail");
-        thumb.setPrefSize(inner, thumbHeight);
-        thumb.setMinSize(inner, thumbHeight);
-        thumb.setMaxSize(inner, thumbHeight);
-        Rectangle round = new Rectangle(inner, thumbHeight);      // nothing drawn inside leaves the rounded box
-        round.setArcWidth(20);
-        round.setArcHeight(20);
-        thumb.setClip(round);
-        FontIcon placeholder = new FontIcon(AssetUi.icon(a.kind));
-        placeholder.setIconSize(30);
-        thumb.getChildren().add(placeholder);
-        if (a.previewUrl != null) {
-            // The poster's small JPEG: browsing never touches the poster's file or allowance. Background loading keeps the grid responsive.
-            Image image = new Image(a.previewUrl, inner, 0, true, true, true);
-            ImageView view = new ImageView(image);
-            view.setPreserveRatio(false);
-            view.setFitWidth(inner);
-            view.setFitHeight(thumbHeight);
-            view.setVisible(false);
-            // filled and cropped to the box (a tall phone video no longer sits in the middle of dark bars), like the iOS card
-            Runnable decide = () -> {
-                boolean ready = image.getProgress() >= 1.0 && !image.isError() && image.getWidth() > 0 && image.getHeight() > 0;
-                if (ready) view.setViewport(coverViewport(image.getWidth(), image.getHeight(), inner / thumbHeight));
-                view.setVisible(ready);
-            };
-            image.progressProperty().addListener((o, was, now) -> decide.run());
-            image.errorProperty().addListener((o, was, now) -> decide.run());
-            decide.run();
-            thumb.getChildren().add(view);
-        }
+        CoverPicture picture = new CoverPicture(0.62, 12, new FontIcon(AssetUi.icon(a.kind)));
+        // The poster's small JPEG: browsing never touches the poster's file or allowance. Background loading keeps the grid responsive.
+        if (a.previewUrl != null) picture.setPicture(new Image(a.previewUrl, cardWidth * 2, 0, true, true, true));
 
         Label title = new Label(a.title);
-        title.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
-        title.setWrapText(true);
-        title.setMaxWidth(inner);
-        title.setMaxHeight(40);
+        title.getStyleClass().add("card-title");
         Label owner = new Label(a.ownerName == null ? "" : "@" + a.ownerName);
         owner.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
         FontIcon kindIcon = new FontIcon(AssetUi.icon(a.kind));
@@ -438,7 +386,9 @@ public final class AssetsBrowser extends VBox {
         HBox metaRow = new HBox(6, kindIcon, meta);
         metaRow.setAlignment(Pos.CENTER_LEFT);
 
-        card.getChildren().addAll(thumb, new VBox(3, title, owner, metaRow));
+        VBox texts = new VBox(3, title, owner, metaRow);
+        texts.getStyleClass().add("card-text");
+        card.getChildren().addAll(picture, texts);
         card.setOnMouseClicked(e -> {
             Window owningWindow = getScene() == null ? null : getScene().getWindow();
             if (a.kind == AssetKind.COLLECTION) { openCollection(a, owningWindow); return; }

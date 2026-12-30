@@ -7,15 +7,14 @@ import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.auth.TemplateFeedSource;
 import com.vanvatcorporation.doubleclips.auth.TemplateSearchHints;
 import com.vanvatcorporation.doubleclips.auth.TrendingSearch;
+import com.vanvatcorporation.doubleclips.ui.components.PageHeader;
 import com.vanvatcorporation.doubleclips.ui.components.TemplateSearchBar;
 import com.vanvatcorporation.doubleclips.ui.overlays.TemplateSearchOverlay;
 import java.util.ArrayList;
 import java.util.List;
 import com.vanvatcorporation.doubleclips.ui.TemplateGridView;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.control.Button;
-import javafx.scene.control.Label;
 import javafx.scene.layout.*;
 
 /**
@@ -34,22 +33,15 @@ public class TemplatePane extends VBox {
     };
 
     public TemplatePane() {
-        setSpacing(24);
-        setPadding(new Insets(24));
+        setSpacing(18);
+        setPadding(new Insets(28, 32, 0, 32));
         getStyleClass().add("content-pane");
 
         // 1. Header
-        Label titleLabel = new Label(I18n.t("Templates"));
-        titleLabel.setStyle("-fx-font-size: 32px; -fx-font-weight: bold;");
-
-        Button refreshButton = new Button(I18n.t("Refresh"));
-        refreshButton.getStyleClass().add("button-transparent");
+        Button refreshButton = PageHeader.iconButton(org.kordamp.ikonli.materialdesign2.MaterialDesignR.REFRESH, I18n.t("Refresh"));
         refreshButton.setOnAction(e -> gridView.start(TemplateFeedSource.feed()));
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(12, titleLabel, spacer, refreshButton);
-        header.setAlignment(Pos.CENTER_LEFT);
+        PageHeader header = new PageHeader(I18n.t("Templates"), I18n.t("Pick one, add your clips, and it's done"), refreshButton);
 
         // 2. Search Bar: the hot searches take turns in it; a click opens the search window (suggestions, trending, results)
         searchBar = new TemplateSearchBar(this::openSearch);

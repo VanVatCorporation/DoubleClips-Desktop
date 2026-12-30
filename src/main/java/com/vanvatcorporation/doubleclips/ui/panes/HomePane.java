@@ -13,7 +13,13 @@ import com.vanvatcorporation.doubleclips.helper.DateHelper;
 import com.vanvatcorporation.doubleclips.helper.FileHelper;
 import com.vanvatcorporation.doubleclips.helper.ProjectShare;
 import com.vanvatcorporation.doubleclips.helper.TaskbarHelper;
+import com.vanvatcorporation.doubleclips.StyleSearch;
+import com.vanvatcorporation.doubleclips.data.AppSettings;
 import com.vanvatcorporation.doubleclips.ui.BackupProjectWindow;
+import com.vanvatcorporation.doubleclips.ui.components.CardGrid;
+import com.vanvatcorporation.doubleclips.ui.components.CoverPicture;
+import com.vanvatcorporation.doubleclips.ui.components.PageHeader;
+import com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.collections.ListChangeListener;
@@ -21,16 +27,19 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
+import javafx.scene.input.MouseButton;
 import java.io.File;
 import javafx.scene.layout.*;
-import javafx.scene.shape.Rectangle;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.javafx.FontIcon;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignA;
+import org.kordamp.ikonli.materialdesign2.MaterialDesignL;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignC;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignD;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignE;
@@ -39,102 +48,139 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignS;
 import org.kordamp.ikonli.materialdesign2.MaterialDesignU;
 
-import java.util.Optional;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 public class HomePane extends VBox {
 
-    private final GridPane projectGrid;
+    private final CardGrid projectGrid = new CardGrid(236, 18);
+    private final PageHeader header;
+    private final TextField search = new TextField();
+    private final Label nothing = new Label();
     private final VBox welcomePane;
     private final ScrollPane scrollPane;
+    /** The cards by project folder, with what they show: a card is only built again when that changed. */
+    private final Map<String, Card> cards = new HashMap<>();
+
+    private record Card(String shows, Node node) { }
 
     public HomePane() {
-        setSpacing(16);
-        setPadding(new Insets(32));
+        setSpacing(18);
+        setPadding(new Insets(28, 32, 0, 32));
         getStyleClass().add("content-pane");
 
-        // 1. Header
-        Label titleLabel = new Label(I18n.t("Recent Projects"));
-        titleLabel.setStyle("-fx-font-size: 26px; -fx-font-weight: bold;");
+        search.setPromptText(I18n.t("Search projects"));
+        search.getStyleClass().add("page-search");
+        search.setPrefWidth(220);
+        search.textProperty().addListener((o, was, now) -> renderProjects());
+        header = new PageHeader(I18n.t("Projects"), "", search, sortButton());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
+        FlowPane actions = new FlowPane(12, 12,
+                action(I18n.t("New Project"), MaterialDesignP.PLUS, "tile-blue", () -> create(CreateProjectOverlay.Start.NEW)),
+                action(I18n.t("Import Project"), MaterialDesignF.FOLDER_UPLOAD, "tile-orange", () -> create(CreateProjectOverlay.Start.IMPORT)),
+                action(I18n.t("New Package"), MaterialDesignP.PACKAGE_VARIANT, "tile-purple", () -> create(CreateProjectOverlay.Start.PACKAGE)),
+                action(I18n.t("Join on this network"), MaterialDesignL.LAN_CONNECT, "tile-green", () -> com.vanvatcorporation.doubleclips.live.LanJoinWindow.show(window(), null)),
+                action(I18n.t("Shared with me"), MaterialDesignA.ACCOUNT_MULTIPLE_OUTLINE, "tile-pink", () -> com.vanvatcorporation.doubleclips.live.SharedProjectsWindow.show(window())));
 
-        Button sortButton = new Button();
-        sortButton.setGraphic(new FontIcon(MaterialDesignS.SORT_VARIANT));
-        sortButton.getStyleClass().addAll("button-transparent");
-
-        Button sharedButton = new Button(I18n.t("Shared with me"));
-        sharedButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignA.ACCOUNT_MULTIPLE_OUTLINE));
-        sharedButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.SharedProjectsWindow.show(getScene() == null ? null : getScene().getWindow()));
-
-        Button joinButton = new Button(I18n.t("Join on this network"));
-        joinButton.setGraphic(new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignL.LAN_CONNECT));
-        joinButton.setOnAction(e -> com.vanvatcorporation.doubleclips.live.LanJoinWindow.show(getScene() == null ? null : getScene().getWindow(), null));
-
-        HBox header = new HBox(titleLabel, spacer, joinButton, sharedButton, sortButton);
-        header.setAlignment(Pos.CENTER_LEFT);
-        header.setSpacing(10);
-        header.setPadding(new Insets(0, 0, 8, 0));
-
-        Region divider = new Region();
-        divider.setStyle("-fx-background-color: -color-border-subtle;");
-        divider.setPrefHeight(1);
-        divider.setMaxWidth(Double.MAX_VALUE);
-
-        // 2. Content Stack (List or Welcome)
-        projectGrid = new GridPane();
-        projectGrid.setHgap(20);
-        projectGrid.setVgap(16);
-        projectGrid.setPadding(new Insets(16, 0, 80, 0));
-
-        ColumnConstraints col1 = new ColumnConstraints();
-        col1.setPercentWidth(50);
-        ColumnConstraints col2 = new ColumnConstraints();
-        col2.setPercentWidth(50);
-        projectGrid.getColumnConstraints().addAll(col1, col2);
-
-        scrollPane = new ScrollPane(projectGrid);
+        projectGrid.setPadding(new Insets(4, 2, 40, 2));
+        nothing.getStyleClass().add("page-subtitle");
+        nothing.setPadding(new Insets(30, 0, 0, 0));
+        VBox list = new VBox(projectGrid, nothing);
+        list.setAlignment(Pos.TOP_CENTER);
+        scrollPane = new ScrollPane(list);
         scrollPane.setFitToWidth(true);
-        scrollPane.setStyle("-fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent;");
-        VBox.setVgrow(scrollPane, Priority.ALWAYS);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.getStyleClass().add("page-scroll");
 
         welcomePane = createWelcomePane();
-        VBox.setVgrow(welcomePane, Priority.ALWAYS);
-
         StackPane contentStack = new StackPane(scrollPane, welcomePane);
         VBox.setVgrow(contentStack, Priority.ALWAYS);
+        getChildren().addAll(header, actions, contentStack);
 
-        getChildren().addAll(header, divider, contentStack);
-
-        // 3. Data Binding
-        ProjectRepository repository = ProjectRepository.getInstance();
-        repository.projectsProperty().addListener((ListChangeListener<ProjectData>) c -> renderProjects());
-        
-        // Initial render
+        ProjectRepository.getInstance().projectsProperty().addListener((ListChangeListener<ProjectData>) c -> renderProjects());
         renderProjects();
     }
 
-    private void renderProjects() {
-        projectGrid.getChildren().clear();
-        var projects = ProjectRepository.getInstance().projectsProperty().get();
+    private Window window() { return getScene() == null ? null : getScene().getWindow(); }
 
-        if (projects.isEmpty()) {
-            scrollPane.setVisible(false);
-            welcomePane.setVisible(true);
-        } else {
-            scrollPane.setVisible(true);
-            welcomePane.setVisible(false);
+    private static void create(CreateProjectOverlay.Start start) { DoubleClipsDesktop.getInstance().showCreateProject(start); }
 
-            int col = 0, row = 0;
-            for (ProjectData project : projects) {
-                projectGrid.add(createProjectCard(project), col, row);
-                col++;
-                if (col > 1) {
-                    col = 0;
-                    row++;
-                }
-            }
+    private static Button action(String text, Ikon icon, String colour, Runnable run) {
+        FontIcon sign = new FontIcon(icon);
+        sign.getStyleClass().add("profile-tile-icon");
+        StackPane tile = new StackPane(sign);
+        tile.getStyleClass().addAll("profile-tile", colour);
+        tile.setMinSize(32, 32);
+        tile.setMaxSize(32, 32);
+        Button b = new Button(text, tile);
+        b.setGraphicTextGap(10);
+        b.getStyleClass().addAll("app-button", "home-action");
+        b.setOnAction(e -> run.run());
+        return b;
+    }
+
+    // ---- sorting
+
+    private static final String[][] SORTS = {{"new", "Newest"}, {"old", "Oldest"}, {"name", "Name"}, {"duration", "Longest"}, {"size", "Largest"}};
+
+    private Button sortButton() {
+        Button b = PageHeader.iconButton(MaterialDesignS.SORT_VARIANT, I18n.t("Sort by"));
+        ContextMenu menu = new ContextMenu();
+        ToggleGroup group = new ToggleGroup();
+        for (String[] sort : SORTS) {
+            RadioMenuItem item = new RadioMenuItem(I18n.t(sort[1]));
+            item.setToggleGroup(group);
+            item.setSelected(sort[0].equals(AppSettings.getInstance().getProjectSort()));
+            item.setOnAction(e -> { AppSettings.getInstance().setProjectSort(sort[0]); renderProjects(); });
+            menu.getItems().add(item);
         }
+        b.setOnAction(e -> menu.show(b, javafx.geometry.Side.BOTTOM, 0, 4));
+        return b;
+    }
+
+    /** The projects whose title has the words, in the picked order. */
+    static List<ProjectData> arrange(List<ProjectData> all, String words, String sort) {
+        List<ProjectData> out = new ArrayList<>();
+        for (ProjectData p : all) if (StyleSearch.matches(words, p.getProjectTitle())) out.add(p);
+        Comparator<ProjectData> newest = Comparator.comparingLong(ProjectData::getProjectTimestamp).reversed();
+        out.sort(switch (sort) {
+            case "old" -> newest.reversed();
+            case "name" -> Comparator.comparing((ProjectData p) -> String.valueOf(p.getProjectTitle()), java.text.Collator.getInstance()::compare).thenComparing(newest);
+            case "duration" -> Comparator.comparingLong(ProjectData::getProjectDuration).reversed().thenComparing(newest);
+            case "size" -> Comparator.comparingLong(ProjectData::getProjectSize).reversed().thenComparing(newest);
+            default -> newest;
+        });
+        return out;
+    }
+
+    private void renderProjects() {
+        List<ProjectData> all = ProjectRepository.getInstance().projectsProperty().get();
+        header.setSubtitle(all.isEmpty() ? null : all.size() == 1 ? I18n.t("1 project") : I18n.f("%d projects", all.size()));
+        scrollPane.setVisible(!all.isEmpty());
+        welcomePane.setVisible(all.isEmpty());
+
+        List<ProjectData> shown = arrange(all, search.getText(), AppSettings.getInstance().getProjectSort());
+        List<Node> nodes = new ArrayList<>();
+        for (ProjectData project : shown) {
+            String shows = project.getProjectTitle() + "|" + project.getProjectTimestamp() + "|" + project.getProjectDuration() + "|" + project.getProjectSize()
+                    + "|" + new File(project.getProjectPath(), "preview.png").lastModified();
+            Card card = cards.get(project.getProjectPath());
+            if (card == null || !card.shows.equals(shows)) {
+                Node node = createProjectCard(project);
+                if (card != null) CardGrid.takePlace(card.node, node);
+                cards.put(project.getProjectPath(), card = new Card(shows, node));
+            }
+            nodes.add(card.node);
+        }
+        cards.keySet().retainAll(all.stream().map(ProjectData::getProjectPath).toList());
+        projectGrid.getChildren().setAll(nodes);
+        boolean none = nodes.isEmpty() && !all.isEmpty();
+        nothing.setText(none ? I18n.t("Nothing found") : "");
+        nothing.setVisible(none);
+        nothing.setManaged(none);
     }
 
     private VBox createWelcomePane() {
@@ -148,86 +194,54 @@ public class HomePane extends VBox {
         subtitleLabel.getStyleClass().add("welcome-subtitle");
         
         Button startButton = new Button(I18n.t("Create Your First Project"));
-        startButton.getStyleClass().addAll("button-primary", "button-large");
-        startButton.setStyle("-fx-padding: 12 24; -fx-font-size: 16px;");
-        startButton.setOnAction(e -> com.vanvatcorporation.doubleclips.DoubleClipsDesktop.getInstance().showOverlay(new com.vanvatcorporation.doubleclips.ui.overlays.CreateProjectOverlay()));
+        startButton.getStyleClass().addAll("app-button-primary", "app-button-large");
+        startButton.setOnAction(e -> create(CreateProjectOverlay.Start.NEW));
         
         pane.getChildren().addAll(welcomeLabel, subtitleLabel, startButton);
         return pane;
     }
 
-    private HBox createProjectCard(ProjectData project) {
-        HBox card = new HBox(16);
-        card.getStyleClass().add("project-card");
-        card.setAlignment(Pos.CENTER_LEFT);
-        card.setMaxWidth(Double.MAX_VALUE);
-
-        // Thumbnail
+    private Node createProjectCard(ProjectData project) {
         File previewFile = new File(project.getProjectPath(), "preview.png");
-        if (!previewFile.exists()) {
-            FileHelper.saveResourceToFile("/icons/app.png", previewFile);
-        }
+        if (!previewFile.exists()) FileHelper.saveResourceToFile("/icons/app.png", previewFile);
+        String picture = previewFile.toURI().toString();
 
-        ImageView thumbnail = new ImageView();
-        try {
-            Image img = new Image(previewFile.toURI().toString(), 80, 80, true, true);
-            thumbnail.setImage(img);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        
-        thumbnail.setFitWidth(80);
-        thumbnail.setFitHeight(80);
-        
-        // Rounded corners for the image
-        Rectangle clip = new Rectangle(80, 80);
-        clip.setArcWidth(20);
-        clip.setArcHeight(20);
-        thumbnail.setClip(clip);
+        CoverPicture cover = new CoverPicture(9 / 16.0, 12, null)
+                .setWhole(new Image(picture, 24, 24, true, true, true))
+                .setPicture(new Image(picture, 560, 560, true, true, true));
+        Label badge = new Label(project.isCreator() ? I18n.t("Package") : DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()));
+        badge.getStyleClass().add("card-badge");
+        StackPane.setAlignment(badge, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(badge, new Insets(8));
+        cover.getChildren().add(badge);
 
-        // Text block
-        VBox textContainer = new VBox(3);
-        HBox.setHgrow(textContainer, Priority.ALWAYS);
+        Label title = new Label(project.getProjectTitle());
+        title.getStyleClass().add("card-title");
+        Label line = new Label(DateHelper.convertTimestampToDateTimeStringFormat(project.getProjectTimestamp()) + " \u00b7 "
+                + (project.isCreator() ? creatorStats(project) : com.vanvatcorporation.doubleclips.helper.ProjectBackup.formatBytes(project.getProjectSize())));
+        line.getStyleClass().add("card-line");
+        VBox texts = new VBox(3, title, line);
+        texts.setMinWidth(0);
+        HBox.setHgrow(texts, Priority.ALWAYS);
 
-        Label titleLabel = new Label(project.getProjectTitle());
-        titleLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 16px;");
+        Button more = PageHeader.iconButton(MaterialDesignD.DOTS_HORIZONTAL, I18n.t("More"));
+        more.getStyleClass().add("card-more");
+        ContextMenu menu = createContextMenu(project);
+        more.setOnAction(e -> menu.show(more, javafx.geometry.Side.BOTTOM, 0, 0));
 
-        Label dateLabel = new Label(DateHelper.convertTimestampToDateTimeStringFormat(project.getProjectTimestamp()));
-        dateLabel.getStyleClass().add("text-muted");
+        HBox foot = new HBox(6, texts, more);
+        foot.setAlignment(Pos.CENTER_LEFT);
+        foot.getStyleClass().add("card-text");
 
-        String stats = project.isCreator() ? creatorStats(project)
-                : DateHelper.convertTimestampToHHMMSSFormat(project.getProjectDuration()) + " • " +
-                       com.vanvatcorporation.doubleclips.helper.ProjectBackup.formatBytes(project.getProjectSize());
-        Label statsLabel = new Label(stats);
-        statsLabel.getStyleClass().add("text-muted");
-
-        textContainer.getChildren().addAll(titleLabel, dateLabel, statsLabel);
-        textContainer.setAlignment(Pos.CENTER_LEFT);
-
-        Button menuBtn = new Button();
-        menuBtn.setGraphic(new FontIcon(MaterialDesignD.DOTS_HORIZONTAL));
-        menuBtn.getStyleClass().addAll("button-transparent");
-        
-        // Context Menu Setup
-        ContextMenu contextMenu = createContextMenu(project);
-        menuBtn.setOnAction(e -> {
-            contextMenu.show(menuBtn, javafx.geometry.Side.BOTTOM, 0, 0);
-        });
-
-        StackPane thumbnailContainer = new StackPane(thumbnail);
-        thumbnailContainer.getStyleClass().add("project-thumbnail");
-        thumbnailContainer.setPrefSize(80, 80);
-        thumbnailContainer.setMinSize(80, 80);
-
-        card.getChildren().addAll(thumbnailContainer, textContainer, menuBtn);
-
-        // Enter Editor on click
+        VBox card = new VBox(10, cover, foot);
+        card.getStyleClass().add("home-card");
         card.setOnMouseClicked(e -> {
-            if (e.getClickCount() == 1 && e.getTarget() != menuBtn && !(e.getTarget() instanceof FontIcon)) {
-                DoubleClipsDesktop.getInstance().openEditor(project);
-            }
+            if (e.getButton() != MouseButton.PRIMARY) return;
+            menu.hide();
+            DoubleClipsDesktop.getInstance().openEditor(project);
         });
-
+        more.setOnMouseClicked(javafx.event.Event::consume);
+        card.setOnContextMenuRequested(e -> menu.show(card, e.getScreenX(), e.getScreenY()));
         return card;
     }
 

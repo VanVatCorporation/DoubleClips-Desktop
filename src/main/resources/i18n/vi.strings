@@ -2437,3 +2437,18 @@
 "%d px" = "%d px";
 "Change Transition Strength" = "Đổi cường độ chuyển cảnh";
 "Transition strength (OpenGL only: FFmpeg plays the transition as designed)" = "Cường độ chuyển cảnh (chỉ OpenGL: FFmpeg phát chuyển cảnh như thiết kế)";
+
+// Main window: pages
+"Search projects" = "Tìm dự án";
+"1 project" = "1 dự án";
+"%d projects" = "%d dự án";
+"Oldest" = "Cũ nhất";
+"Longest" = "Dài nhất";
+"Largest" = "Lớn nhất";
+"More" = "Thêm";
+"Videos, sounds, fonts and effects from the community" = "Video, âm thanh, phông chữ và hiệu ứng từ cộng đồng";
+"Pick one, add your clips, and it's done" = "Chọn một mẫu, thêm clip của bạn là xong";
+"Layout animations" = "Hiệu ứng chuyển động giao diện";
+"Pages and cards of the main window move a little when they appear" = "Các trang và thẻ của cửa sổ chính chuyển động nhẹ khi xuất hiện";
+"Send a new code in %s" = "Gửi mã mới sau %s";
+"We emailed you a code a moment ago. Check your inbox." = "Mã vừa được gửi qua email. Hãy kiểm tra hộp thư của bạn.";

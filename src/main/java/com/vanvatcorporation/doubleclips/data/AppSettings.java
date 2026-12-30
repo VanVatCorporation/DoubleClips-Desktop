@@ -58,6 +58,10 @@ public class AppSettings {
     /** Auto-save: the project is written once nothing was done for {@link #getAutoSaveSeconds} after an edit (see AutoSaver). */
     public static final float DEFAULT_AUTO_SAVE_SECONDS = 3f, MIN_AUTO_SAVE_SECONDS = 1f, MAX_AUTO_SAVE_SECONDS = 600f;
     private final BooleanProperty autoSave = new SimpleBooleanProperty(true);
+    /** Pages, cards and overlays of the main window move a little when they come and go. */
+    private final BooleanProperty layoutAnimations = new SimpleBooleanProperty(true);
+    /** How the Projects page is sorted: new, old, name, duration or size. */
+    private String projectSort = "new";
     private final javafx.beans.property.FloatProperty autoSaveSeconds = new javafx.beans.property.SimpleFloatProperty();
 
     private final StringProperty saveKeybind = new SimpleStringProperty();
@@ -96,6 +100,8 @@ public class AppSettings {
         defaultClipDuration.set(clampDuration(prefs.getFloat("default_clip_duration", DEFAULT_CLIP_DURATION)));
         fastSpeedup.set(clampFastSpeedup(prefs.getFloat("fast_speedup", DEFAULT_FAST_SPEEDUP)));
         autoSave.set(prefs.getBoolean("auto_save", true));
+        layoutAnimations.set(prefs.getBoolean("layout_animations", true));
+        projectSort = prefs.get("project_sort", "new");
         autoSaveSeconds.set(clampAutoSaveSeconds(prefs.getFloat("auto_save_seconds", DEFAULT_AUTO_SAVE_SECONDS)));
         saveKeybind.set(prefs.get("save_keybind", "Shortcut+S"));
         deleteKeybind.set(prefs.get("delete_keybind", "DELETE"));
@@ -132,6 +138,7 @@ public class AppSettings {
         edgeScrollSpeed.addListener((obs, oldVal, newVal) -> prefs.putInt("edge_scroll_speed", newVal.intValue()));
         fastSpeedup.addListener((obs, oldVal, newVal) -> prefs.putFloat("fast_speedup", newVal.floatValue()));
         autoSave.addListener((obs, oldVal, newVal) -> prefs.putBoolean("auto_save", newVal));
+        layoutAnimations.addListener((obs, oldVal, newVal) -> prefs.putBoolean("layout_animations", newVal));
         autoSaveSeconds.addListener((obs, oldVal, newVal) -> prefs.putFloat("auto_save_seconds", newVal.floatValue()));
         saveKeybind.addListener((obs, oldVal, newVal) -> prefs.put("save_keybind", newVal));
         deleteKeybind.addListener((obs, oldVal, newVal) -> prefs.put("delete_keybind", newVal));
@@ -281,6 +288,10 @@ public class AppSettings {
     public void setSelectAllKeybind(String value) { selectAllKeybind.set(value); }
     public StringProperty selectAllKeybindProperty() { return selectAllKeybind; }
 
+    public boolean isLayoutAnimations() { return layoutAnimations.get(); }
+    public BooleanProperty layoutAnimationsProperty() { return layoutAnimations; }
+    public String getProjectSort() { return projectSort; }
+    public void setProjectSort(String sort) { projectSort = sort; prefs.put("project_sort", sort); }
     public boolean isAutoSave() { return autoSave.get(); }
     public BooleanProperty autoSaveProperty() { return autoSave; }
     public float getAutoSaveSeconds() { return autoSaveSeconds.get(); }

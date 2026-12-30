@@ -47,12 +47,13 @@ import org.kordamp.ikonli.materialdesign2.MaterialDesignP;
  */
 public class ProfilePane extends VBox {
 
-    private static final double COLUMN_WIDTH = 560;
+    private static final double COLUMN_WIDTH = 460, GAP = 24;
 
-    private final VBox profileHeader;
+    private final HBox profileHeader;
     private final VBox signInPrompt;
-    /** Everything that needs an account (the template lists, Log Out). */
-    private final VBox accountBox;
+    private final VBox general, templates, assets, logout;
+    private final VBox left = new VBox(GAP), right = new VBox(GAP);
+    private final HBox columns = new HBox(GAP, left, right);
 
     private final Circle avatarCircle;
     private final Label avatarInitial;
@@ -65,11 +66,11 @@ public class ProfilePane extends VBox {
         getStyleClass().add("content-pane");
 
         // --- 1. Profile header (signed in) ---
-        Circle ring = new Circle(63);
+        Circle ring = new Circle(43);
         ring.setFill(Color.TRANSPARENT);
         ring.getStyleClass().add("profile-avatar-ring");
 
-        avatarCircle = new Circle(56);
+        avatarCircle = new Circle(38);
         avatarCircle.setFill(Color.web("#3a3a40"));
 
         avatarInitial = new Label("");
@@ -94,15 +95,24 @@ public class ProfilePane extends VBox {
             if (me != null) com.vanvatcorporation.doubleclips.ui.CreatorWindow.open(me.getUsername(), getScene().getWindow());
         });
 
-        profileHeader = new VBox(8, avatar, nameLabel, emailLabel, summaryLabel, myPage);
-        profileHeader.setAlignment(Pos.CENTER);
-        VBox.setMargin(nameLabel, new Insets(10, 0, 0, 0));
-        VBox.setMargin(summaryLabel, new Insets(8, 0, 0, 0));
+        VBox who = new VBox(4, nameLabel, emailLabel, summaryLabel);
+        who.setAlignment(Pos.CENTER_LEFT);
+        who.setMinWidth(0);
+        HBox.setHgrow(who, Priority.ALWAYS);
+        VBox.setMargin(summaryLabel, new Insets(6, 0, 0, 0));
+        myPage.setMinWidth(Region.USE_PREF_SIZE);
+        profileHeader = new HBox(18, avatar, who, myPage);
+        profileHeader.setAlignment(Pos.CENTER_LEFT);
+        profileHeader.setPadding(new Insets(20, 24, 20, 22));
+        profileHeader.getStyleClass().add("storage-card");
+        profileHeader.setMaxWidth(2 * COLUMN_WIDTH + GAP);
 
         // --- 2. Sign-in prompt (signed out) ---
         signInPrompt = new VBox(16);
         signInPrompt.setAlignment(Pos.CENTER);
-        signInPrompt.setPadding(new Insets(24, 0, 12, 0));
+        signInPrompt.setPadding(new Insets(32, 24, 32, 24));
+        signInPrompt.getStyleClass().add("storage-card");
+        signInPrompt.setMaxWidth(COLUMN_WIDTH);
 
         Label promptTitle = new Label(I18n.t("Sign in to DoubleClips"));
         promptTitle.getStyleClass().add("profile-name");
@@ -142,28 +152,35 @@ public class ProfilePane extends VBox {
             DoubleClipsDesktop.getInstance().showOverlay(ref[0]);
         });
 
-        VBox general = section(I18n.t("GENERAL"), group(statsBtn, settingsBtn));
+        general = section(I18n.t("GENERAL"), group(statsBtn, settingsBtn));
 
         // --- 4. Templates + Log Out (need an account) ---
-        VBox templates = section(I18n.t("TEMPLATES"), group(
+        templates = section(I18n.t("TEMPLATES"), group(
                 templatesButton(I18n.t("My Templates"), I18n.t("Templates you posted"), new FontIcon(MaterialDesignF.FOLDER), "tile-orange", TemplateFeedSource.mine()),
                 templatesButton(I18n.t("Liked Templates"), I18n.t("Templates you liked"), new FontIcon(MaterialDesignH.HEART), "tile-pink", TemplateFeedSource.liked()),
                 templatesButton(I18n.t("Saved Templates"), I18n.t("Templates you saved"), new FontIcon(MaterialDesignB.BOOKMARK), "tile-purple", TemplateFeedSource.bookmarked())));
 
-        VBox assets = section(I18n.t("ASSETS"), group(
+        assets = section(I18n.t("ASSETS"), group(
                 assetsButton(I18n.t("Liked Assets"), I18n.t("Assets you liked"), new FontIcon(MaterialDesignH.HEART), "tile-pink", com.vanvatcorporation.doubleclips.ui.AssetsBrowser.MODE_HEARTED),
                 assetsButton(I18n.t("Saved Assets"), I18n.t("Assets you saved"), new FontIcon(MaterialDesignB.BOOKMARK), "tile-purple", com.vanvatcorporation.doubleclips.ui.AssetsBrowser.MODE_BOOKMARKED)));
 
-        VBox logout = new VBox(group(createLogoutButton()));
+        logout = new VBox(group(createLogoutButton()));
         logout.setMaxWidth(COLUMN_WIDTH);
 
-        accountBox = new VBox(24, templates, assets, logout);
-        accountBox.setAlignment(Pos.TOP_CENTER);
-
-        // --- Layout: a scrolling column, so a short window never cuts the list off ---
-        VBox column = new VBox(24, profileHeader, signInPrompt, general, accountBox);
+        // --- Layout: two columns where they fit, else one; it scrolls, so a short window never cuts the list off ---
+        for (VBox side : new VBox[]{left, right}) {
+            side.setAlignment(Pos.TOP_CENTER);
+            side.setPrefWidth(COLUMN_WIDTH);
+            side.setMaxWidth(COLUMN_WIDTH);
+            side.setMinWidth(0);
+            HBox.setHgrow(side, Priority.ALWAYS);
+        }
+        columns.setAlignment(Pos.TOP_CENTER);
+        columns.setMaxWidth(2 * COLUMN_WIDTH + GAP);
+        VBox column = new VBox(GAP, profileHeader, signInPrompt, columns);
         column.setAlignment(Pos.TOP_CENTER);
-        column.setPadding(new Insets(36, 24, 48, 24));
+        column.setPadding(new Insets(28, 32, 48, 32));
+        widthProperty().addListener((o, was, now) -> arrange());
 
         ScrollPane scroll = new ScrollPane(column);
         scroll.setFitToWidth(true);
@@ -203,15 +220,26 @@ public class ProfilePane extends VBox {
 
             show(profileHeader, true);
             show(signInPrompt, false);
-            show(accountBox, true);
         } else {
             show(profileHeader, false);
             show(signInPrompt, true);
-            show(accountBox, false);
 
             avatarCircle.setFill(Color.web("#3a3a40"));
             avatarInitial.setText("");
         }
+        arrange();
+    }
+
+    /** What stands where: two columns signed in on a wide window, one otherwise; signed out only the rows that work without an account. */
+    private void arrange() {
+        boolean account = AuthRepository.getInstance().getCurrentUser() != null, wide = account && getWidth() >= 2 * 340 + GAP + 64;
+        java.util.List<Node> first = !account ? java.util.List.of(general) : wide ? java.util.List.of(general, assets) : java.util.List.of(general, templates, assets, logout);
+        if (left.getChildren().equals(first)) return;
+        left.getChildren().clear();
+        right.getChildren().clear();
+        left.getChildren().setAll(first);
+        if (wide) right.getChildren().setAll(templates, logout);
+        show(right, wide);
     }
 
     private static void show(Node n, boolean visible) {

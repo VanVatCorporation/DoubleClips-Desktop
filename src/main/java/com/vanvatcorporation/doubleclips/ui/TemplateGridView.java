@@ -8,6 +8,8 @@ import com.vanvatcorporation.doubleclips.auth.TemplatePager;
 import com.vanvatcorporation.doubleclips.auth.TemplateRepository;
 import com.vanvatcorporation.doubleclips.auth.HiddenTemplates;
 import com.vanvatcorporation.doubleclips.data.TemplateData;
+import com.vanvatcorporation.doubleclips.ui.components.CardGrid;
+import com.vanvatcorporation.doubleclips.ui.components.CoverPicture;
 import com.vanvatcorporation.doubleclips.ui.overlays.TemplatePreviewOverlay;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -16,8 +18,6 @@ import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
-import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -42,7 +42,7 @@ public class TemplateGridView extends ScrollPane {
         boolean keep(TemplateData data);
     }
 
-    private final FlowPane grid = new FlowPane();
+    private final CardGrid grid = new CardGrid(214, 18);
     private final Label statusLabel = new Label();
     private final VBox content = new VBox();
     private final TemplatePager pager;
@@ -73,9 +73,7 @@ public class TemplateGridView extends ScrollPane {
         this.keep = keep;
         this.emptyText = emptyText;
 
-        grid.setHgap(20);
-        grid.setVgap(20);
-        grid.setPadding(new Insets(10, 0, 20, 0));
+        grid.setPadding(new Insets(4, 2, 20, 2));
 
         statusLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 14px;");
         statusLabel.setManaged(false);
@@ -100,6 +98,7 @@ public class TemplateGridView extends ScrollPane {
                 updateStatus();
             }
             @Override public void onPage(List<TemplateData> fresh, boolean hasMore) {
+                grid.removePlaceholders();
                 for (TemplateData d : fresh) {
                     if (isHidden(d)) continue;
                     items.add(d);
@@ -205,9 +204,11 @@ public class TemplateGridView extends ScrollPane {
     }
 
     private void updateStatus() {
+        if (loading && items.isEmpty() && errorText == null) grid.showPlaceholders(8, 260);
+        else if (items.isEmpty()) grid.removePlaceholders();
         String text = null;
         if (errorText != null) text = errorText;
-        else if (loading && items.isEmpty()) text = I18n.t("Loading\u2026");
+        else if (loading && items.isEmpty()) text = null;     // the grey cards say so
         else if (loading) text = I18n.t("Loading more\u2026");
         else if (items.isEmpty() && !pager.hasMore() && emptyText != null) text = emptyText;
         statusLabel.setText(text == null ? "" : text);
@@ -218,26 +219,18 @@ public class TemplateGridView extends ScrollPane {
     // ---- one card ---------------------------------------------------------------------------------------------------
 
     private Node createCard(TemplateData data) {
-        VBox card = new VBox(12);
-        card.getStyleClass().add("project-card");
-        card.setPrefWidth(240);
+        VBox card = new VBox(10);
+        card.getStyleClass().add("home-card");
         card.setCursor(javafx.scene.Cursor.HAND);
 
-        StackPane thumbnailStack = new StackPane();
-        thumbnailStack.getStyleClass().add("project-thumbnail");
-        thumbnailStack.setPrefHeight(340);
-
-        ImageView thumbView = new ImageView();
-        thumbView.setFitWidth(240);
-        thumbView.setPreserveRatio(true);
+        CoverPicture picture = new CoverPicture(1.38, 12, new FontIcon(org.kordamp.ikonli.materialdesign2.MaterialDesignM.MOVIE_OPEN_OUTLINE));
         if (data.getTemplateSnapshotLink() != null) {
-            // 240 wide is all the card shows; background loading keeps the grid responsive while a page arrives.
-            thumbView.setImage(new Image(data.getTemplateSnapshotLink(), 240, 0, true, true, true));
+            // twice the card's width, for sharp screens; background loading keeps the grid responsive while a page arrives
+            picture.setPicture(new Image(data.getTemplateSnapshotLink(), 480, 0, true, true, true));
         }
-        thumbnailStack.getChildren().add(thumbView);
 
         Label titleLabel = new Label(data.getTemplateTitle());
-        titleLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 15px;");
+        titleLabel.getStyleClass().add("card-title");
         Label authorLabel = new Label("@" + data.getTemplateAuthor());
         authorLabel.setStyle("-fx-font-size: 12px; -fx-text-fill: -color-fg-muted;");
 
@@ -263,7 +256,8 @@ public class TemplateGridView extends ScrollPane {
         });
 
         VBox info = new VBox(4, titleLabel, authorRow, statsRow);
-        card.getChildren().addAll(thumbnailStack, info);
+        info.getStyleClass().add("card-text");
+        card.getChildren().addAll(picture, info);
 
         Runnable refresh = () -> {
             TemplateRepository.getInstance().applyCached(data);

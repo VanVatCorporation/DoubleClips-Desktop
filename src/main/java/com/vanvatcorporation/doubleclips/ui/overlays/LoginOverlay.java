@@ -5,6 +5,7 @@ import com.vanvatcorporation.doubleclips.i18n.I18n;
 import javafx.scene.control.PasswordField;
 import com.vanvatcorporation.doubleclips.DoubleClipsDesktop;
 import com.vanvatcorporation.doubleclips.auth.AuthRepository;
+import com.vanvatcorporation.doubleclips.auth.EmailCodeWait;
 import com.vanvatcorporation.doubleclips.auth.User;
 import com.vanvatcorporation.doubleclips.ui.components.OpenEditzTerms;
 import javafx.application.Platform;
@@ -40,6 +41,10 @@ public class LoginOverlay extends StackPane {
     private final TextField codeField;
     private final Label codeInfoLabel;
     private final Label codeErrorLabel;
+    private final Button emailCodeBtn;
+    /** Counts the seconds down on the button until another code may be asked for. */
+    private final javafx.animation.Timeline emailCodeTick = new javafx.animation.Timeline(
+            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), e -> showEmailCodeWait()));
 
     public LoginOverlay(Consumer<Void> onClose) {
         this.onClose = onClose;
@@ -139,7 +144,9 @@ public class LoginOverlay extends StackPane {
         verifyBtn.setMaxWidth(Double.MAX_VALUE);
         verifyBtn.setPrefHeight(50);
         verifyBtn.setOnAction(e -> handleVerify());
-        Button emailCodeBtn = linkButton(I18n.t("Email me a code"));
+        emailCodeBtn = linkButton(I18n.t("Email me a code"));
+        emailCodeTick.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        sceneProperty().addListener((o, old, now) -> { if (now == null) emailCodeTick.stop(); });
         emailCodeBtn.setOnAction(e -> handleEmailCode());
         Button backBtn = linkButton(I18n.t("Back to sign in"));
         backBtn.setOnAction(e -> showPasswordStep(null));
@@ -212,7 +219,9 @@ public class LoginOverlay extends StackPane {
                 Platform.runLater(() -> {
                     setLoading(false);
                     showCodeStep();
-                    if ("email".equals(preferredMethod)) handleEmailCode();
+                    if (!"email".equals(preferredMethod)) return;
+                    if (EmailCodeWait.left() == 0) handleEmailCode();
+                    else if (EmailCodeWait.justMailed()) showMessage(codeInfoLabel, I18n.t("We emailed you a code a moment ago. Check your inbox."));
                 });
             }
 
@@ -302,7 +311,16 @@ public class LoginOverlay extends StackPane {
         showMessage(codeErrorLabel, null);
         setShown(passwordStep, false);
         setShown(codeStep, true);
+        showEmailCodeWait();
         codeField.requestFocus();
+    }
+
+    private void showEmailCodeWait() {
+        int left = EmailCodeWait.left();
+        emailCodeBtn.setDisable(left > 0);
+        emailCodeBtn.setText(left > 0 ? I18n.f("Send a new code in %s", EmailCodeWait.text(left)) : I18n.t("Email me a code"));
+        if (left > 0 && codeStep.isVisible() && getScene() != null) emailCodeTick.play();
+        else emailCodeTick.stop();
     }
 
     private void showPasswordStep(String error) {
@@ -343,6 +361,7 @@ public class LoginOverlay extends StackPane {
         passwordField.setDisable(loading);
         rememberMeCheckbox.setDisable(loading);
         codeStep.setDisable(loading);
+        showEmailCodeWait();
     }
     
     private void showError(String message) {

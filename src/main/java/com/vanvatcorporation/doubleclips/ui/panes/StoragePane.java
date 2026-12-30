@@ -16,6 +16,7 @@ import com.vanvatcorporation.doubleclips.helper.ProjectRestore;
 import com.vanvatcorporation.doubleclips.ui.BackupProjectWindow;
 import com.vanvatcorporation.doubleclips.ui.components.AppUi;
 import com.vanvatcorporation.doubleclips.ui.components.FxCoalescer;
+import com.vanvatcorporation.doubleclips.ui.components.PageHeader;
 import com.vanvatcorporation.doubleclips.ui.components.QuotaUi;
 import com.vanvatcorporation.doubleclips.ui.components.StorageThumbs;
 import com.vanvatcorporation.doubleclips.ui.components.TermsGate;
@@ -116,30 +117,21 @@ public class StoragePane extends VBox {
     public StoragePane() {
         TermsGate.addAcceptedListener(this::reload);       // terms accepted (here or after a tos_required answer): load the list
         setSpacing(20);
-        setPadding(new Insets(32, 36, 28, 36));
+        setPadding(new Insets(28, 32, 28, 32));
         getStyleClass().addAll("content-pane", "storage-page");
 
         // ---- header
-        Label title = new Label(I18n.t("Storage"));
-        title.getStyleClass().add("storage-title");
-        Label subtitle = new Label(I18n.t("Your OpenEditz folder in Van Vat Drive"));
-        subtitle.getStyleClass().add("storage-subtitle");
-        VBox titles = new VBox(4, title, subtitle);
-
         Button backupBtn = AppUi.button(I18n.t("Back up a project"), MaterialDesignF.FOLDER_UPLOAD, true);
         Button uploadBtn = AppUi.button(I18n.t("Upload files"), MaterialDesignU.UPLOAD_OUTLINE, false);
-        Button folderBtn = AppUi.button(I18n.t("New folder"), MaterialDesignF.FOLDER_OUTLINE, false);
-        Button refreshBtn = AppUi.button(I18n.t("Refresh"), MaterialDesignR.REFRESH, false);
+        Button folderBtn = PageHeader.iconButton(MaterialDesignF.FOLDER_PLUS_OUTLINE, I18n.t("New folder"));
+        Button refreshBtn = PageHeader.iconButton(MaterialDesignR.REFRESH, I18n.t("Refresh"));
         for (Button b : new Button[]{backupBtn, uploadBtn, folderBtn, refreshBtn}) b.disableProperty().bind(signedIn.not());
         backupBtn.setOnAction(e -> BackupProjectWindow.show(owner(), this::reload));
         uploadBtn.setOnAction(e -> chooseFilesToUpload());
         folderBtn.setOnAction(e -> newFolder());
         refreshBtn.setOnAction(e -> reload());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(10, titles, spacer, backupBtn, uploadBtn, folderBtn, refreshBtn);
-        header.setAlignment(Pos.CENTER_LEFT);
+        PageHeader header = new PageHeader(I18n.t("Storage"), I18n.t("Your OpenEditz folder in Van Vat Drive"), folderBtn, refreshBtn, uploadBtn, backupBtn);
 
         // ---- signed-out view
         Label signInTitle = new Label(I18n.t("Sign in to use Storage"));

@@ -46,6 +46,22 @@ public class CreateProjectOverlay extends StackPane {
     private Label step2TitleLabel, step2SubLabel;
     private File lastExtractedFolder = null;
 
+    /** Opened by a tile that already says what to make: the first card is skipped. */
+    public enum Start { CHOOSE, NEW, PACKAGE, IMPORT }
+
+    public CreateProjectOverlay(Start start) {
+        this();
+        if (start == Start.NEW || start == Start.PACKAGE) {
+            setCreatorMode(start == Start.PACKAGE);
+            step1.setTranslateX(-480);
+            step2.setTranslateX(0);
+            Platform.runLater(titleInput::requestFocus);
+        } else if (start == Start.IMPORT) {
+            // the file picker belongs to the window this card is about to be in
+            Platform.runLater(() -> { if (getScene() != null) handleImport(); });
+        }
+    }
+
     public CreateProjectOverlay() {
         getStyleClass().add("modal-overlay");
         
@@ -98,13 +114,15 @@ public class CreateProjectOverlay extends StackPane {
         titleInput.setStyle("-fx-background-radius: 12;");
 
         Button createBtn = new Button(I18n.t("Create Project"));
-        createBtn.getStyleClass().addAll("button-primary", "button-large");
+        createBtn.getStyleClass().addAll("app-button-primary", "app-button-large");
+        createBtn.setDefaultButton(true);
+        createBtn.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(() -> titleInput.getText().isBlank(), titleInput.textProperty()));
         createBtn.setMaxWidth(Double.MAX_VALUE);
         createBtn.setPrefHeight(50);
         createBtn.setOnAction(e -> handleCreate());
 
         Button backBtn = new Button(I18n.t("Back"));
-        backBtn.getStyleClass().add("button-transparent");
+        backBtn.getStyleClass().add("app-button");
         backBtn.setMaxWidth(Double.MAX_VALUE);
         backBtn.setOnAction(e -> goToStep(step2, step1));
 
@@ -146,12 +164,12 @@ public class CreateProjectOverlay extends StackPane {
         step4Sub.getStyleClass().add("text-muted");
 
         Button recoverBtn = new Button(I18n.t("Re-initialize as New Project"));
-        recoverBtn.getStyleClass().addAll("button-primary", "button-large");
+        recoverBtn.getStyleClass().addAll("app-button-primary", "app-button-large");
         recoverBtn.setMaxWidth(Double.MAX_VALUE);
         recoverBtn.setOnAction(e -> handleRecover());
 
         Button discardBtn = new Button(I18n.t("Discard & Delete"));
-        discardBtn.getStyleClass().add("button-transparent");
+        discardBtn.getStyleClass().add("app-button");
         discardBtn.setMaxWidth(Double.MAX_VALUE);
         discardBtn.setOnAction(e -> handleDiscard());
 

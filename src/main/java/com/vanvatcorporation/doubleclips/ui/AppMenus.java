@@ -260,8 +260,9 @@ public final class AppMenus {
     private <T extends Node> void showOverlay(Class<T> type, java.util.function.Function<Runnable, T> make) {
         if (overlays.getChildren().stream().anyMatch(type::isInstance)) return;
         Node[] card = new Node[1];
-        card[0] = make.apply(() -> overlays.getChildren().remove(card[0]));
+        card[0] = make.apply(() -> com.vanvatcorporation.doubleclips.ui.components.Motion.fadeOut(card[0], () -> overlays.getChildren().remove(card[0])));
         overlays.getChildren().add(card[0]);
+        com.vanvatcorporation.doubleclips.ui.components.Motion.fadeIn(card[0]);
     }
 
     private void showAbout() {
