@@ -1759,7 +1759,7 @@ final class GlCompositor implements OpenGLTimelineExporter.Compositor {
         }
         final GlYuv.SurfaceWriter writer = surfaceWriter;
         return new OpenGLTimelineExporter.SurfaceTarget() {
-            @Override public long render(long ioSurface) { return writer.render(colorTex, ioSurface); }
+            @Override public long render(long surface) { return writer.render(colorTex, surface); }
             @Override public void await(long fence) { GlYuv.SurfaceWriter.await(fence); }
         };
     }

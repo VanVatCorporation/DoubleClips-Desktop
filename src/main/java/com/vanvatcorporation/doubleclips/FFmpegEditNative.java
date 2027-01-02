@@ -28,9 +28,10 @@ public class FFmpegEditNative {
      * it produced an invalid "-hwaccel videotoolbox"/"-c:v h264_videotoolbox"
      * ffmpeg command whenever a user enabled hardware acceleration there.
      * <p>
-     * Detected once, lazily, by asking the bundled ffmpeg binary which
-     * hardware encoders it actually has (`ffmpeg -encoders`) - this ffmpeg
-     * build's actual vendor support, not just "is this OS X". Result is
+     * Detected once, lazily: of the hardware encoders the bundled ffmpeg
+     * binary has (`ffmpeg -encoders`), the first that really encodes a few
+     * frames here. A build lists every vendor's encoder on every computer, so
+     * the list alone picked ones this computer has no hardware for. Result is
      * {@code [hwaccelDecodeFlag, encoderSuffix]}, both null if nothing usable
      * was found (callers must then fall back to libx264/software encoding).
      */
@@ -60,7 +61,7 @@ public class FFmpegEditNative {
         try {
             List<String> availableEncoders = listFfmpegEncoders();
             for (String[] candidate : candidates) {
-                if (availableEncoders.contains(candidate[1])) {
+                if (availableEncoders.contains(candidate[1]) && encoderWorks(candidate[1])) {
                     detectedHwAccel = new String[]{candidate[0], candidate[1].substring("h264_".length())};
                     return;
                 }
@@ -72,14 +73,36 @@ public class FFmpegEditNative {
         detectedHwAccel = new String[]{null, null}; // none found - callers fall back to libx264
     }
 
+    /** Encodes a few black frames to nowhere: does this computer's graphics card and driver have the encoder? */
+    private static boolean encoderWorks(String encoder) {
+        try {
+            List<String> command = new ArrayList<>(List.of(getFfmpegPath(), "-hide_banner", "-loglevel", "error", "-nostdin"));
+            boolean vaapi = encoder.endsWith("_vaapi");
+            if (vaapi) command.addAll(List.of("-init_hw_device", "vaapi=va", "-filter_hw_device", "va"));
+            command.addAll(List.of("-f", "lavfi", "-i", "color=black:s=640x360:r=30", "-frames:v", "3",
+                    "-vf", vaapi ? "format=nv12,hwupload" : "format=nv12", "-c:v", encoder, "-f", "null", "-"));
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return false;
+            }
+            return process.exitValue() == 0;
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     private static List<String> listFfmpegEncoders() throws IOException {
         List<String> encoders = new ArrayList<>();
         Process process = new ProcessBuilder(getFfmpegPath(), "-hide_banner", "-encoders").start();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                // ffmpeg -encoders lines look like " V..... h264_nvenc  NVIDIA NVENC H.264 encoder"
-                Matcher m = Pattern.compile("^\\s*[VAS.]{6}\\s+(\\S+)").matcher(line);
+                // ffmpeg -encoders lines look like " V....D h264_nvenc  NVIDIA NVENC H.264 encoder" (type, then F S X B D flags)
+                Matcher m = Pattern.compile("^\\s*[VAS][A-Z.]{5}\\s+(\\S+)").matcher(line);
                 if (m.find()) encoders.add(m.group(1));
             }
         }
@@ -135,6 +158,8 @@ public class FFmpegEditNative {
         // all on those bundles.
         String[] binaryDirCandidates = os.contains("mac")
                 ? new String[]{binaryDir, "macos"}
+                // on Windows scripts/get-ffmpeg.sh keeps the download's own bin folder; the installers don't have it (build.gradle)
+                : os.contains("win") ? new String[]{binaryDir, binaryDir + File.separator + "bin"}
                 : new String[]{binaryDir};
 
         try {

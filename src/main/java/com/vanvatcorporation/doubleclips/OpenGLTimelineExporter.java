@@ -193,7 +193,7 @@ public final class OpenGLTimelineExporter {
             return null;
         }
 
-        /** Drawing the canvas straight into encoder buffers (macOS zero copy); null when this compositor can't. */
+        /** Drawing the canvas straight into encoder buffers (zero copy); null when this compositor can't. */
         default SurfaceTarget surfaceTarget() {
             return null;
         }
@@ -209,10 +209,10 @@ public final class OpenGLTimelineExporter {
     /** A canvas above this (8K) isn't read back just to be looked at. */
     private static final long MAX_SHOWN_PIXELS = 7680L * 4320L;
 
-    /** The canvas converted to NV12 and written into an IOSurface on the GPU, see GlYuv.SurfaceWriter. */
+    /** The canvas converted to NV12 and written into an encoder buffer on the GPU, see GlYuv.SurfaceWriter. */
     public interface SurfaceTarget {
-        /** Starts writing the finished canvas into {@code ioSurface}; returns a fence for {@link #await}. */
-        long render(long ioSurface);
+        /** Starts writing the finished canvas into {@code surface} (LibavVideoEncoder.Surface.target); returns a fence for {@link #await}. */
+        long render(long surface);
 
         /** Waits until the GPU has finished the frame of {@code fence} (then the encoder may read it). */
         void await(long fence);
@@ -454,25 +454,25 @@ public final class OpenGLTimelineExporter {
         // Where the canvas goes, best first (each falls back to the next):
         //  1. read back as NV12 on the GPU into the in-process hardware encoder (no ffmpeg process, no pipe);
         //  2. read back as yuv420p (or RGBA) into an ffmpeg process through a pipe (software encoders: libx264).
-        // macOS, on by default (DOUBLECLIPS_ZEROCOPY_ENCODE=0 turns it off): drawn straight into VideoToolbox buffers the encoder
+        // macOS and Windows (NVENC, see WinVideo), on by default (DOUBLECLIPS_ZEROCOPY_ENCODE=0 turns it off): drawn straight into VideoToolbox buffers the encoder
         // takes as they are, like the mobile apps. It used to be opt-in because it stalled now and then: every frame re-pointed the
         // same two GL textures at the next IOSurface while the GPU was still drawing into the previous one. GlYuv.SurfaceWriter
         // now keeps one set of textures per surface of the encoder's pool and binds each surface once.
         YuvReadback yuv = null;
         SurfaceTarget target = null;
         LibavVideoEncoder inProcess = null;
-        if (MacVideo.available() && !"0".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
+        if (GpuFrames.available() && !"0".equals(System.getenv("DOUBLECLIPS_ZEROCOPY_ENCODE"))) {
             inProcess = LibavVideoEncoder.open(outputPath, width, height, frameRate, encoderArgs, true);
             if (inProcess != null) {
                 target = compositor.surfaceTarget();
                 boolean usable = target != null;
                 if (usable) {
                     try {
-                        // The pool's buffers must be IOSurfaces the GPU can draw into: draw one frame into the first (the same
+                        // The pool's buffers must be surfaces the GPU can draw into: draw one frame into the first (the same
                         // check every frame will pass through), so a driver that refuses shows up here and the export falls back.
                         LibavVideoEncoder.Surface trial = inProcess.nextSurface();
                         try {
-                            target.await(target.render(trial.ioSurface));
+                            target.await(target.render(trial.target));
                         } finally {
                             inProcess.discard(trial);
                         }
@@ -568,7 +568,7 @@ public final class OpenGLTimelineExporter {
                     long a = System.nanoTime();
                     LibavVideoEncoder.Surface surface = inProcess.nextSurface();   // waits only when the encoder is behind
                     long b = System.nanoTime();
-                    inFlight.add(new Object[]{surface, target.render(surface.ioSurface)});
+                    inFlight.add(new Object[]{surface, target.render(surface.target)});
                     encoderWaitNanos = b - a;
                     if (inFlight.size() > ZERO_COPY_FRAMES_IN_FLIGHT) {
                         Object[] oldest = inFlight.poll();

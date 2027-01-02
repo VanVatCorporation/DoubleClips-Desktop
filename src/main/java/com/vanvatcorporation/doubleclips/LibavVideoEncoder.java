@@ -34,8 +34,8 @@ import static org.bytedeco.ffmpeg.global.avutil.*;
  * Two ways in:
  * <ul>
  *   <li>frames: NV12 buffers read back from the GPU ({@link OpenGLFrameIO.VideoSink}, the same acquire / fill / submit as the pipe);</li>
- *   <li>surfaces (macOS, zero copy): VideoToolbox pixel buffers the GPU has drawn the canvas into ({@link #nextSurface}); nothing is
- *       read back at all.</li>
+ *   <li>surfaces (zero copy): VideoToolbox pixel buffers (macOS) or Direct3D 11 textures (Windows, NVENC) the GPU has drawn the canvas
+ *       into ({@link #nextSurface}); nothing is read back at all.</li>
  * </ul>
  * Same encoder settings as the ffmpeg command it replaces (codec, bitrate, BT.709 limited range tags, the codec's own defaults
  * for everything else), into the same video-only .mp4 that the audio is muxed onto afterwards.
@@ -47,8 +47,8 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
 
     /**
      * Opens the in-process encoder for this export, or returns null when it can't be (the caller keeps the ffmpeg process):
-     * libraries missing, a software codec (libx264), or the hardware encoder refusing to open. {@code surfaces}: take VideoToolbox
-     * pixel buffers instead of NV12 bytes (macOS zero copy).
+     * libraries missing, a software codec (libx264), or the hardware encoder refusing to open. {@code surfaces}: take
+     * buffers in GPU memory instead of NV12 bytes (zero copy).
      */
     static LibavVideoEncoder open(String path, int width, int height, int fps, String encoderArgs, boolean surfaces) {
         if ("0".equals(System.getenv("DOUBLECLIPS_LIBAV_ENCODE")) || !LibavFrameSource.available()) return null;
@@ -56,6 +56,7 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
         if (!c.find()) return null;
         String codec = c.group(1);
         if (!codec.startsWith("h264_") && !codec.startsWith("hevc_")) return null;     // software encoders aren't in this build
+        if (surfaces && WinVideo.active() && !codec.endsWith("_nvenc")) return null;     // the others don't take Direct3D 11 textures in this build
         long bitrate = 0;
         Matcher b = BITRATE.matcher(encoderArgs);
         if (b.find()) {
@@ -100,7 +101,16 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
                     .color_primaries(AVCOL_PRI_BT709).color_trc(AVCOL_TRC_BT709);
             if (bitrate > 0) codec.bit_rate(bitrate);
             if ((format.oformat().flags() & AVFMT_GLOBALHEADER) != 0) codec.flags(codec.flags() | AV_CODEC_FLAG_GLOBAL_HEADER);
-            if (surfaces) {
+            if (surfaces && WinVideo.active()) {
+                // the same with Direct3D 11: NV12 textures on the device OpenGL shares with, the shader draws into them
+                frames = av_hwframe_ctx_alloc(WinVideo.device());
+                if (frames == null || frames.isNull()) throw new IOException("no Direct3D 11 frame pool");
+                AVHWFramesContext pool = new AVHWFramesContext(frames.data());
+                pool.format(AV_PIX_FMT_D3D11).sw_format(AV_PIX_FMT_NV12).width(width).height(height);
+                WinVideo.bindFlags(pool, WinVideo.BIND_RENDER_TARGET);
+                check(av_hwframe_ctx_init(frames), "set up the Direct3D 11 frame pool");
+                codec.pix_fmt(AV_PIX_FMT_D3D11).hw_frames_ctx(av_buffer_ref(frames));
+            } else if (surfaces) {
                 // VideoToolbox pixel buffers from a pool the encoder knows: the GPU draws into them, the encoder takes them as they are
                 device = new AVBufferRef(null);
                 check(av_hwdevice_ctx_create(device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, (String) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null, 0), "open VideoToolbox");
@@ -256,29 +266,34 @@ final class LibavVideoEncoder implements OpenGLFrameIO.VideoSink {
         queued.add(frame);
     }
 
-    // ---- surfaces (macOS zero copy) ------------------------------------------------------------------
+    // ---- surfaces (zero copy) ------------------------------------------------------------------
 
     /** A pixel buffer from the encoder's pool, for the GPU to draw one frame into. */
     static final class Surface {
         final AVFrame frame;
-        final long ioSurface;
+        /** What {@link GlYuv.SurfaceWriter#render} draws into: the IOSurface (macOS) or the AVFrame's address (Windows). */
+        final long target;
 
-        Surface(AVFrame frame, long ioSurface) {
+        Surface(AVFrame frame, long target) {
             this.frame = frame;
-            this.ioSurface = ioSurface;
+            this.target = target;
         }
     }
 
     /** At most this many surfaces wait for the encoder: a slow encoder makes the loop wait instead of piling up buffers. */
     private final java.util.concurrent.Semaphore surfaceSlots = new java.util.concurrent.Semaphore(6);
 
-    /** The next pixel buffer to draw into (its IOSurface); waits while the encoder is behind. */
+    /** The next buffer to draw into; waits while the encoder is behind. */
     Surface nextSurface() throws IOException, InterruptedException {
         throwIfFailed();
         surfaceSlots.acquire();
         throwIfFailed();
         AVFrame f = av_frame_alloc();
-        check(av_hwframe_get_buffer(frames, f, 0), "get a VideoToolbox buffer");
+        check(av_hwframe_get_buffer(frames, f, 0), "get an encoder buffer");
+        if (WinVideo.active()) {
+            f.color_range(AVCOL_RANGE_MPEG).colorspace(AVCOL_SPC_BT709);
+            return new Surface(f, f.address());
+        }
         long pixelBuffer = f.data(3).address();
         long surface = pixelBuffer == 0 ? 0 : MacVideo.ioSurface(pixelBuffer);
         if (surface == 0) {

@@ -15,8 +15,7 @@ import static org.lwjgl.opengl.GL33.*;
  *       hardware decoders libav can open and the hardware encoders this FFmpeg build has. Call it right after the GL context
  *       is current. Safe on any OS; every lookup is guarded, a failed one is just reported as missing.</li>
  *   <li>{@link #window}: the decoded frames since the last call, split by path - handed to the GPU without a copy (macOS
- *       VideoToolbox / IOSurface), downloaded from a hardware decoder (the slow, CPU round trip that Windows and Linux still
- *       take), or decoded in software. Appended to the periodic timing lines of the preview and the export.</li>
+ *       VideoToolbox / IOSurface, Windows exports with Direct3D 11), downloaded from a hardware decoder (the slow, CPU round trip), or decoded in software. Appended to the periodic timing lines of the preview and the export.</li>
  * </ul>
  */
 final class GpuProfile {
@@ -67,10 +66,10 @@ final class GpuProfile {
             sb.append("; libav no");
         }
         try {
-            sb.append("; macOS zero-copy calls ").append(MacVideo.available() ? "yes" : "no")
+            sb.append("; zero-copy calls ").append(MacVideo.available() ? "macOS" : WinVideo.active() ? "Direct3D 11" : "no")
                     .append(", GPU frames ").append(GpuFrames.enabled() ? "on" : "off");
         } catch (Throwable t) {
-            sb.append("; macOS zero-copy calls no");
+            sb.append("; zero-copy calls no");
         }
         sb.append("; switches ZEROCOPY=").append(env("DOUBLECLIPS_ZEROCOPY"))
                 .append(" ZEROCOPY_ENCODE=").append(env("DOUBLECLIPS_ZEROCOPY_ENCODE"))
