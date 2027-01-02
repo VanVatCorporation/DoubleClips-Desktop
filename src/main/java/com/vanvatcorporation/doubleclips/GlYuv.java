@@ -56,12 +56,13 @@ final class GlYuv {
             "uniform float uCRange;\n" +
             "uniform vec2 uK;\n" +            // Kr, Kb
             "uniform int uTaps;\n" +
+            "uniform bool uExactChroma;\n" +  // unscaled: each pixel takes the chroma sample it was stored with
             "out vec4 fragColor;\n" +
             "vec3 rgbAt(vec2 n) {\n" +
             "    vec2 s = vec2(dot(vec3(n, 1.0), uNx), dot(vec3(n, 1.0), uNy)) * uSrc;\n" +
             "    float y = (texture(uY, s).r * uLevels.x - uLevels.y) / uLevels.z;\n" +
             // a chroma sample is centred on its 2 x 2 pixels, as ffmpeg's own conversion places it
-            "    vec2 c = (texture(uUV, s * 0.5).rg * uLevels.x - uLevels.w) / uCRange;\n" +
+            "    vec2 c = (texture(uUV, uExactChroma ? floor(s * 0.5) + 0.5 : s * 0.5).rg * uLevels.x - uLevels.w) / uCRange;\n" +
             "    float kr = uK.x, kb = uK.y, kg = 1.0 - kr - kb;\n" +
             "    float r = y + 2.0 * (1.0 - kr) * c.y;\n" +
             "    float b = y + 2.0 * (1.0 - kb) * c.x;\n" +
@@ -105,7 +106,7 @@ final class GlYuv {
 
     private static int toRgbProgram = 0, uY, uU, uV, uK, uTx, uTy;
     private static int toYuvProgram = 0, uSrc, uSrcSize, uPlane;
-    private static int surfaceProgram = 0, suY, suUV, suSrc, suOut, suNx, suNy, suLevels, suCRange, suK, suTaps;
+    private static int surfaceProgram = 0, suY, suUV, suSrc, suOut, suNx, suNy, suLevels, suCRange, suK, suTaps, suExactChroma;
     private static int surfaceY = 0, surfaceUV = 0;
     private static int emptyVao = 0, uploadFbo = 0;
     /** Plane textures per frame size (several clips of different sizes play at once): Y, U, V. The oldest go past a few sizes. */
@@ -284,9 +285,10 @@ final class GlYuv {
         return true;
     }
 
-    /** A VideoToolbox frame (retained CVPixelBuffer) into {@code target}, the clip's upright RGBA texture. */
+    /** A GPU frame (macOS: VideoToolbox, Windows: Direct3D 11; see GpuFrames) into {@code target}, the clip's upright RGBA texture. */
     private static void uploadSurface(int target, long pixelBuffer, YuvFrames.Info info) {
         Saved saved = new Saved();
+        WinVideo.Planes shared = null;
         try {
             if (surfaceProgram == 0) {
                 surfaceProgram = program(SURFACE_TO_RGB);
@@ -300,30 +302,46 @@ final class GlYuv {
                 suCRange = glGetUniformLocation(surfaceProgram, "uCRange");
                 suK = glGetUniformLocation(surfaceProgram, "uK");
                 suTaps = glGetUniformLocation(surfaceProgram, "uTaps");
+                suExactChroma = glGetUniformLocation(surfaceProgram, "uExactChroma");
                 surfaceY = rectangleTexture();
                 surfaceUV = rectangleTexture();
             }
             if (emptyVao == 0) emptyVao = glGenVertexArrays();
             if (uploadFbo == 0) uploadFbo = glGenFramebuffers();
 
-            int format = MacVideo.pixelFormat(pixelBuffer);
-            boolean tenBit = format == MacVideo.FMT_X420 || format == MacVideo.FMT_XF20;
-            boolean full = format == MacVideo.FMT_420F || format == MacVideo.FMT_XF20;
-            int w = MacVideo.width(pixelBuffer), h = MacVideo.height(pixelBuffer);
-            long surface = MacVideo.ioSurface(pixelBuffer);
-            if (surface == 0 || w <= 0 || h <= 0) throw new RuntimeException("the frame has no IOSurface");
+            boolean tenBit, full;
+            int w, h;
+            if (WinVideo.active()) {
+                shared = WinVideo.open(pixelBuffer);
+                tenBit = shared.tenBit;
+                full = shared.fullRange;
+                w = shared.width;
+                h = shared.height;
+                for (int i = 0; i < 2; i++) {
+                    glActiveTexture(GL_TEXTURE0 + i);
+                    glBindTexture(GL_TEXTURE_RECTANGLE, shared.textures[i]);
+                }
+            } else {
+                int format = MacVideo.pixelFormat(pixelBuffer);
+                tenBit = format == MacVideo.FMT_X420 || format == MacVideo.FMT_XF20;
+                full = format == MacVideo.FMT_420F || format == MacVideo.FMT_XF20;
+                w = MacVideo.width(pixelBuffer);
+                h = MacVideo.height(pixelBuffer);
+                long surface = MacVideo.ioSurface(pixelBuffer);
+                if (surface == 0 || w <= 0 || h <= 0) throw new RuntimeException("the frame has no IOSurface");
 
-            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-            int type = tenBit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_RECTANGLE, surfaceY);
-            int e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_R16 : GL_R8, w, h, GL_RED, type, surface, 0);
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_RECTANGLE, surfaceUV);
-            if (e == 0) e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_RG16 : GL_RG8, (w + 1) / 2, (h + 1) / 2, GL_RG, type, surface, 1);
-            if (e != 0) {
-                GpuFrames.disable("CGLTexImageIOSurface2D error " + e);
-                return;
+                glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+                int type = tenBit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_RECTANGLE, surfaceY);
+                int e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_R16 : GL_R8, w, h, GL_RED, type, surface, 0);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_RECTANGLE, surfaceUV);
+                if (e == 0) e = MacVideo.texImageIOSurface(GL_TEXTURE_RECTANGLE, tenBit ? GL_RG16 : GL_RG8, (w + 1) / 2, (h + 1) / 2, GL_RG, type, surface, 1);
+                if (e != 0) {
+                    GpuFrames.disable("CGLTexImageIOSurface2D error " + e);
+                    return;
+                }
             }
 
             glBindFramebuffer(GL_FRAMEBUFFER, uploadFbo);
@@ -353,11 +371,19 @@ final class GlYuv {
             boolean quarter = t[0] == 0;
             double ratio = Math.max((quarter ? h : w) / (double) info.outWidth, (quarter ? w : h) / (double) info.outHeight);
             glUniform1i(suTaps, (int) Math.max(1, Math.min(4, Math.ceil(ratio - 0.01))));
+            // Blending neighbouring chroma samples softens colour edges with every export; an unscaled frame doesn't need it (the CPU
+            // path doesn't either). macOS keeps the blending it has always had.
+            boolean unscaled = (quarter ? h : w) == info.outWidth && (quarter ? w : h) == info.outHeight;
+            glUniform1i(suExactChroma, shared != null && unscaled ? 1 : 0);
             glBindVertexArray(emptyVao);
-            GlTrace.pass("IOSurface -> RGB (zero-copy frame)");
+            GlTrace.pass("GPU frame -> RGB (zero-copy frame)");
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            if (shared != null) shared.unlock();
         } catch (RuntimeException e) {
+            // Windows checked its bridge before the first frame (WinVideo.start): this is a lost graphics card, not a missing
+            // feature. The export stops with the reason rather than going on with wrong pictures.
+            if (WinVideo.active()) throw new IllegalStateException("The graphics card stopped sharing video frames: " + e.getMessage(), e);
             GpuFrames.disable(e.toString());
         } finally {
             saved.restore();
@@ -515,12 +541,13 @@ final class GlYuv {
         }
     }
 
-    // ---- canvas straight into an encoder buffer (macOS) ----------------------------------------------
+    // ---- canvas straight into an encoder buffer (macOS, Windows) ----------------------------------------------
 
     /**
      * Zero-copy encoding: the finished canvas is converted to NV12 (BT.709 limited range, top row first) and written straight
      * into the IOSurface of a VideoToolbox pixel buffer, which then goes to the encoder as it is: no readback, no copy. The planes
-     * of the surface are bound as render targets (CGLTexImageIOSurface2D on rectangle textures).
+     * of the surface are bound as render targets (CGLTexImageIOSurface2D on rectangle textures). On Windows it is drawn into two
+     * textures shared with Direct3D, which writes them into the encoder's NV12 texture ({@link WinVideo#write}).
      */
     static final class SurfaceWriter {
         /**
@@ -555,7 +582,7 @@ final class GlYuv {
         private int bound, reused;
 
         SurfaceWriter(int width, int height) {
-            if (!MacVideo.available()) throw new IllegalStateException("macOS calls unavailable");
+            if (!GpuFrames.available()) throw new IllegalStateException("no shared surfaces on this system");
             if (toYuvProgram == 0) {
                 toYuvProgram = program(TO_YUV);
                 uSrc = glGetUniformLocation(toYuvProgram, "uSrc");
@@ -567,7 +594,15 @@ final class GlYuv {
             this.height = height;
             this.cw = (width + 1) / 2;
             this.ch = (height + 1) / 2;
+            if (WinVideo.active()) {
+                planes = new WinVideo.Planes(width, height, false);
+                planesFbo = glGenFramebuffers();
+            }
         }
+
+        /** Windows: the canvas as Y and CbCr on their way to Direct3D; null on macOS. */
+        private WinVideo.Planes planes;
+        private int planesFbo;
 
         /** The GL objects of {@code surface}, made on first use (the caller has saved and restores the GL state). */
         private Target targetOf(long surface) {
@@ -614,9 +649,11 @@ final class GlYuv {
          * that is signalled once the GPU has finished: the encoder may read the surface only after {@link #await}.
          */
         long render(int canvasTexture, long surface) {
+            // (on Windows `surface` is the encoder's AVFrame, and the encoder waits for the GPU by itself: no fence, 0)
             Saved saved = new Saved();
             try {
-                Target target = targetOf(surface);
+                Target target = planes == null ? targetOf(surface) : null;
+                if (planes != null) planes.lock();
 
                 glDisable(GL_BLEND);
                 glDisable(GL_SCISSOR_TEST);
@@ -627,10 +664,19 @@ final class GlYuv {
                 glUniform1i(uSrc, 0);
                 glUniform2f(uSrcSize, width, height);
                 for (int plane = 0; plane < 2; plane++) {
-                    glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? target.yFbo : target.uvFbo);
+                    if (target != null) glBindFramebuffer(GL_FRAMEBUFFER, plane == 0 ? target.yFbo : target.uvFbo);
+                    else {
+                        glBindFramebuffer(GL_FRAMEBUFFER, planesFbo);
+                        planes.attach(plane);
+                    }
                     glViewport(0, 0, plane == 0 ? width : cw, plane == 0 ? height : ch);
                     glUniform1i(uPlane, plane == 0 ? 0 : 3);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
+                }
+                if (planes != null) {
+                    planes.unlock();
+                    WinVideo.write(planes, surface);
+                    return 0;
                 }
                 long fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
                 glFlush();
@@ -642,6 +688,7 @@ final class GlYuv {
 
         /** Waits until the GPU has written the surface of {@code fence}'s frame. */
         static void await(long fence) {
+            if (fence == 0) return;
             while (true) {
                 int r = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
                 if (r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED) break;
@@ -651,6 +698,11 @@ final class GlYuv {
         }
 
         void close() {
+            if (planes != null) {
+                planes.close();
+                glDeleteFramebuffers(planesFbo);
+                return;
+            }
             System.err.println("LOG Zero-copy encode surfaces: " + bound + " bound once, " + reused + " frames re-used a bound surface");
             for (Target t : targets.values()) t.delete();
             targets.clear();

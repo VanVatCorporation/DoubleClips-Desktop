@@ -113,6 +113,7 @@ public class OpenGLExportWorker {
                 glfwMakeContextCurrent(window);
                 org.lwjgl.opengl.GL.createCapabilities();
                 log("GL " + glGetString(GL_VERSION) + " on " + glGetString(GL_RENDERER));
+                WinVideo.start();            // Windows: frames stay in GPU memory from the decoder to the encoder
                 GpuProfile.probe("export");
 
                 GlCompositor compositor = new GlCompositor(width, height);
@@ -137,6 +138,7 @@ public class OpenGLExportWorker {
                     }
                 } finally {
                     compositor.close();
+                    WinVideo.stop();
                 }
             } finally {
                 glfwDestroyWindow(window);

@@ -8,6 +8,7 @@ import org.bytedeco.ffmpeg.avformat.AVFormatContext;
 import org.bytedeco.ffmpeg.avformat.AVStream;
 import org.bytedeco.ffmpeg.avutil.AVBufferRef;
 import org.bytedeco.ffmpeg.avutil.AVFrame;
+import org.bytedeco.ffmpeg.avutil.AVHWFramesContext;
 import org.bytedeco.ffmpeg.swscale.SwsContext;
 import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.javacpp.DoublePointer;
@@ -43,7 +44,7 @@ import static org.bytedeco.ffmpeg.global.swscale.*;
  * <p>
  * Zero copy (macOS): a VideoToolbox frame is a CVPixelBuffer in GPU memory. Instead of downloading and scaling it, the buffer is
  * retained and handed over as it is (see {@link GpuFrames}); the GPU reads it through its IOSurface and scales, converts and turns
- * it upright in one pass ({@code GlYuv}). Not for clips whose frames are read on the CPU too (optical flow / motion blur look for
+ * it upright in one pass ({@code GlYuv}). Windows exports do the same with Direct3D 11 frames ({@link WinVideo}). Not for clips whose frames are read on the CPU too (optical flow / motion blur look for
  * scene cuts in the pixels: {@link #setCpuOnly}).
  */
 final class LibavFrameSource {
@@ -241,12 +242,52 @@ final class LibavFrameSource {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         int type = os.contains("mac") ? AV_HWDEVICE_TYPE_VIDEOTOOLBOX
                 : os.contains("win") ? AV_HWDEVICE_TYPE_D3D11VA : AV_HWDEVICE_TYPE_VAAPI;
+        if (WinVideo.active()) {                          // the device OpenGL shares textures with
+            hwDevice = av_buffer_ref(WinVideo.device());
+            ctx.hw_device_ctx(av_buffer_ref(hwDevice));
+            ctx.extra_hw_frames(GPU_FRAMES_HELD);
+            ctx.get_format(readableFrames);
+            return;
+        }
         AVBufferRef device = new AVBufferRef(null);
         if (av_hwdevice_ctx_create(device, type, (String) null, (org.bytedeco.ffmpeg.avutil.AVDictionary) null, 0) >= 0) {
             hwDevice = device;
             ctx.hw_device_ctx(av_buffer_ref(device));     // the decoder picks the hardware format by itself when it can
         }
     }
+
+    /** Frames of the decoder's (fixed) pool that are out of its hands at once: READY_GPU + the two of the renderer + three in produceSlot. */
+    private static final int READY_GPU = 3, GPU_FRAMES_HELD = READY_GPU + 5;
+
+    /**
+     * Windows: the decoder's textures are made so that the GPU's shaders can read them too, which FFmpeg doesn't do by itself.
+     * Whenever that isn't possible FFmpeg chooses as usual, and the frames are downloaded.
+     */
+    private final AVCodecContext.Get_format_AVCodecContext_IntPointer readableFrames = new AVCodecContext.Get_format_AVCodecContext_IntPointer() {
+        @Override
+        public int call(AVCodecContext ctx, IntPointer formats) {
+            try {
+                for (int i = 0; formats.get(i) != AV_PIX_FMT_NONE; i++) {
+                    if (formats.get(i) != AV_PIX_FMT_D3D11) continue;
+                    AVBufferRef frames = new AVBufferRef(null);
+                    if (avcodec_get_hw_frames_parameters(ctx, hwDevice, AV_PIX_FMT_D3D11, frames) < 0) break;
+                    AVHWFramesContext pool = new AVHWFramesContext(frames.data());
+                    if (pool.initial_pool_size() > 0) pool.initial_pool_size(pool.initial_pool_size() + 3);     // as FFmpeg does for its own
+                    WinVideo.bindFlags(pool, WinVideo.BIND_SHADER_RESOURCE);
+                    if (av_hwframe_ctx_init(frames) < 0) {
+                        av_buffer_unref(frames);
+                        break;
+                    }
+                    if (ctx.hw_frames_ctx() != null) av_buffer_unref(ctx.hw_frames_ctx());
+                    ctx.hw_frames_ctx(frames);
+                    return AV_PIX_FMT_D3D11;
+                }
+            } catch (RuntimeException e) {
+                error("GPU frames: " + e);
+            }
+            return avcodec_default_get_format(ctx, formats);
+        }
+    };
 
     private static void check(int result, String what) throws IOException {
         if (result < 0) throw new IOException("Couldn't " + what + ": " + describe(result));
@@ -548,7 +589,7 @@ final class LibavFrameSource {
     }
 
     /**
-     * The picture of `frame` for the renderer: a retained CVPixelBuffer (a Long) in zero-copy mode, otherwise a pool buffer holding
+     * The picture of `frame` for the renderer: a retained GPU frame (a Long, see GpuFrames) in zero-copy mode, otherwise a pool buffer holding
      * it scaled; null when it couldn't be made (the buffer goes back).
      */
     private Object convertInto(AVFrame frame) throws InterruptedException {
@@ -558,6 +599,10 @@ final class LibavFrameSource {
                 GpuProfile.DECODE_ZERO_COPY.incrementAndGet();
                 return MacVideo.retain(pixelBuffer);
             }
+        }
+        if (gpuMode && GpuFrames.enabled() && WinVideo.supported(frame)) {
+            GpuProfile.DECODE_ZERO_COPY.incrementAndGet();
+            return WinVideo.retain(frame.address());
         }
         ByteBuffer target = free.take();
         if (convert(frame, target)) return target;
@@ -626,7 +671,7 @@ final class LibavFrameSource {
         }
     }
     private final java.util.concurrent.BlockingQueue<ByteBuffer> free = new java.util.concurrent.LinkedBlockingQueue<>();
-    private final java.util.concurrent.BlockingQueue<Object> ready = new java.util.concurrent.ArrayBlockingQueue<>(POOL + 2);
+    private final java.util.concurrent.BlockingQueue<Object> ready = new java.util.concurrent.ArrayBlockingQueue<>(WinVideo.active() ? READY_GPU : POOL + 2);
     private final Thread producer;
     private volatile boolean stopping = false;
     private ByteBuffer rotateScratch;
@@ -674,7 +719,7 @@ final class LibavFrameSource {
         }
         if (token == REPEAT) {
             long held = GpuFrames.get(current);
-            if (held != 0) GpuFrames.replace(next, MacVideo.retain(held));      // the same GPU frame again
+            if (held != 0) GpuFrames.replace(next, GpuFrames.retain(held));      // the same GPU frame again
             else {
                 releaseFrame(next);
                 copy(current, next);
@@ -705,13 +750,13 @@ final class LibavFrameSource {
     synchronized void start() {
         if (producerStarted) return;
         producerStarted = true;
-        gpuMode = !cpuOnly && yuvOut && hwDevice != null && MacVideo.available() && GpuFrames.enabled();
+        gpuMode = !cpuOnly && yuvOut && hwDevice != null && GpuFrames.available() && GpuFrames.enabled();
         // Say once per clip how it decodes, and why not zero-copy when it isn't.
-        String why = gpuMode ? "zero-copy (VideoToolbox frames read by the GPU)"
+        String why = gpuMode ? "zero-copy (" + (MacVideo.available() ? "VideoToolbox" : "Direct3D 11") + " frames read by the GPU)"
                 : hwDevice == null ? "copy: no hardware decoder could be opened"
                 : cpuOnly ? "copy: optical flow / motion blur reads the frames on the CPU"
                 : !yuvOut ? "copy: not a 4:2:0 source"
-                : !MacVideo.available() ? "copy: zero-copy is macOS only for now"
+                : !GpuFrames.available() ? "copy: no zero-copy on this system"
                 : "copy: zero-copy was turned off";
         System.err.println("LOG Decoding " + producer.getName().substring("libav-decode ".length()) + ": " + why);
         producer.start();
@@ -835,7 +880,7 @@ final class LibavFrameSource {
             }
         }
         for (Object token; (token = ready.poll()) != null; ) {
-            if (token instanceof Long) MacVideo.release((Long) token);   // GPU frames decoded ahead that nobody took
+            if (token instanceof Long) GpuFrames.release((Long) token);   // GPU frames decoded ahead that nobody took
         }
         av_frame_free(candidate);
         av_frame_free(decoded);
